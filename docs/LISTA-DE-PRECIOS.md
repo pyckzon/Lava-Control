@@ -17,7 +17,7 @@
 |------------------------|--------------:|---:|---|
 | Lavado de ropa         |         20.00 | 5 | Sí |
 | Lavado express         |         30.00 | 5 | No |
-| Secado                 |         15.00 | 5 (mínimo $75) | No |
+| Secado                 |         15.00 | 5 (mínimo por monto: $75) | No |
 
 > **Secado:** se pesa **ya seco** y se cobra a $15/kg; si el peso seco da menos de 5 kg, se cobra el mínimo de **$75** (5 kg × $15)
 

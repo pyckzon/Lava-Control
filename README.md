@@ -11,6 +11,8 @@ La documentación del producto está en:
 - [`docs/PLAN-MAESTRE.md`](docs/PLAN-MAESTRE.md) — alcance, reglas de negocio, arquitectura, roadmap y ADR.
 - [`docs/LISTA-DE-PRECIOS.md`](docs/LISTA-DE-PRECIOS.md) — precios vigentes.
 - [`docs/FASE-1-ESPECIFICACION.md`](docs/FASE-1-ESPECIFICACION.md) — especificación técnica de la Fase 1 (esquema, cálculo, tickets, seguridad).
+- [`docs/UX-FASE-1.md`](docs/UX-FASE-1.md) — flujos, wireframes, copy y accesibilidad de la Fase 1.
+- [`docs/OPERACION-WINDOWS.md`](docs/OPERACION-WINDOWS.md) — instalación, servicio, respaldo y diagnóstico en Windows.
 - [`docs/SPIKES-FASE-0.md`](docs/SPIKES-FASE-0.md) — verificación técnica del baseline.
 
 ## Stack

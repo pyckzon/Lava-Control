@@ -234,8 +234,9 @@ CREATE TABLE ticket_impresion (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     orden_id        INTEGER NOT NULL REFERENCES orden(id),
     copia           TEXT    NOT NULL CHECK (copia IN ('CLIENTE','CONTROL','CANASTA')),
-    estado          TEXT    NOT NULL CHECK (estado IN ('PENDIENTE','IMPRESO','FALLIDO')),
+    estado          TEXT    NOT NULL CHECK (estado IN ('PENDIENTE','EN_PROCESO','IMPRESO','FALLIDO')),
     intentos        INTEGER NOT NULL DEFAULT 0 CHECK (intentos >= 0),
+    claimado_at     INTEGER,
     impreso_at      INTEGER,
     usuario_id      INTEGER NOT NULL REFERENCES usuario(id),
     reimpresion_de  INTEGER REFERENCES ticket_impresion(id),
@@ -314,6 +315,8 @@ cambiarlos después.
 | `DOMICILIO` | Servicio a domicilio | `DOMICILIO_KM` | 0 | 3000 | No |
 
 `COSTURA.requiere_autorizacion = 1`. `LAVADO.permite_promocion = 1`.
+`DOMICILIO` se carga para Fase 2, pero **no es seleccionable en Fase 1**; el
+dominio lo rechaza. `POR_ARTICULO` no se usa ni se carga.
 
 ### 5.2 Variantes y precios
 
@@ -358,8 +361,10 @@ No hay usuario semilla ni contraseña por defecto.
    (mínimo 12 caracteres, distinta del username, confirmación). Crea un
    `ADMINISTRADOR`, registra `SETUP_ADMIN` en auditoría y redirige a
    `/login?setup=ok`.
-3. La comprobación y el `INSERT` van en una sola transacción; si otra sesión
-   ya creó un usuario, responde **409** y no crea nada.
+3. La comprobación y el `INSERT` van en una sola transacción. Si dos peticiones
+   simultáneas intentan crear el primer usuario, la segunda recibe **409** y no
+   crea nada. Una vez que existe al menos un usuario, cualquier `GET` o `POST`
+   a `/setup` responde **404**, incluso si la petición perdió la carrera.
 4. Después del setup, `/setup` deja de existir para siempre.
 
 La contraseña se guarda con BCrypt (fuerza 12). Nunca se registra en logs.
@@ -405,6 +410,19 @@ PRECIO_VARIABLE:
 - `saldo = total − anticipo` (anticipo 0 en Fase 1).
 - Se rechaza cualquier línea con `subtotal <= 0`.
 
+### 7.1.1 Validaciones obligatorias por línea
+
+| Tipo | Validación |
+|---|---|
+| `POR_KG` | `peso_gramos > 0`. **Cero kilos se rechaza**, incluso en secado, aunque el mínimo sea por monto |
+| `POR_TAMANO`, `POR_PIEZA`, `POR_PIEZA_GRANDE` | `cantidad > 0`; `peso_gramos = 0` |
+| `PRECIO_VARIABLE` | `precio_unitario_centavos > 0`, `cantidad = 1`; exige autorización posterior |
+| `DOMICILIO_KM`, `POR_ARTICULO` | **No seleccionables en Fase 1**; el dominio lanza `ReglaNegocioException` |
+
+Además: el servicio y la variante deben estar activos, la variante debe
+pertenecer al servicio y no se aceptan precios negativos. El servidor ignora
+cualquier precio o total que venga del navegador.
+
 ### 7.2 Ejemplos de aceptación
 
 | Caso | Cálculo | Total |
@@ -413,6 +431,8 @@ PRECIO_VARIABLE:
 | Lavado 6.2 kg | 2000 × 6200 / 1000 | $124.00 |
 | Express 5.4 kg | 3000 × 5400 / 1000 | $162.00 |
 | Secado 4.0 kg | mínimo $75 | $75.00 |
+| Secado 4.999 kg | 1500 × 4999 / 1000 = 7498.5 → 7499; mínimo $75 | $75.00 |
+| Secado 5.001 kg | 1500 × 5001 / 1000 = 7501.5 → **7502** | $75.02 |
 | Secado 5.4 kg | 1500 × 5400 / 1000 = 8100 | $81.00 |
 | Edredón kingsize | 12000 | $120.00 |
 | 2 tenis | 10000 × 2 | $200.00 |
@@ -507,8 +527,16 @@ Reglas:
 - 58 mm, **32 caracteres** por línea, monoespaciado.
 - Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Gabino Barreda #367`,
   teléfono `3121098567`, lema `"Nosotros lo hacemos por ti"`.
-- Importes alineados a la derecha; descripciones truncadas con `…` si exceden.
-- Charset CP850 en ESC/POS. En PDF, fuente estándar con `WinAnsiEncoding`.
+- Importes alineados a la derecha; descripciones truncadas con `...` (tres
+  puntos ASCII, no `…`) si exceden, porque CP850 y WinAnsi no representan el
+  carácter U+2026.
+- Charset **CP858** en ESC/POS (tabla 19, `CP858_Euro`): cubre ñ, acentos, ¿, ¡
+  y €; CP850 queda como respaldo si el firmware no acepta la tabla 19. En PDF,
+  fuente estándar Helvetica con `WinAnsiEncoding` (verificado: cubre ñ, á, é,
+  í, ó, ú, ü, ¿, ¡ y €).
+- Evitar en el ticket caracteres fuera de CP858: comillas curvas, guion largo,
+  elipsis, viñetas y emoji. Se normaliza a NFC y se valida con
+  `CharsetEncoder.canEncode`; lo no representable se sustituye por `?`.
 - Sin códigos de barras, sin logo y sin CFDI.
 - El ticket muestra `IVA incluido 16%: $X` como dato informativo.
 
@@ -537,14 +565,21 @@ lava:
 
 ### 11.4 Cola e idempotencia
 
-- Al crear la orden se insertan **tres** filas `PENDIENTE` en
-  `ticket_impresion`, en la misma transacción, una por copia.
+- Al crear la orden —o al autorizar la última línea de costura pendiente— se
+  insertan **tres** filas `PENDIENTE` en `ticket_impresion`, en la misma
+  transacción, una por copia. Una orden con costura sin autorizar **no genera
+  tickets**, para no imprimir un precio que todavía puede cambiar.
 - Después del commit se procesan las pendientes.
-- Reclamar trabajo: `UPDATE ticket_impresion SET estado='IMPRESO',
-  impreso_at=?, intentos=intentos+1 WHERE id=? AND estado='PENDIENTE'`.
-  Si no actualiza filas, otro proceso ya lo tomó.
-- Si la impresora falla: `estado='FALLIDO'`, `intentos+1`; la UI ofrece
-  "Reimprimir". No hay reintento automático infinito.
+- Reclamar trabajo (dos pasos, para no marcar como impreso algo que aún no
+  salió):
+  1. `UPDATE ticket_impresion SET estado='EN_PROCESO', claimado_at=?,
+     intentos=intentos+1 WHERE id=? AND estado='PENDIENTE'`. Si no actualiza
+     filas, otro proceso ya lo tomó.
+  2. Imprimir. Si tiene éxito: `estado='IMPRESO', impreso_at=?`. Si falla:
+     `estado='FALLIDO'`.
+- Recuperación al arranque: toda fila `EN_PROCESO` con `claimado_at` más
+  antiguo que 2 minutos se marca `FALLIDO` (el proceso murió a mitad de la
+  impresión) y se ofrece reimpresión. No hay reintento automático infinito.
 - Reimprimir crea una fila nueva con `reimpresion_de` y auditoría; nunca
   duplica la original.
 - El índice parcial garantiza una sola copia original por orden y tipo.
@@ -570,12 +605,26 @@ lava:
 | `/actuator/health` | público (solo loopback) |
 | `/soporte/**` | Soporte, Administrador |
 | `/catalogo/**`, `/usuarios/**`, `/auditoria/**` | Administrador |
+| `/autorizaciones/**` (incluye autorizar y rechazar costura) | **Administrador** |
+| `POST /ordenes/{folio}/cancelar` | **Administrador** |
+| `POST /ordenes/{folio}/reproceso` | **Administrador** |
 | `/**` | autenticado |
 
-- El último administrador activo no se puede desactivar ni cambiar de rol.
-- Resetear contraseña o desactivar un usuario expira sus sesiones activas con
-  `SessionRegistry` (registrado vía `HttpSessionEventPublisher`). No se
-  espera a que venza el timeout de 30 minutos.
+Reglas obligatorias:
+
+- La protección de `/autorizaciones/**` y de las acciones de cancelación y
+  reproceso se declara **explícitamente** en `SecurityFilterChain`; no puede
+  depender de la regla `/**`. Además, el servicio de órdenes vuelve a validar
+  el rol del actor: defensa en profundidad, no solo filtro de URL.
+- El operador puede abrir `/ordenes/{folio}` y solicitar cancelación con una
+  nota, pero el `POST` de cancelación le responde **403**.
+- El último administrador activo no se puede desactivar **ni cambiar de rol**;
+  la comprobación se hace dentro de la transacción y responde **409**.
+- Control de sesiones concurrentes: se configura
+  `sessionManagement().maximumSessions(1).maxSessionsPreventsLogin(false)
+  .expiredUrl("/login?expired")` y un bean `SessionRegistry` respaldado por
+  `HttpSessionEventPublisher`. Resetear contraseña o desactivar un usuario
+  invalida sus sesiones de inmediato; no se espera el timeout de 30 minutos.
 - Los errores de login no revelan si el usuario existe.
 
 ---
@@ -596,9 +645,16 @@ Eventos mínimos:
 Cadena de hash:
 
 ```
-payload    = entidad|entidad_id|accion|actor_id|ocurrido_at|antes|despues
+payload    = entidad|entidad_id|accion|actor|ocurrido_at|antes|despues
 hash_actual = SHA-256(hash_anterior + payload)     // hexadecimal
 ```
+
+- `actor` es `actor_id` como texto; cuando es `NULL` (por ejemplo
+  `LOGIN_FALLO` de un usuario inexistente) se usa la cadena vacía `""`. La
+  misma regla se aplica al firmar y al verificar, para que la cadena no dé
+  falsos positivos.
+- `antes` y `despues` nulos se serializan como `null` literal; el JSON es
+  canónico (claves ordenadas, sin espacios).
 
 El primer evento usa `hash_anterior` = 64 ceros. `antes` y `despues` son JSON
 canónico (claves ordenadas). La pantalla `/auditoria` permite filtrar y
@@ -633,6 +689,39 @@ Lineamientos de UI:
 - Nada de CDN: CSS, HTMX y fuentes servidos localmente.
 - Importes con `$1,234.56`; pesos con `6.2 kg`; fechas `dd/mm/aaaa`.
 - Confirmación explícita antes de cancelar o desactivar.
+
+### 14.1 Dependencias de frontend y librerías (vendorizadas)
+
+Versiones verificadas el 2026-12-08; se fijan y se documentan en el layout.
+
+| Dependencia | Versión | Licencia | Uso |
+|---|---|---|---|
+| HTMX | **2.0.11** | 0BSD | Interacciones de servidor; `src/main/resources/static/vendor/htmx-2.0.11.min.js` (52.182 B) |
+| PDFBox | **3.0.7** | Apache-2.0 | `PdfTicketPrinter`; Helvetica + `WinAnsiEncoding` |
+| escpos-coffee | **4.1.0** | MIT | `EscPosTicketPrinter`; `CP858_Euro` |
+
+- HTMX se sirve desde `static/vendor/` con su archivo `LICENSE-htmx-0BSD.txt`;
+  se referencia con `defer` y un comentario con versión, URL de origen y SRI.
+- Endurecimiento para CSP `default-src 'self'`: `htmx.config.allowEval=false`,
+  `allowScriptTags=false`, `includeIndicatorStyles=false`; no se usa `hx-on:*`
+  ni `js:`.
+- PDF: Helvetica basta para el español; solo si se exige render idéntico entre
+  máquinas se embebe DejaVu Sans 2.37 (licencia Bitstream Vera/Arev).
+- `escpos-coffee`: llamar a `setCharacterCodeTable(CP858_Euro)` **después** de
+  `initializePrinter()`, porque `ESC @` puede reiniciar la tabla.
+
+### 14.2 Decisiones de UI para Fase 1
+
+Resuelven las ambigüedades de `docs/UX-FASE-1.md` §12:
+
+| Tema | Decisión |
+|---|---|
+| Anticipo, saldo, promoción y domicilio | **No se muestran** en Fase 1. Solo se ve `Total` e `IVA incluido 16% (informativo)`. Los campos existen en la base con 0, pero exponerlos confunde y sugiere funciones que aún no existen |
+| Botón `ENTREGADA` | **Se omite**, no se muestra deshabilitado: es inalcanzable hasta que existan pagos (Fase 2) y un botón muerto genera dudas |
+| Orden con costura sin autorizar | Se guarda en `RECIBIDA`, se puede editar, pero **no** avanza a `EN_PROCESO` ni genera tickets. La UI avisa: "Costura pendiente de autorización; los tickets se imprimen al autorizar" |
+| Desactivar o cambiar rol del último administrador | La acción se bloquea en la UI y el servidor responde **409**; se muestra el motivo |
+| Captura de orden | **Una sola página** con cliente, líneas, peso, cargas y total visibles; no asistente multipaso |
+| Identificador visible | Solo el folio `LAV-AAAA-000001`; nunca el id interno |
 
 ---
 
@@ -675,11 +764,17 @@ cuando la impresora esté validada.
 - Piezas: tenis, chamarra, almohada chica/grande, tapete, mochila.
 - Planchado: normal, grande y extra-grande; comisión snapshotteada.
 - Redondeo mitad hacia arriba en `roundHalfUp` (0.5, 1.5, 2.5).
+- **Medio centavo en línea `POR_KG`**: secado 5001 g → 7502 centavos; 4999 g y
+  5000 g → 7500 centavos (mínimo $75).
+- **Cero kilos rechazado** en `POR_KG` (lavado, express y secado).
 - IVA incluido: `roundHalfUp(total×16, 116)`; no se suma.
 - Costura: monto variable, pendiente de autorización, bloqueo de estado.
-- Folio: formato, año, secuencia y no reutilización.
+- `DOMICILIO_KM` y `POR_ARTICULO` rechazados como no seleccionables en Fase 1.
+- Folio: formato, año, secuencia y no reutilización; con `Reloj` inyectado,
+  31-dic 23:59 y 1-ene 00:01 en `America/Mexico_City`.
 - Máquina de estados: todas las transiciones válidas e inválidas por rol.
-- Hash de auditoría: cadena válida y detección de alteración.
+- Hash de auditoría: cadena válida, `actor` nulo (`LOGIN_FALLO`) y detección de
+  alteración.
 
 ### 16.2 Integración (SQLite real en archivo temporal)
 
@@ -699,8 +794,11 @@ cuando la impresora esté validada.
 - Soporte no ve clientes, órdenes ni precios.
 - POST sin CSRF → 403.
 - Sesión configurada a 30 minutos.
-- Último administrador no se puede desactivar.
-- Cancelación sin rol administrador → 403.
+- Último administrador no se puede desactivar **ni cambiar de rol** → 409.
+- **`/autorizaciones` y autorizar/rechazar costura: operador → 403.**
+- **Cancelar y reproceso: operador → 403; administrador → 200.**
+- Resetear contraseña invalida la sesión activa del usuario (expiración
+  inmediata, no al vencer los 30 minutos).
 
 ### 16.4 Impresión
 
@@ -708,6 +806,8 @@ cuando la impresora esté validada.
 - PDF: se generan tres archivos con el folio y la copia en el nombre.
 - Golden de texto: 32 columnas, acentos y ñ correctos.
 - Fallo de impresora → `FALLIDO`, sin duplicar; reimpresión auditada.
+- Fila `EN_PROCESO` huérfana (proceso muerto) se recupera como `FALLIDO` al
+  arrancar y ofrece reimpresión; nunca queda marcada como impresa sin papel.
 
 ### 16.5 Criterios de aceptación de la fase
 
@@ -768,3 +868,7 @@ Cada paso debe dejar `check` verde. No se acumulan pasos sin pruebas.
 - **ADR-038:** IVA incluido informativo; nunca se suma al total.
 - **ADR-039:** mínimos (`minimo_gramos`, `minimo_centavos`) como datos del
   catálogo, no como constantes de código.
+- **ADR-040:** cola de tickets con estado `EN_PROCESO` + `claimado_at` y
+  recuperación al arranque; nunca se marca `IMPRESO` antes de imprimir.
+- **ADR-041:** `/autorizaciones/**`, cancelar y reproceso se autorizan
+  explícitamente por rol en el filtro y se revalidan en el servicio.

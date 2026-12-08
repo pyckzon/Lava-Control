@@ -722,7 +722,7 @@ Plan por fases:
 ### 6.4 Invariantes
 
 - Todos los montos son enteros en centavos; todos los pesos, enteros en gramos.
-- `monto > 0` en pagos; `cantidad > 0`; `peso_gramos > 0`.
+- `monto > 0` en pagos; `cantidad > 0`; `peso_gramos >= 0`, y **`peso_gramos > 0` obligatorio en todo servicio `POR_KG`** (incluido secado). Las líneas por pieza llevan `peso_gramos = 0`.
 - `saldo = total − suma(pagos activos) + suma(devoluciones)`.
 - `total = subtotal − ahorroPromocion + domicilio`.
 - El ahorro de promoción solo existe si la orden se pagó completa al crearse y cumple la regla de miércoles.
@@ -788,7 +788,7 @@ Plan por fases:
 | ADR-011 | Sin JPA/Hibernate; SQL explícito con JdbcClient | Propuesta | SQLite y consultas predecibles |
 | ADR-012 | Sin Docker en producción local | Implementada en Fase 0 | RAM/CPU y simplicidad operativa |
 | ADR-013 | Promoción de miércoles automática, sin descuentos manuales | Confirmada por el dueño | Precio especial solo con pago total anticipado |
-| ADR-014 | Domicilio calculado por kilómetros con fórmula configurable; sin zonas; mínimo $30 | Confirmada por el dueño | El dueño calcula distancia en Google Maps y aplica factor 4, 8 km/l, $24/l y 30% |
+| ADR-014 | Domicilio calculado por kilómetros con fórmula configurable; sin zonas; mínimo $30 | Confirmada por el dueño | El dueño calcula distancia en Google Maps y aplica factor 4, 8 km/l, $24/l y **35%** de mantenimiento (corregido el 2026-12-08; antes decía 30%) |
 | ADR-015 | Proveedores independientes de órdenes y tickets | Confirmada por el dueño | Son gastos operativos, no servicios de una nota |
 | ADR-016 | Comisión de planchado **$5 normal / $10 grande / $30 extra-grande**; redondeo hacia arriba a peso | Confirmada por el dueño | La extra-grande es precio fijo, no múltiplo |
 | ADR-017 | Recibo impreso firmado por el proveedor en pagos en efectivo | Confirmada por el dueño | Respaldo del gasto y del arqueo |
@@ -814,6 +814,8 @@ Plan por fases:
 | ADR-037 | Fechas-hora en **epoch UTC**; fechas de negocio en `America/Mexico_City` | Aprobada; ver especificación §3 | Evita ambigüedad de zona y DST en reportes |
 | ADR-038 | IVA incluido **informativo** (`iva_centavos = round(total×16/116)`); nunca se suma | Aprobada; ver especificación §7.3 | Coincide con la lista de precios y evita doble cobro |
 | ADR-039 | Mínimos (`minimo_gramos`, `minimo_centavos`) como datos del catálogo, no constantes | Aprobada; ver especificación §4–5 | El administrador ajusta reglas sin recompilar |
+| ADR-040 | Cola de tickets con estado `EN_PROCESO` + `claimado_at` y recuperación al arranque; nunca se marca `IMPRESO` antes de imprimir | Aprobada; ver especificación §11.4 | Evita perder copias si el proceso muere a mitad de la impresión |
+| ADR-041 | `/autorizaciones/**`, cancelar y reproceso se autorizan explícitamente por rol en el filtro y se revalidan en el servicio | Aprobada; ver especificación §12 | Impide que el operador autorice su propia costura o cancele órdenes |
 
 ### 7.3 Estructura de paquetes
 
@@ -1269,7 +1271,7 @@ Después de la aprobación:
 | Liquidación | Pago por nota completada y/o al final del día | Flujo 8.4 |
 | Empleadas | Cada una con usuario y contraseña propios; responsable de su caja hasta el corte (ajustado el 2026-12-06: la planchadora sin caja no requiere cuenta) | Roles 3.1, sección 5.7, `empleado.usuario_id` |
 | Promoción | Miércoles $18/kg, solo con pago total anticipado en efectivo o transferencia | Sección 5.1.2 |
-| Domicilio | Sin zonas; calculadora con km de Google Maps, factor 4, 8 km/l, $24/l y 30% | Sección 5.1.3, ADR-014 |
+| Domicilio | Sin zonas; calculadora con km de Google Maps, factor 4, 8 km/l, $24/l y 35% | Sección 5.1.3, ADR-014 |
 | Precios | Solo el administrador los modifica; interfaz admin con auditoría | Sección 5.1, 5.1.1 |
 | Proveedores | Pago en efectivo con recibo impreso (concepto y monto) firmado por el proveedor | Sección 5.5, ADR-017 |
 | Tickets | Tres copias: cliente, control interno y canasta | Sección 5.8 |
