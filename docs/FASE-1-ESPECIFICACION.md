@@ -1,0 +1,770 @@
+# Especificación técnica — Fase 1
+
+**Proyecto:** Lava-Control · **Versión:** 1.0 · **Fecha:** 2026-12-08
+**Estado:** aprobada por el Architect; lista para implementación.
+**Alcance:** catálogo, clientes, órdenes, cálculo, estados, tickets y auditoría.
+**Fuente de verdad:** `docs/PLAN-MAESTRE.md` y `docs/LISTA-DE-PRECIOS.md`. Si hay
+conflicto, mandan esos documentos y se corrige esta especificación.
+
+---
+
+## 1. Objetivo y límites
+
+Al terminar la Fase 1 una operadora puede: entrar con su usuario, dar de alta
+un cliente, capturar una orden con servicios del catálogo, ver el total
+calculado, guardarla con folio, imprimir las tres copias y consultarla por
+folio. El administrador puede administrar catálogo, precios, usuarios y
+autorizar costura, y todo cambio queda auditado.
+
+**Fuera de alcance de la Fase 1** (no implementar todavía):
+
+- Pagos, anticipos, saldos, devoluciones y promoción aplicada (Fase 2).
+- Calculadora de domicilio (Fase 2); el servicio existe en catálogo, pero no
+  se captura distancia.
+- Caja, turnos, arqueo (Fase 2).
+- Comisiones, sueldos, proveedores, gastos y tarjetas (Fase 3).
+- Reportes, costo por carga, punto de equilibrio (Fase 3).
+- Respaldo automático e instalación (Fase 4).
+- Tintorería y consulta remota.
+
+La orden se guarda con `anticipo_centavos = 0`, `saldo = total`,
+`ahorro_promocion_centavos = 0` y `domicilio_centavos = 0`. Las columnas
+existen desde `V1` para no migrar después, pero la lógica llega en Fase 2.
+
+---
+
+## 2. Arquitectura de módulos
+
+Se respeta `docs/PLAN-MAESTRE.md` §7.3. Paquetes de la Fase 1:
+
+```
+com.lavacontrol
+├── identity      usuarios, roles, login, setup, sesión
+├── customer      clientes
+├── catalog       servicios, variantes, precios, promoción (solo lectura en F1)
+├── order         órdenes, líneas, cálculo, estados, folio
+├── ticket        TicketDoc, adaptadores de impresión, cola
+├── audit         evento_auditoria, hash encadenado
+├── shared        dinero, peso, reloj, errores, configuración
+└── LavaControlApplication
+```
+
+Reglas de dependencia (ArchUnit):
+
+- `shared` no depende de ningún otro módulo de negocio.
+- `audit` depende solo de `shared`.
+- `customer` y `catalog` dependen de `shared` y `audit`.
+- `ticket` depende de `shared`; **no** depende de `order` (recibe un
+  `TicketDoc` ya construido).
+- `order` depende de `shared`, `audit`, `customer`, `catalog`, `ticket` e
+  `identity` (solo para el actor).
+- `identity` depende de `shared` y `audit`.
+- Nadie depende de `order` en la Fase 1.
+- El dominio no importa `org.springframework.web`, `org.thymeleaf` ni
+  `jakarta.servlet`. Los controladores viven en `*.web`.
+
+Sin JPA, sin Lombok, sin MapStruct. Inyección por constructor. SQL explícito
+con `JdbcClient`.
+
+---
+
+## 3. Convenciones de datos
+
+| Tema | Regla |
+|---|---|
+| Identificadores | `INTEGER PRIMARY KEY AUTOINCREMENT`; nunca se reutiliza un id |
+| Dinero | `INTEGER` en centavos; `long` en Java; nunca `float`/`double` |
+| Peso | `INTEGER` en gramos; `long` en Java |
+| Booleanos | `INTEGER` 0/1 con `CHECK (col IN (0,1))` |
+| Fechas-hora | `INTEGER` epoch **UTC** en milisegundos (`*_at`) |
+| Fechas de negocio | `TEXT` `YYYY-MM-DD` en `America/Mexico_City` |
+| Zona horaria | `ZoneId.of("America/Mexico_City")`; nunca la del sistema |
+| Texto | UTF-8; `username` con `COLLATE NOCASE` |
+| Borrado | Lógico (`activo = 0`); las tablas financieras y de auditoría no admiten DELETE |
+| Redondeo | Mitad hacia arriba, solo en la última operación de cada línea |
+
+`shared` expone `Dinero` (centavos) y `Peso` (gramos) como tipos inmutables
+con operaciones explícitas. Está prohibido sumar `long` sueltos en el dominio
+de dinero.
+
+---
+
+## 4. Esquema `V1__esquema_fase1.sql`
+
+Todas las tablas de la Fase 1. No se crean tablas de fases futuras.
+
+```sql
+CREATE TABLE usuario (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    username        TEXT    NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash   TEXT    NOT NULL,
+    nombre          TEXT    NOT NULL,
+    rol             TEXT    NOT NULL CHECK (rol IN ('OPERADOR','ADMINISTRADOR','SOPORTE')),
+    activo          INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    creado_at       INTEGER NOT NULL,
+    actualizado_at  INTEGER NOT NULL
+);
+
+CREATE TABLE empleado (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre           TEXT    NOT NULL,
+    usuario_id       INTEGER REFERENCES usuario(id),
+    es_comisionista  INTEGER NOT NULL DEFAULT 0 CHECK (es_comisionista IN (0,1)),
+    recibe_sueldo    INTEGER NOT NULL DEFAULT 0 CHECK (recibe_sueldo IN (0,1)),
+    activo           INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    creado_at        INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX ux_empleado_usuario
+    ON empleado(usuario_id) WHERE usuario_id IS NOT NULL;
+
+CREATE TABLE cliente (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre                TEXT    NOT NULL,
+    telefono              TEXT,
+    telefono_normalizado  TEXT,
+    direccion             TEXT,
+    notas                 TEXT,
+    frecuente             INTEGER NOT NULL DEFAULT 0 CHECK (frecuente IN (0,1)),
+    activo                INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    creado_at             INTEGER NOT NULL,
+    actualizado_at        INTEGER NOT NULL
+);
+CREATE INDEX ix_cliente_nombre ON cliente(nombre);
+CREATE INDEX ix_cliente_telefono ON cliente(telefono_normalizado);
+
+CREATE TABLE servicio (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    codigo                TEXT    NOT NULL UNIQUE,
+    nombre                TEXT    NOT NULL,
+    tipo_calculo          TEXT    NOT NULL CHECK (tipo_calculo IN (
+                              'POR_KG','POR_TAMANO','POR_PIEZA',
+                              'POR_PIEZA_GRANDE','POR_ARTICULO',
+                              'PRECIO_VARIABLE','DOMICILIO_KM')),
+    minimo_gramos         INTEGER NOT NULL DEFAULT 0 CHECK (minimo_gramos >= 0),
+    minimo_centavos       INTEGER NOT NULL DEFAULT 0 CHECK (minimo_centavos >= 0),
+    requiere_autorizacion INTEGER NOT NULL DEFAULT 0 CHECK (requiere_autorizacion IN (0,1)),
+    permite_promocion     INTEGER NOT NULL DEFAULT 0 CHECK (permite_promocion IN (0,1)),
+    activo                INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    orden                 INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE servicio_variante (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    servicio_id               INTEGER NOT NULL REFERENCES servicio(id),
+    nombre                    TEXT    NOT NULL,
+    precio_centavos           INTEGER NOT NULL CHECK (precio_centavos >= 0),
+    precio_comision_centavos  INTEGER CHECK (precio_comision_centavos >= 0),
+    es_grande                 INTEGER NOT NULL DEFAULT 0 CHECK (es_grande IN (0,1)),
+    es_extra_grande           INTEGER NOT NULL DEFAULT 0 CHECK (es_extra_grande IN (0,1)),
+    activo                    INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    UNIQUE (servicio_id, nombre)
+);
+
+CREATE TABLE promocion (
+    id                              INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre                          TEXT    NOT NULL,
+    dia_semana                      INTEGER NOT NULL CHECK (dia_semana BETWEEN 1 AND 7),
+    servicio_id                     INTEGER NOT NULL REFERENCES servicio(id),
+    precio_promocional_kg_centavos  INTEGER NOT NULL CHECK (precio_promocional_kg_centavos >= 0),
+    requiere_pago_anticipado        INTEGER NOT NULL DEFAULT 1 CHECK (requiere_pago_anticipado IN (0,1)),
+    vigente_desde                   TEXT    NOT NULL,
+    vigente_hasta                   TEXT,
+    activo                          INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1))
+);
+CREATE UNIQUE INDEX ux_promocion_activa
+    ON promocion(servicio_id, dia_semana) WHERE activo = 1;
+
+CREATE TABLE secuencia_folio (
+    anio           INTEGER PRIMARY KEY,
+    ultimo_numero  INTEGER NOT NULL DEFAULT 0 CHECK (ultimo_numero >= 0)
+);
+
+CREATE TABLE orden (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    folio                     TEXT    NOT NULL UNIQUE,
+    cliente_id                INTEGER NOT NULL REFERENCES cliente(id),
+    estado                    TEXT    NOT NULL CHECK (estado IN (
+                                  'RECIBIDA','EN_PROCESO','LISTA','ENTREGADA','CANCELADA')),
+    creado_at                 INTEGER NOT NULL,
+    actualizado_at            INTEGER NOT NULL,
+    fecha_entrega_estimada    TEXT,
+    subtotal_centavos         INTEGER NOT NULL DEFAULT 0 CHECK (subtotal_centavos >= 0),
+    promocion_id              INTEGER REFERENCES promocion(id),
+    ahorro_promocion_centavos INTEGER NOT NULL DEFAULT 0 CHECK (ahorro_promocion_centavos >= 0),
+    domicilio_metros          INTEGER CHECK (domicilio_metros IS NULL OR domicilio_metros >= 0),
+    domicilio_detalle         TEXT,
+    domicilio_centavos        INTEGER NOT NULL DEFAULT 0 CHECK (domicilio_centavos >= 0),
+    iva_centavos              INTEGER NOT NULL DEFAULT 0 CHECK (iva_centavos >= 0),
+    total_centavos            INTEGER NOT NULL DEFAULT 0 CHECK (total_centavos >= 0),
+    anticipo_centavos         INTEGER NOT NULL DEFAULT 0 CHECK (anticipo_centavos >= 0),
+    saldo_centavos            INTEGER NOT NULL DEFAULT 0 CHECK (saldo_centavos >= 0),
+    turno_id                  INTEGER,
+    creado_por                INTEGER NOT NULL REFERENCES usuario(id),
+    version                   INTEGER NOT NULL DEFAULT 0,
+    notas                     TEXT
+);
+CREATE INDEX ix_orden_cliente ON orden(cliente_id);
+CREATE INDEX ix_orden_estado ON orden(estado);
+CREATE INDEX ix_orden_creado ON orden(creado_at);
+
+CREATE TABLE orden_item (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_id                 INTEGER NOT NULL REFERENCES orden(id),
+    linea                    INTEGER NOT NULL CHECK (linea > 0),
+    servicio_id              INTEGER NOT NULL REFERENCES servicio(id),
+    variante_id              INTEGER REFERENCES servicio_variante(id),
+    descripcion              TEXT    NOT NULL,
+    cantidad                 INTEGER NOT NULL DEFAULT 1 CHECK (cantidad > 0),
+    peso_gramos              INTEGER NOT NULL DEFAULT 0 CHECK (peso_gramos >= 0),
+    peso_facturable_gramos   INTEGER NOT NULL DEFAULT 0 CHECK (peso_facturable_gramos >= 0),
+    cargas                   INTEGER NOT NULL DEFAULT 1 CHECK (cargas > 0),
+    precio_unitario_centavos INTEGER NOT NULL CHECK (precio_unitario_centavos >= 0),
+    multiplicador            INTEGER NOT NULL DEFAULT 1 CHECK (multiplicador > 0),
+    subtotal_centavos        INTEGER NOT NULL CHECK (subtotal_centavos >= 0),
+    iva_centavos             INTEGER NOT NULL DEFAULT 0 CHECK (iva_centavos >= 0),
+    promocion_aplicada       INTEGER NOT NULL DEFAULT 0 CHECK (promocion_aplicada IN (0,1)),
+    ahorro_centavos          INTEGER NOT NULL DEFAULT 0 CHECK (ahorro_centavos >= 0),
+    autorizado_por           INTEGER REFERENCES usuario(id),
+    observaciones            TEXT,
+    UNIQUE (orden_id, linea)
+);
+CREATE INDEX ix_item_orden ON orden_item(orden_id);
+
+CREATE TABLE ticket_impresion (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_id        INTEGER NOT NULL REFERENCES orden(id),
+    copia           TEXT    NOT NULL CHECK (copia IN ('CLIENTE','CONTROL','CANASTA')),
+    estado          TEXT    NOT NULL CHECK (estado IN ('PENDIENTE','IMPRESO','FALLIDO')),
+    intentos        INTEGER NOT NULL DEFAULT 0 CHECK (intentos >= 0),
+    impreso_at      INTEGER,
+    usuario_id      INTEGER NOT NULL REFERENCES usuario(id),
+    reimpresion_de  INTEGER REFERENCES ticket_impresion(id),
+    creado_at       INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX ux_ticket_original
+    ON ticket_impresion(orden_id, copia) WHERE reimpresion_de IS NULL;
+CREATE INDEX ix_ticket_pendiente ON ticket_impresion(estado);
+
+CREATE TABLE evento_auditoria (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    entidad       TEXT    NOT NULL,
+    entidad_id    TEXT    NOT NULL,
+    accion        TEXT    NOT NULL,
+    actor_id      INTEGER REFERENCES usuario(id),
+    ocurrido_at   INTEGER NOT NULL,
+    antes         TEXT,
+    despues       TEXT,
+    hash_anterior TEXT    NOT NULL,
+    hash_actual   TEXT    NOT NULL
+);
+CREATE INDEX ix_auditoria_entidad ON evento_auditoria(entidad, entidad_id);
+CREATE INDEX ix_auditoria_fecha ON evento_auditoria(ocurrido_at);
+
+CREATE TRIGGER tr_auditoria_no_update
+BEFORE UPDATE ON evento_auditoria
+BEGIN
+    SELECT RAISE(ABORT, 'evento_auditoria es append-only');
+END;
+
+CREATE TRIGGER tr_auditoria_no_delete
+BEFORE DELETE ON evento_auditoria
+BEGIN
+    SELECT RAISE(ABORT, 'evento_auditoria es append-only');
+END;
+```
+
+Notas:
+
+- `foreign_keys` se activa desde la URL JDBC (`foreign_keys=on`), no con un
+  `PRAGMA` dentro de la migración: Flyway ejecuta cada migración en una
+  transacción y el pragma sería un no-op.
+- `orden.turno_id` queda sin FK hasta que exista `turno_caja` en Fase 2.
+- `orden_item.autorizado_por` solo aplica a `PRECIO_VARIABLE`; en los demás
+  tipos queda `NULL`.
+- `orden_item.peso_facturable_gramos` guarda el peso usado en el cálculo
+  (por ejemplo 5000 cuando el cliente trae 3 kg de lavado).
+- Los `CHECK` de dinero y peso son la última red; la validación principal
+  está en el dominio.
+
+---
+
+## 5. Datos iniciales `V2__catalogo_inicial.sql`
+
+Se cargan con `INSERT ... SELECT` sobre `servicio.codigo` para no depender de
+ids. Los precios son los de `docs/LISTA-DE-PRECIOS.md`; el administrador puede
+cambiarlos después.
+
+### 5.1 Servicios
+
+| `codigo` | Nombre | Tipo | Mín. gramos | Mín. centavos | Promoción |
+|---|---|---|---:|---:|---|
+| `LAVADO` | Lavado de ropa | `POR_KG` | 5000 | 0 | Sí |
+| `EXPRESS` | Lavado express | `POR_KG` | 5000 | 0 | No |
+| `SECADO` | Secado | `POR_KG` | 0 | 7500 | No |
+| `EDREDON` | Edredón | `POR_TAMANO` | 0 | 0 | No |
+| `EDRECOLCHA` | Edrecolcha | `POR_TAMANO` | 0 | 0 | No |
+| `COBERTOR` | Cobertor | `POR_TAMANO` | 0 | 0 | No |
+| `TENIS` | Tenis | `POR_PIEZA` | 0 | 0 | No |
+| `CHAMARRA` | Chamarra | `POR_PIEZA` | 0 | 0 | No |
+| `ALMOHADA` | Almohada | `POR_PIEZA` | 0 | 0 | No |
+| `TAPETE` | Tapete pequeño | `POR_PIEZA` | 0 | 0 | No |
+| `MOCHILA` | Mochila | `POR_PIEZA` | 0 | 0 | No |
+| `PLANCHADO` | Planchado | `POR_PIEZA_GRANDE` | 0 | 0 | No |
+| `COSTURA` | Costura | `PRECIO_VARIABLE` | 0 | 0 | No |
+| `DOMICILIO` | Servicio a domicilio | `DOMICILIO_KM` | 0 | 3000 | No |
+
+`COSTURA.requiere_autorizacion = 1`. `LAVADO.permite_promocion = 1`.
+
+### 5.2 Variantes y precios
+
+| Servicio | Variante | Precio | Comisión | Grande | Extra-grande |
+|---|---|---:|---:|---:|---:|
+| Lavado de ropa | Normal | 2000 /kg | — | 0 | 0 |
+| Lavado express | Normal | 3000 /kg | — | 0 | 0 |
+| Secado | Normal | 1500 /kg | — | 0 | 0 |
+| Edredón | Individual / Matrimonial / Kingsize | 9000 / 11000 / 12000 | — | 0 | 0 |
+| Edrecolcha | Individual / Matrimonial / Kingsize | 8000 / 9000 / 10000 | — | 0 | 0 |
+| Cobertor | Individual / Matrimonial / Kingsize | 8000 / 9000 / 10000 | — | 0 | 0 |
+| Tenis | Único | 10000 | — | 0 | 0 |
+| Chamarra | Único | 10000 | — | 0 | 0 |
+| Almohada | Chica / Grande | 6000 / 8000 | — | 0 | 0 |
+| Tapete pequeño | Único | 6000 | — | 0 | 0 |
+| Mochila | Único | 9000 | — | 0 | 0 |
+| Planchado | Normal | 1500 | 500 | 0 | 0 |
+| Planchado | Grande | 3000 | 1000 | 1 | 0 |
+| Planchado | Extra-grande | 6000 | 3000 | 0 | 1 |
+
+Costura y domicilio no llevan variantes.
+
+### 5.3 Empleadas y promoción
+
+- `empleado`: Enedelia (`es_comisionista=1`, `recibe_sueldo=1`), Moria
+  (igual), Amalia (`es_comisionista=1`, `recibe_sueldo=0`). Sin `usuario_id`;
+  el administrador las vincula cuando cree sus cuentas.
+- `promocion`: "Miércoles $18/kg", `dia_semana = 3` (ISO-8601: lunes = 1),
+  `servicio_id = LAVADO`, `precio_promocional_kg_centavos = 1800`,
+  `requiere_pago_anticipado = 1`, `vigente_desde = '2026-01-01'`, activa.
+  La promoción **no se aplica** en Fase 1; solo queda configurada.
+
+---
+
+## 6. Primer administrador
+
+No hay usuario semilla ni contraseña por defecto.
+
+1. `GET /setup`: si `SELECT COUNT(*) FROM usuario` es 0, muestra el formulario.
+   Si ya hay usuarios, responde **404**.
+2. `POST /setup`: valida `username` (3–32, `[a-z0-9._-]`), nombre y contraseña
+   (mínimo 12 caracteres, distinta del username, confirmación). Crea un
+   `ADMINISTRADOR`, registra `SETUP_ADMIN` en auditoría y redirige a
+   `/login?setup=ok`.
+3. La comprobación y el `INSERT` van en una sola transacción; si otra sesión
+   ya creó un usuario, responde **409** y no crea nada.
+4. Después del setup, `/setup` deja de existir para siempre.
+
+La contraseña se guarda con BCrypt (fuerza 12). Nunca se registra en logs.
+
+---
+
+## 7. Cálculo de la orden
+
+Todo el cálculo es de servidor y determinista. El cliente solo manda
+servicio, variante, cantidad, peso y cargas; **nunca** precios ni totales.
+
+### 7.1 Fórmulas
+
+```
+roundHalfUp(n, d) = (n * 2 + d) / (d * 2)        // enteros no negativos
+
+POR_KG:
+  peso_facturable = max(peso_gramos, minimo_gramos)
+  bruto = roundHalfUp(precio_kg_centavos * peso_facturable, 1000)
+  subtotal = max(bruto, minimo_centavos)
+
+POR_TAMANO / POR_PIEZA / POR_PIEZA_GRANDE:
+  subtotal = max(precio_variante_centavos * cantidad * multiplicador,
+                 minimo_centavos)
+
+PRECIO_VARIABLE:
+  subtotal = max(monto_capturado, minimo_centavos)   // cantidad = 1
+```
+
+- `multiplicador` es 1 en Fase 1: el precio de la variante ya distingue
+  normal, grande y extra-grande.
+- En líneas `POR_KG`, `cantidad = 1` y manda `peso_gramos`; en líneas por
+  pieza, `peso_gramos = 0` y manda `cantidad`. En `PRECIO_VARIABLE`,
+  `cantidad = 1` y el monto va en `precio_unitario_centavos`.
+- `subtotal_orden = suma(subtotal de líneas)`.
+- `total = subtotal_orden − ahorro_promocion + domicilio` (ahorro y domicilio
+  en 0 durante Fase 1).
+- `iva_centavos = roundHalfUp(total * 16, 116)`; es informativo y **no** se
+  suma al total.
+- `orden_item.iva_centavos` se calcula por línea solo para el detalle del
+  ticket; el IVA que se reporta es el de la orden y **no** se obtiene sumando
+  las líneas (evita diferencias de redondeo).
+- `saldo = total − anticipo` (anticipo 0 en Fase 1).
+- Se rechaza cualquier línea con `subtotal <= 0`.
+
+### 7.2 Ejemplos de aceptación
+
+| Caso | Cálculo | Total |
+|---|---|---:|
+| Lavado 3.0 kg | mínimo 5 kg → 2000 × 5000 / 1000 | $100.00 |
+| Lavado 6.2 kg | 2000 × 6200 / 1000 | $124.00 |
+| Express 5.4 kg | 3000 × 5400 / 1000 | $162.00 |
+| Secado 4.0 kg | mínimo $75 | $75.00 |
+| Secado 5.4 kg | 1500 × 5400 / 1000 = 8100 | $81.00 |
+| Edredón kingsize | 12000 | $120.00 |
+| 2 tenis | 10000 × 2 | $200.00 |
+| Planchado 2 normal + 1 grande + 1 extra | 1500×2 + 3000 + 6000 | $120.00 |
+| Orden anterior | IVA incluido 16% | $16.55 |
+| Costura $150 | monto capturado | $150.00 |
+
+El IVA del ejemplo de $120.00 es `roundHalfUp(12000×16, 116) = 1655`.
+
+### 7.3 IVA y precios
+
+Los precios ya incluyen IVA. No se agrega línea de impuesto, no se resta y no
+se muestra un subtotal sin IVA. Solo se guarda `iva_centavos` para reportes.
+
+---
+
+## 8. Folio
+
+- Formato `LAV-AAAA-000001`, secuencia anual.
+- Se genera dentro de la transacción de creación:
+
+```sql
+INSERT INTO secuencia_folio (anio, ultimo_numero)
+VALUES (:anio, 1)
+ON CONFLICT(anio) DO UPDATE SET ultimo_numero = ultimo_numero + 1
+RETURNING ultimo_numero;
+```
+
+- El año se toma de `LocalDate.now(ZONA_NEGOCIO)`.
+- No se reutilizan folios cancelados.
+- El `UNIQUE` de `orden.folio` es la garantía final.
+
+---
+
+## 9. Máquina de estados
+
+```
+RECIBIDA ──> EN_PROCESO ──> LISTA ──> ENTREGADA
+    │             │            │
+    └─────────────┴────────────┴──> CANCELADA
+                  LISTA ──(reproceso, admin)──> EN_PROCESO
+```
+
+| Transición | Rol | Condición |
+|---|---|---|
+| RECIBIDA → EN_PROCESO | Operador, Admin | Sin líneas pendientes de autorización |
+| EN_PROCESO → LISTA | Operador, Admin | Todos los ítems terminados |
+| LISTA → ENTREGADA | Operador, Admin | `saldo = 0` (no alcanzable hasta Fase 2) |
+| LISTA → EN_PROCESO | Admin | Reproceso; se conserva historial |
+| RECIBIDA / EN_PROCESO / LISTA → CANCELADA | Admin | Motivo obligatorio; auditoría |
+| ENTREGADA → * | Nadie | No se reabre; un reproceso genera orden nueva |
+
+Reglas:
+
+- Toda transición escribe `evento_auditoria` con estado anterior y nuevo.
+- `CANCELADA` no borra la orden ni sus líneas.
+- El operador puede **solicitar** cancelación, pero solo el administrador la
+  ejecuta (en Fase 1 la solicitud es una nota y el aviso en pantalla; el flujo
+  formal de aprobación llega con pagos).
+- `ENTREGADA` se implementa con la guarda `saldo = 0`; queda inactiva hasta
+  que existan pagos.
+
+---
+
+## 10. Costura con precio variable
+
+1. El operador agrega la línea, captura el monto y una descripción. La línea
+   queda con `autorizado_por = NULL`.
+2. La orden se puede guardar en `RECIBIDA`, pero **no** avanza a `EN_PROCESO`
+   mientras exista una línea de costura sin autorizar.
+3. El administrador ve la cola "Precios por autorizar", revisa el monto y
+   autoriza o rechaza. Autorizar escribe `autorizado_por` y auditoría con
+   monto anterior/nuevo.
+4. Si rechaza, la orden vuelve al operador para corregir; no se borra la
+   línea, se edita y se audita.
+5. Una orden con costura nunca se marca `LISTA` con líneas pendientes.
+
+---
+
+## 11. Tickets
+
+### 11.1 Copias
+
+| Copia | Contenido |
+|---|---|
+| `CLIENTE` | Datos del negocio, folio, fecha, cliente, líneas con precio, subtotal, ahorro, domicilio, total, IVA incluido, anticipo, saldo, leyenda para recoger |
+| `CONTROL` | Igual que cliente + operador, hora, estado, notas internas y detalle de planchado (piezas normal/grande/extra) |
+| `CANASTA` | Folio grande, cliente, servicios **sin precios**, observaciones de lavado, fecha estimada y casilla de entrega |
+
+### 11.2 Formato
+
+- 58 mm, **32 caracteres** por línea, monoespaciado.
+- Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Gabino Barreda #367`,
+  teléfono `3121098567`, lema `"Nosotros lo hacemos por ti"`.
+- Importes alineados a la derecha; descripciones truncadas con `…` si exceden.
+- Charset CP850 en ESC/POS. En PDF, fuente estándar con `WinAnsiEncoding`.
+- Sin códigos de barras, sin logo y sin CFDI.
+- El ticket muestra `IVA incluido 16%: $X` como dato informativo.
+
+### 11.3 Contrato
+
+```java
+public interface TicketPrinter {
+    void print(TicketDoc doc, TicketCopy copy) throws TicketPrintException;
+}
+```
+
+- `TicketDoc` es inmutable y contiene solo datos ya calculados (folio, líneas,
+  totales, textos). `ticket` no consulta la base.
+- Adaptadores: `PdfTicketPrinter`, `EscPosTicketPrinter`, `FakeTicketPrinter`.
+- Selección por configuración:
+
+```yaml
+lava:
+  print:
+    mode: ${LAVA_PRINT_MODE:pdf}          # pdf | escpos | fake
+    output-dir: ${LAVA_TICKET_OUTPUT_DIR:./tickets}
+```
+
+- PDF: un archivo por copia, `LAV-2026-000001-CLIENTE.pdf`, en `output-dir`.
+- El adaptador falso captura los documentos en memoria para pruebas.
+
+### 11.4 Cola e idempotencia
+
+- Al crear la orden se insertan **tres** filas `PENDIENTE` en
+  `ticket_impresion`, en la misma transacción, una por copia.
+- Después del commit se procesan las pendientes.
+- Reclamar trabajo: `UPDATE ticket_impresion SET estado='IMPRESO',
+  impreso_at=?, intentos=intentos+1 WHERE id=? AND estado='PENDIENTE'`.
+  Si no actualiza filas, otro proceso ya lo tomó.
+- Si la impresora falla: `estado='FALLIDO'`, `intentos+1`; la UI ofrece
+  "Reimprimir". No hay reintento automático infinito.
+- Reimprimir crea una fila nueva con `reimpresion_de` y auditoría; nunca
+  duplica la original.
+- El índice parcial garantiza una sola copia original por orden y tipo.
+
+---
+
+## 12. Seguridad y sesión
+
+- Formulario propio en `/login`; sin HTTP Basic.
+- BCrypt fuerza 12; `username` sin distinguir mayúsculas.
+- Sesión de **30 minutos** (`server.servlet.session.timeout: 30m`).
+- Cookie `HttpOnly`, `SameSite=Lax`; sin `Secure` porque el tráfico es HTTP
+  en loopback.
+- CSRF activo en todos los POST; los formularios Thymeleaf incluyen el token.
+  HTMX se usa para lecturas y fragmentos; las mutaciones van por formulario.
+- Logout por POST.
+- Sin "recordarme", sin recuperación por correo, sin OAuth.
+- Autoridades: `ROLE_OPERADOR`, `ROLE_ADMINISTRADOR`, `ROLE_SOPORTE`.
+
+| Ruta | Acceso |
+|---|---|
+| `/login`, `/setup`, `/css/**`, `/js/**`, `/vendor/**`, `/favicon.ico` | público |
+| `/actuator/health` | público (solo loopback) |
+| `/soporte/**` | Soporte, Administrador |
+| `/catalogo/**`, `/usuarios/**`, `/auditoria/**` | Administrador |
+| `/**` | autenticado |
+
+- El último administrador activo no se puede desactivar ni cambiar de rol.
+- Resetear contraseña o desactivar un usuario expira sus sesiones activas con
+  `SessionRegistry` (registrado vía `HttpSessionEventPublisher`). No se
+  espera a que venza el timeout de 30 minutos.
+- Los errores de login no revelan si el usuario existe.
+
+---
+
+## 13. Auditoría
+
+Eventos mínimos:
+
+- `SETUP_ADMIN`, `LOGIN_OK`, `LOGIN_FALLO`, `LOGOUT`.
+- `CLIENTE_CREADO`, `CLIENTE_EDITADO`, `CLIENTE_DESACTIVADO`.
+- `SERVICIO_CREADO`, `SERVICIO_EDITADO`, `VARIANTE_CREADA`,
+  `PRECIO_CAMBIADO` (con antes/después).
+- `ORDEN_CREADA`, `ORDEN_EDITADA`, `ORDEN_ESTADO`, `COSTURA_AUTORIZADA`,
+  `COSTURA_RECHAZADA`.
+- `TICKET_IMPRESO`, `TICKET_FALLIDO`, `TICKET_REIMPRESO`.
+- `USUARIO_CREADO`, `USUARIO_DESACTIVADO`, `PASSWORD_RESET`.
+
+Cadena de hash:
+
+```
+payload    = entidad|entidad_id|accion|actor_id|ocurrido_at|antes|despues
+hash_actual = SHA-256(hash_anterior + payload)     // hexadecimal
+```
+
+El primer evento usa `hash_anterior` = 64 ceros. `antes` y `despues` son JSON
+canónico (claves ordenadas). La pantalla `/auditoria` permite filtrar y
+**verificar la cadena**; si se rompe, se muestra una alerta y se registra el
+hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
+
+---
+
+## 14. Pantallas
+
+| Ruta | Pantalla | Rol |
+|---|---|---|
+| `/setup` | Alta del primer administrador (una sola vez) | público |
+| `/login` | Acceso | público |
+| `/` | Panel del día: órdenes de hoy, pendientes por estado, accesos rápidos | autenticado |
+| `/clientes` | Lista, búsqueda por nombre/teléfono, alta y edición | Operador, Admin |
+| `/clientes/{id}` | Ficha, historial de órdenes | Operador, Admin |
+| `/ordenes/nueva` | Captura: cliente, líneas, peso, cargas, vista previa del total | Operador, Admin |
+| `/ordenes` | Búsqueda por folio, cliente, teléfono, estado y fecha | Operador, Admin |
+| `/ordenes/{folio}` | Detalle, estados, tickets, reimpresión, cancelación | Operador, Admin |
+| `/ordenes/{folio}/editar` | Editar líneas solo en `RECIBIDA` | Operador, Admin |
+| `/autorizaciones` | Cola de costura por autorizar | Admin |
+| `/catalogo` | Servicios, variantes, precios y promoción | Admin |
+| `/usuarios` | Alta, baja, rol y reset de contraseña | Admin |
+| `/auditoria` | Consulta y verificación de cadena | Admin |
+| `/soporte` | Versión, estado de la base y de la impresora; sin PII | Soporte, Admin |
+
+Lineamientos de UI:
+
+- Todo en español, `lang="es-MX"`, teclado primero, foco visible.
+- Formularios con etiquetas, mensajes de error junto al campo y resumen arriba.
+- Nada de CDN: CSS, HTMX y fuentes servidos localmente.
+- Importes con `$1,234.56`; pesos con `6.2 kg`; fechas `dd/mm/aaaa`.
+- Confirmación explícita antes de cancelar o desactivar.
+
+---
+
+## 15. Configuración nueva
+
+```yaml
+server:
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+
+lava:
+  business:
+    timezone: America/Mexico_City
+    nombre: "Limpio & Liso Lavandería"
+    direccion: "Gabino Barreda #367"
+    telefono: "3121098567"
+    lema: "Nosotros lo hacemos por ti"
+  print:
+    mode: ${LAVA_PRINT_MODE:pdf}
+    output-dir: ${LAVA_TICKET_OUTPUT_DIR:./tickets}
+```
+
+`LAVA_PRINT_MODE=fake` en pruebas; `pdf` en desarrollo; `escpos` en producción
+cuando la impresora esté validada.
+
+---
+
+## 16. Pruebas y criterios de aceptación
+
+### 16.1 Unitarias (dominio, sin Spring)
+
+- Mínimo de 5 kg: 3.0 kg → $100.00; 4.999 kg → $100.00; 5.0 kg → $100.00.
+- Lavado 6.2 kg → $124.00; express 5.4 kg → $162.00.
+- Secado 4.0 kg → $75.00; 5.4 kg → $81.00; 0 kg rechazado.
+- Tamaños: edredón, edrecolcha y cobertor en sus tres variantes.
+- Piezas: tenis, chamarra, almohada chica/grande, tapete, mochila.
+- Planchado: normal, grande y extra-grande; comisión snapshotteada.
+- Redondeo mitad hacia arriba en `roundHalfUp` (0.5, 1.5, 2.5).
+- IVA incluido: `roundHalfUp(total×16, 116)`; no se suma.
+- Costura: monto variable, pendiente de autorización, bloqueo de estado.
+- Folio: formato, año, secuencia y no reutilización.
+- Máquina de estados: todas las transiciones válidas e inválidas por rol.
+- Hash de auditoría: cadena válida y detección de alteración.
+
+### 16.2 Integración (SQLite real en archivo temporal)
+
+- Flyway aplica `V1` y `V2` desde cero.
+- Alta de cliente y orden; totales persistidos coinciden con el dominio.
+- Folio único con dos creaciones consecutivas; `UNIQUE` ante duplicado.
+- Rollback: si falla la inserción de un ítem, no queda orden huérfana.
+- `evento_auditoria` rechaza UPDATE y DELETE.
+- `ticket_impresion`: tres filas originales; reimpresión crea una nueva.
+- Búsqueda por folio, nombre y teléfono normalizado.
+
+### 16.3 Web y seguridad (MockMvc)
+
+- `/setup` funciona con 0 usuarios y da 404 con usuarios.
+- Login correcto/incorrecto; no filtra existencia de usuario.
+- Matriz de roles: operador no entra a catálogo, usuarios ni auditoría.
+- Soporte no ve clientes, órdenes ni precios.
+- POST sin CSRF → 403.
+- Sesión configurada a 30 minutos.
+- Último administrador no se puede desactivar.
+- Cancelación sin rol administrador → 403.
+
+### 16.4 Impresión
+
+- El adaptador falso recibe exactamente tres documentos por orden.
+- PDF: se generan tres archivos con el folio y la copia en el nombre.
+- Golden de texto: 32 columnas, acentos y ñ correctos.
+- Fallo de impresora → `FALLIDO`, sin duplicar; reimpresión auditada.
+
+### 16.5 Criterios de aceptación de la fase
+
+1. Se crea una orden de lavado de 6.2 kg y el total es $124.00.
+2. Una orden de 3 kg cobra el mínimo de 5 kg ($100.00).
+3. Una orden de secado de 4 kg cobra $75.00.
+4. Se imprimen las tres copias (PDF en desarrollo) y se reimprime sin duplicar.
+5. Se consulta la orden por folio, cliente y teléfono.
+6. La orden recorre `RECIBIDA → EN_PROCESO → LISTA` con auditoría.
+7. El operador no puede cancelar; el administrador sí, con motivo y auditoría.
+8. El catálogo y los precios solo los cambia el administrador y queda el
+   antes/después auditado.
+9. La costura no avanza sin autorización del administrador.
+10. `.\gradlew.bat check` verde, cobertura ≥ 80% global y ≥ 90% en cálculo de
+    dinero, y revisión independiente del Reviewer.
+
+---
+
+## 17. Orden de implementación sugerido
+
+1. `shared`: `Dinero`, `Peso`, `Reloj`, `ZonaNegocio`, errores.
+2. `V1` + `V2` + pruebas de migración.
+3. `identity`: setup, login, usuarios, roles, sesión.
+4. `audit`: registro y cadena de hash.
+5. `customer`: repositorio, servicio, pantallas.
+6. `catalog`: repositorio, precios, pantallas de administrador.
+7. `order`: calculadora, folio, estados, repositorio, pantallas.
+8. `ticket`: contrato, PDF, falso, cola, reimpresión.
+9. Pruebas de seguridad y matriz de roles.
+10. Revisión del Reviewer y correcciones.
+
+Cada paso debe dejar `check` verde. No se acumulan pasos sin pruebas.
+
+---
+
+## 18. Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Impresora física sin validar | Adaptador PDF/falso; el real se prueba cuando el dueño defina el modelo |
+| HTMX vendorizado con versión incorrecta | Fijar una versión estable, guardarla en `static/vendor` y documentarla; sin CDN |
+| Costura bloquea órdenes por autorización | Cola visible en el panel del administrador y aviso al operador |
+| Zona horaria del sistema distinta | `ZoneId` fijo; pruebas con fechas cercanas a medianoche |
+| SQLite un solo escritor | Pool de 1 conexión; transacciones cortas; sin reportes pesados en F1 |
+| Cambios de precio afectan órdenes viejas | Snapshot en `orden_item`; probado |
+| Auditoría se vuelve cuello de botella | Inserción append-only; índice por entidad y fecha |
+
+---
+
+## 19. Decisiones registradas
+
+- **ADR-035:** primer administrador por `/setup` de un solo uso, sin
+  credenciales por defecto.
+- **ADR-036:** una migración por fase; `V1` solo tablas de Fase 1 y `V2` datos
+  iniciales.
+- **ADR-037:** fechas-hora en epoch UTC y fechas de negocio en
+  `America/Mexico_City`.
+- **ADR-038:** IVA incluido informativo; nunca se suma al total.
+- **ADR-039:** mínimos (`minimo_gramos`, `minimo_centavos`) como datos del
+  catálogo, no como constantes de código.

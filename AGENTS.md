@@ -2,6 +2,7 @@
 
 ## Repo state
 - **Fase 0 (baseline técnico) completada.** La aplicación Spring Boot compila, pasa pruebas y arranca en `http://127.0.0.1:8080`. Todavía **no hay lógica de negocio, controladores propios, usuarios ni tablas de negocio**. Quedan pendientes el spike con la impresora física y la instalación offline; ninguno bloquea la Fase 1.
+- **Fase 1 especificada, aún sin implementar:** `docs/FASE-1-ESPECIFICACION.md` define esquema `V1`, datos iniciales `V2`, cálculo, folio, estados, tickets, seguridad y criterios de aceptación.
 - `docs/` es la fuente de verdad del producto: `docs/PLAN-MAESTRE.md` (arquitectura y reglas) y `docs/LISTA-DE-PRECIOS.md` (precios vigentes). Son documentos vivos.
 - El esqueleto anterior (`lyl.robotina`, Java 27, Modulith M1, Lombok, docker-compose) fue eliminado. No lo reintroduzcas.
 - The default branch is `Master` (capital M), not `main`.
@@ -37,6 +38,7 @@ Ejecutar desde la raíz del repositorio en PowerShell:
 
 ## When adding code
 - Sigue la arquitectura modular de `docs/PLAN-MAESTRE.md`; no inventes capas ni dependencias.
+- Antes de implementar una fase, lee su especificación (`docs/FASE-1-ESPECIFICACION.md`).
 - Toda tabla nueva entra por una migración `src/main/resources/db/migration/Vn__descripcion.sql`. Nunca edites una migración ya aplicada: agrega otra.
 - Agrega pruebas por cada regla de dinero y actualiza este archivo si cambian los comandos.
 - Toda decisión de alcance, dinero o arquitectura se registra como ADR en el plan.

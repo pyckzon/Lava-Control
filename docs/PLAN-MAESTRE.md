@@ -809,6 +809,11 @@ Plan por fases:
 | ADR-032 | Impresión por puerto `TicketPrinter`: ESC/POS (`escpos-coffee` sobre `javax.print`) + PDFBox 3.x + adaptador falso; **sin USB raw** | Propuesta; ver `docs/SPIKES-FASE-0.md` §2 | Un solo driver, sin libs nativas ni permisos extra |
 | ADR-033 | Empaquetado offline con `jpackage --type app-image` + **WinSW**; sin MSI/WiX ni Docker | Propuesta; ver `docs/SPIKES-FASE-0.md` §3 | Instalación y rollback simples sin internet |
 | ADR-034 | Migraciones con **Flyway 12.11.0** (BOM de Boot 4.2) sobre SQLite, forward-only en `db/migration/Vn__*.sql`; sin `flyway-database-nc-sqlite` ni runner propio | Implementada en Fase 0 | Checksums y validación probados; no reimplementar casos borde con dinero |
+| ADR-035 | Primer administrador por `/setup` de un solo uso; sin credenciales por defecto | Aprobada; ver `docs/FASE-1-ESPECIFICACION.md` §6 | Evita contraseñas semilla y funciona offline |
+| ADR-036 | Una migración por fase: `V1` esquema de Fase 1, `V2` datos iniciales; sin tablas futuras | Aprobada; ver especificación §4–5 | Evita congelar tablas que aún no se usan |
+| ADR-037 | Fechas-hora en **epoch UTC**; fechas de negocio en `America/Mexico_City` | Aprobada; ver especificación §3 | Evita ambigüedad de zona y DST en reportes |
+| ADR-038 | IVA incluido **informativo** (`iva_centavos = round(total×16/116)`); nunca se suma | Aprobada; ver especificación §7.3 | Coincide con la lista de precios y evita doble cobro |
+| ADR-039 | Mínimos (`minimo_gramos`, `minimo_centavos`) como datos del catálogo, no constantes | Aprobada; ver especificación §4–5 | El administrador ajusta reglas sin recompilar |
 
 ### 7.3 Estructura de paquetes
 
@@ -997,6 +1002,8 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 **Salida:** la aplicación arranca, `./gradlew check` pasa, hay un ADR por cada decisión y los spikes están documentados.
 
 ### Fase 1 — Catálogo, clientes y órdenes (2–3 semanas)
+
+> **Especificación técnica:** [`docs/FASE-1-ESPECIFICACION.md`](FASE-1-ESPECIFICACION.md). Define esquema `V1`, datos iniciales `V2`, cálculo, folio, estados, tickets, seguridad y criterios de aceptación.
 
 - Login/roles y primer administrador.
 - CRUD de clientes.
