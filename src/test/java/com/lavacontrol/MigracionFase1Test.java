@@ -4,6 +4,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -198,7 +200,8 @@ class MigracionFase1Test {
 		assertThat(contar("SELECT COUNT(*) FROM ticket_impresion WHERE estado = 'EN_PROCESO'"))
 			.isOne();
 		assertThatThrownBy(() -> insertarTicket(ordenId, "CANASTA", "VENCIDO", null))
-			.isInstanceOf(SQLException.class);
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("CHECK constraint failed");
 	}
 
 	// ------------------------------------------------------------ datos
@@ -225,15 +228,33 @@ class MigracionFase1Test {
 				""")).containsExactly("Amalia");
 	}
 
-	@Test
-	void precios_claveDeLaListaDePrecios() throws SQLException {
-		assertThat(precioVariante("LAVADO", "Normal")).isEqualTo(2000);
-		assertThat(precioVariante("EXPRESS", "Normal")).isEqualTo(3000);
-		assertThat(precioVariante("SECADO", "Normal")).isEqualTo(1500);
-		assertThat(precioVariante("EDREDON", "Kingsize")).isEqualTo(12000);
-		assertThat(precioVariante("PLANCHADO", "Normal")).isEqualTo(1500);
-		assertThat(precioVariante("PLANCHADO", "Grande")).isEqualTo(3000);
-		assertThat(precioVariante("PLANCHADO", "Extra-grande")).isEqualTo(6000);
+	@ParameterizedTest(name = "{0} / {1} = {2} centavos")
+	@CsvSource({
+			"LAVADO, Normal, 2000",
+			"EXPRESS, Normal, 3000",
+			"SECADO, Normal, 1500",
+			"EDREDON, Individual, 9000",
+			"EDREDON, Matrimonial, 11000",
+			"EDREDON, Kingsize, 12000",
+			"EDRECOLCHA, Individual, 8000",
+			"EDRECOLCHA, Matrimonial, 9000",
+			"EDRECOLCHA, Kingsize, 10000",
+			"COBERTOR, Individual, 8000",
+			"COBERTOR, Matrimonial, 9000",
+			"COBERTOR, Kingsize, 10000",
+			"TENIS, Único, 10000",
+			"CHAMARRA, Único, 10000",
+			"ALMOHADA, Chica, 6000",
+			"ALMOHADA, Grande, 8000",
+			"TAPETE, Único, 6000",
+			"MOCHILA, Único, 9000",
+			"PLANCHADO, Normal, 1500",
+			"PLANCHADO, Grande, 3000",
+			"PLANCHADO, Extra-grande, 6000"
+	})
+	void precios_todasLasVariantesCoincidenConLaLista(String codigo, String variante, int esperado)
+			throws SQLException {
+		assertThat(precioVariante(codigo, variante)).isEqualTo(esperado);
 	}
 
 	@Test
@@ -303,6 +324,27 @@ class MigracionFase1Test {
 	}
 
 	@Test
+	void integridad_laUrlDeProduccionActivaLasLlavesForaneas() throws SQLException {
+		String urlProduccion = "jdbc:sqlite:" + temp.resolve("produccion.db")
+				+ "?journal_mode=WAL&synchronous=FULL&foreign_keys=on&busy_timeout=5000";
+		Flyway.configure()
+			.dataSource(urlProduccion, null, null)
+			.locations("classpath:db/migration")
+			.load()
+			.migrate();
+
+		try (Connection c = DriverManager.getConnection(urlProduccion);
+				Statement s = c.createStatement()) {
+			assertThatThrownBy(() -> s.executeUpdate("""
+					INSERT INTO orden (folio, cliente_id, estado, creado_at, actualizado_at, creado_por)
+					VALUES ('LAV-2026-000098', 999999, 'RECIBIDA', 1, 1, 999999)
+					"""))
+				.isInstanceOf(SQLException.class)
+				.hasMessageContaining("FOREIGN KEY");
+		}
+	}
+
+	@Test
 	void auditoria_rechazaUpdateYDelete() throws SQLException {
 		insertarEvento();
 
@@ -323,11 +365,13 @@ class MigracionFase1Test {
 		insertarUsuario("operadora");
 
 		assertThatThrownBy(() -> insertarUsuario("operadora"))
-			.isInstanceOf(SQLException.class);
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("UNIQUE constraint failed");
 
 		// COLLATE NOCASE: no distingue mayúsculas
 		assertThatThrownBy(() -> insertarUsuario("OPERADORA"))
-			.isInstanceOf(SQLException.class);
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("UNIQUE constraint failed");
 	}
 
 	@Test
@@ -337,7 +381,8 @@ class MigracionFase1Test {
 		insertarOrden(clienteId, usuarioId, "LAV-2026-000001");
 
 		assertThatThrownBy(() -> insertarOrden(clienteId, usuarioId, "LAV-2026-000001"))
-			.isInstanceOf(SQLException.class);
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("UNIQUE constraint failed");
 	}
 
 	@Test
@@ -348,7 +393,8 @@ class MigracionFase1Test {
 		insertarTicket(ordenId, "CLIENTE", "PENDIENTE", null);
 
 		assertThatThrownBy(() -> insertarTicket(ordenId, "CLIENTE", "PENDIENTE", null))
-			.isInstanceOf(SQLException.class);
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("UNIQUE constraint failed");
 
 		// La reimpresión no está limitada por el índice parcial
 		long originalId = consultarInt(

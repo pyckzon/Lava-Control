@@ -57,6 +57,7 @@ tasks.jacocoTestCoverageVerification {
 	violationRules {
 		rule {
 			limit {
+				counter = "LINE"
 				minimum = "0.80".toBigDecimal()
 			}
 		}
@@ -64,6 +65,7 @@ tasks.jacocoTestCoverageVerification {
 			element = "CLASS"
 			includes = listOf("com.lavacontrol.shared.*")
 			limit {
+				counter = "LINE"
 				minimum = "0.90".toBigDecimal()
 			}
 		}

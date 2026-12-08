@@ -27,12 +27,16 @@ public record Peso(long gramos) {
 		if (kilogramos.signum() < 0) {
 			throw new IllegalArgumentException("los kilogramos no pueden ser negativos: " + kilogramos);
 		}
+		BigDecimal normalizado = kilogramos.stripTrailingZeros();
+		if (normalizado.scale() > 3) {
+			throw new IllegalArgumentException(
+					"los kilogramos deben tener como máximo 3 decimales: " + kilogramos);
+		}
 		try {
-			return new Peso(kilogramos.movePointRight(3).longValueExact());
+			return new Peso(normalizado.movePointRight(3).longValueExact());
 		}
 		catch (ArithmeticException ex) {
-			throw new IllegalArgumentException(
-					"los kilogramos deben tener como máximo 3 decimales: " + kilogramos, ex);
+			throw new IllegalArgumentException("los kilogramos están fuera de rango: " + kilogramos, ex);
 		}
 	}
 

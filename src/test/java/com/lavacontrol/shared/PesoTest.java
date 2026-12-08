@@ -59,6 +59,18 @@ class PesoTest {
 	}
 
 	@Test
+	void deKilogramos_aceptaCerosFinalesSinContarDecimales() {
+		assertThat(Peso.deKilogramos(new BigDecimal("6.2000"))).isEqualTo(new Peso(6200));
+	}
+
+	@Test
+	void deKilogramos_rechazaValorFueraDeRangoConMensajePropio() {
+		assertThatThrownBy(() -> Peso.deKilogramos(new BigDecimal("1E+30")))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("fuera de rango");
+	}
+
+	@Test
 	void deKilogramos_rechazaValorNulo() {
 		assertThatThrownBy(() -> Peso.deKilogramos(null))
 			.isInstanceOf(NullPointerException.class);
