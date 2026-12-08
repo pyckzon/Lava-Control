@@ -1,0 +1,385 @@
+package com.lavacontrol;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Integración de las migraciones de la Fase 1 contra SQLite en archivo
+ * temporal. No levanta el contexto de Spring.
+ */
+class MigracionFase1Test {
+
+	private static final List<String> TABLAS_FASE1 = List.of(
+			"usuario", "empleado", "cliente", "servicio", "servicio_variante",
+			"promocion", "secuencia_folio", "orden", "orden_item",
+			"ticket_impresion", "evento_auditoria");
+
+	@TempDir
+	Path temp;
+
+	private String url;
+
+	@BeforeEach
+	void aplicarMigraciones() {
+		Path archivo = temp.resolve("fase1.db");
+		url = "jdbc:sqlite:" + archivo;
+		Flyway.configure()
+			.dataSource(url, null, null)
+			.locations("classpath:db/migration")
+			.load()
+			.migrate();
+	}
+
+	private Connection conexion() throws SQLException {
+		Connection connection = DriverManager.getConnection(url);
+		try (Statement statement = connection.createStatement()) {
+			statement.execute("PRAGMA foreign_keys = ON");
+		}
+		return connection;
+	}
+
+	private int contar(String sql) throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+			assertThat(rs.next()).isTrue();
+			return rs.getInt(1);
+		}
+	}
+
+	private int consultarInt(String sql) throws SQLException {
+		return contar(sql);
+	}
+
+	private String consultarString(String sql) throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+			assertThat(rs.next()).isTrue();
+			return rs.getString(1);
+		}
+	}
+
+	private List<String> consultarLista(String sql) throws SQLException {
+		List<String> valores = new ArrayList<>();
+		try (Connection c = conexion(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+			while (rs.next()) {
+				valores.add(rs.getString(1));
+			}
+		}
+		return valores;
+	}
+
+	private void ejecutar(String sql) throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement()) {
+			s.execute(sql);
+		}
+	}
+
+	private long insertarUsuario(String username) throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement()) {
+			s.executeUpdate("""
+					INSERT INTO usuario (username, password_hash, nombre, rol, creado_at, actualizado_at)
+					VALUES ('%s', 'hash', 'Operadora', 'OPERADOR', 1, 1)
+					""".formatted(username));
+			try (ResultSet rs = s.executeQuery("SELECT last_insert_rowid()")) {
+				assertThat(rs.next()).isTrue();
+				return rs.getLong(1);
+			}
+		}
+	}
+
+	private long insertarCliente() throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement()) {
+			s.executeUpdate("""
+					INSERT INTO cliente (nombre, creado_at, actualizado_at)
+					VALUES ('Cliente Prueba', 1, 1)
+					""");
+			try (ResultSet rs = s.executeQuery("SELECT last_insert_rowid()")) {
+				assertThat(rs.next()).isTrue();
+				return rs.getLong(1);
+			}
+		}
+	}
+
+	private long insertarOrden(long clienteId, long usuarioId, String folio) throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement()) {
+			s.executeUpdate("""
+					INSERT INTO orden (folio, cliente_id, estado, creado_at, actualizado_at, creado_por)
+					VALUES ('%s', %d, 'RECIBIDA', 1, 1, %d)
+					""".formatted(folio, clienteId, usuarioId));
+			try (ResultSet rs = s.executeQuery("SELECT last_insert_rowid()")) {
+				assertThat(rs.next()).isTrue();
+				return rs.getLong(1);
+			}
+		}
+	}
+
+	private void insertarTicket(long ordenId, String copia, String estado, Long reimpresionDe)
+			throws SQLException {
+		String columnaReimpresion = reimpresionDe == null ? "NULL" : String.valueOf(reimpresionDe);
+		ejecutar("""
+				INSERT INTO ticket_impresion (orden_id, copia, estado, reimpresion_de, usuario_id, creado_at)
+				VALUES (%d, '%s', '%s', %s, 1, 1)
+				""".formatted(ordenId, copia, estado, columnaReimpresion));
+	}
+
+	private void insertarEvento() throws SQLException {
+		ejecutar("""
+				INSERT INTO evento_auditoria
+					(entidad, entidad_id, accion, ocurrido_at, hash_anterior, hash_actual)
+				VALUES ('CLIENTE', '1', 'CLIENTE_CREADO', 1, 'x', 'y')
+				""");
+	}
+
+	// ---------------------------------------------------------- migración
+
+	@Test
+	void migracion_aplicaDosVersionesSinErrores() throws SQLException {
+		List<String> versiones = new ArrayList<>();
+		try (Connection c = conexion(); Statement s = c.createStatement();
+				ResultSet rs = s.executeQuery(
+						"SELECT version, success FROM flyway_schema_history ORDER BY installed_rank")) {
+			while (rs.next()) {
+				assertThat(rs.getInt("success")).as("migración exitosa").isOne();
+				versiones.add(rs.getString("version"));
+			}
+		}
+
+		assertThat(versiones).containsExactly("1", "2");
+	}
+
+	@Test
+	void esquema_creaLasOnceTablasDeFase1() throws SQLException {
+		assertThat(contar("""
+				SELECT COUNT(*) FROM sqlite_master
+				WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+				  AND name <> 'flyway_schema_history'
+				""")).isEqualTo(11);
+
+		for (String tabla : TABLAS_FASE1) {
+			assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '"
+					+ tabla + "'")).as("tabla %s", tabla).isEqualTo(1);
+		}
+	}
+
+	@Test
+	void esquema_creaDoceIndicesYDosTriggers() throws SQLException {
+		// Los índices de la tabla de historial los crea Flyway, no V1
+		List<String> indices = consultarLista("""
+				SELECT name FROM sqlite_master
+				WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'flyway_%'
+				ORDER BY name
+				""");
+		assertThat(indices).hasSize(12);
+		assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")).isEqualTo(2);
+	}
+
+	@Test
+	void esquema_ticketAdmiteEstadoEnProcesoYColumnaClaimadoAt() throws SQLException {
+		assertThat(consultarLista(
+				"SELECT name FROM pragma_table_info('ticket_impresion')"))
+			.containsExactly("id", "orden_id", "copia", "estado", "intentos",
+					"claimado_at", "impreso_at", "usuario_id", "reimpresion_de", "creado_at");
+
+		long ordenId = ordenDePrueba();
+		insertarTicket(ordenId, "CONTROL", "EN_PROCESO", null);
+
+		assertThat(contar("SELECT COUNT(*) FROM ticket_impresion WHERE estado = 'EN_PROCESO'"))
+			.isOne();
+		assertThatThrownBy(() -> insertarTicket(ordenId, "CANASTA", "VENCIDO", null))
+			.isInstanceOf(SQLException.class);
+	}
+
+	// ------------------------------------------------------------ datos
+
+	@Test
+	void catalogo_inicialInsertaServiciosVariantesEmpleadasYPromocion() throws SQLException {
+		assertThat(contar("SELECT COUNT(*) FROM servicio")).isEqualTo(14);
+		assertThat(contar("SELECT COUNT(*) FROM servicio_variante")).isEqualTo(21);
+		assertThat(contar("SELECT COUNT(*) FROM empleado")).isEqualTo(3);
+		assertThat(contar("SELECT COUNT(*) FROM promocion")).isOne();
+	}
+
+	@Test
+	void empleadas_tienenBanderasDeComisionYSueldoSinUsuario() throws SQLException {
+		assertThat(consultarLista("""
+				SELECT nombre FROM empleado
+				WHERE es_comisionista = 1 AND recibe_sueldo = 1 AND usuario_id IS NULL
+				ORDER BY nombre
+				""")).containsExactly("Enedelia", "Moria");
+
+		assertThat(consultarLista("""
+				SELECT nombre FROM empleado
+				WHERE es_comisionista = 1 AND recibe_sueldo = 0 AND usuario_id IS NULL
+				""")).containsExactly("Amalia");
+	}
+
+	@Test
+	void precios_claveDeLaListaDePrecios() throws SQLException {
+		assertThat(precioVariante("LAVADO", "Normal")).isEqualTo(2000);
+		assertThat(precioVariante("EXPRESS", "Normal")).isEqualTo(3000);
+		assertThat(precioVariante("SECADO", "Normal")).isEqualTo(1500);
+		assertThat(precioVariante("EDREDON", "Kingsize")).isEqualTo(12000);
+		assertThat(precioVariante("PLANCHADO", "Normal")).isEqualTo(1500);
+		assertThat(precioVariante("PLANCHADO", "Grande")).isEqualTo(3000);
+		assertThat(precioVariante("PLANCHADO", "Extra-grande")).isEqualTo(6000);
+	}
+
+	@Test
+	void comisiones_dePlanchadoSon500_1000_3000() throws SQLException {
+		assertThat(comisionVariante("PLANCHADO", "Normal")).isEqualTo(500);
+		assertThat(comisionVariante("PLANCHADO", "Grande")).isEqualTo(1000);
+		assertThat(comisionVariante("PLANCHADO", "Extra-grande")).isEqualTo(3000);
+		assertThat(consultarInt("""
+				SELECT es_grande FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Grande'
+				""")).isOne();
+		assertThat(consultarInt("""
+				SELECT es_extra_grande FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Extra-grande'
+				""")).isOne();
+	}
+
+	@Test
+	void servicios_tienenMinimosYBanderasDeLaSpec() throws SQLException {
+		assertThat(consultarInt(
+				"SELECT minimo_gramos FROM servicio WHERE codigo = 'LAVADO'")).isEqualTo(5000);
+		assertThat(consultarInt(
+				"SELECT permite_promocion FROM servicio WHERE codigo = 'LAVADO'")).isOne();
+		assertThat(consultarInt(
+				"SELECT minimo_centavos FROM servicio WHERE codigo = 'SECADO'")).isEqualTo(7500);
+		assertThat(consultarInt(
+				"SELECT requiere_autorizacion FROM servicio WHERE codigo = 'COSTURA'")).isOne();
+		assertThat(consultarInt(
+				"SELECT minimo_centavos FROM servicio WHERE codigo = 'DOMICILIO'")).isEqualTo(3000);
+		assertThat(consultarInt(
+				"SELECT minimo_gramos FROM servicio WHERE codigo = 'EXPRESS'")).isEqualTo(5000);
+	}
+
+	@Test
+	void promocion_deMiercolesEstaConfigurada() throws SQLException {
+		assertThat(consultarInt("SELECT COUNT(*) FROM promocion p "
+				+ "JOIN servicio s ON s.id = p.servicio_id "
+				+ "WHERE p.dia_semana = 3 AND s.codigo = 'LAVADO' "
+				+ "AND p.precio_promocional_kg_centavos = 1800 "
+				+ "AND p.requiere_pago_anticipado = 1 "
+				+ "AND p.vigente_desde = '2026-01-01' AND p.vigente_hasta IS NULL "
+				+ "AND p.activo = 1")).isOne();
+	}
+
+	// ------------------------------------------------------- integridad
+
+	@Test
+	void integridad_foreignKeyCheckNoReportaViolaciones() throws SQLException {
+		try (Connection c = conexion(); Statement s = c.createStatement();
+				ResultSet rs = s.executeQuery("PRAGMA foreign_key_check")) {
+			assertThat(rs.next()).as("sin violaciones de llave foránea").isFalse();
+		}
+	}
+
+	@Test
+	void integridad_seRechazaOrdenConClienteInexistente() throws SQLException {
+		long usuarioId = insertarUsuario("operadora");
+
+		assertThatThrownBy(() -> ejecutar("""
+				INSERT INTO orden (folio, cliente_id, estado, creado_at, actualizado_at, creado_por)
+				VALUES ('LAV-2026-000099', 999999, 'RECIBIDA', 1, 1, %d)
+				""".formatted(usuarioId)))
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("FOREIGN KEY");
+	}
+
+	@Test
+	void auditoria_rechazaUpdateYDelete() throws SQLException {
+		insertarEvento();
+
+		assertThatThrownBy(() -> ejecutar(
+				"UPDATE evento_auditoria SET accion = 'TAMPERED' WHERE id = 1"))
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("append-only");
+
+		assertThatThrownBy(() -> ejecutar("DELETE FROM evento_auditoria WHERE id = 1"))
+			.isInstanceOf(SQLException.class)
+			.hasMessageContaining("append-only");
+
+		assertThat(contar("SELECT COUNT(*) FROM evento_auditoria")).isOne();
+	}
+
+	@Test
+	void unicidad_seRechazaUsernameDuplicado() throws SQLException {
+		insertarUsuario("operadora");
+
+		assertThatThrownBy(() -> insertarUsuario("operadora"))
+			.isInstanceOf(SQLException.class);
+
+		// COLLATE NOCASE: no distingue mayúsculas
+		assertThatThrownBy(() -> insertarUsuario("OPERADORA"))
+			.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void unicidad_seRechazaFolioDuplicado() throws SQLException {
+		long usuarioId = insertarUsuario("operadora");
+		long clienteId = insertarCliente();
+		insertarOrden(clienteId, usuarioId, "LAV-2026-000001");
+
+		assertThatThrownBy(() -> insertarOrden(clienteId, usuarioId, "LAV-2026-000001"))
+			.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void unicidad_seRechazaSegundoTicketOriginalPeroPermiteReimpresion() throws SQLException {
+		long usuarioId = insertarUsuario("operadora");
+		long clienteId = insertarCliente();
+		long ordenId = insertarOrden(clienteId, usuarioId, "LAV-2026-000002");
+		insertarTicket(ordenId, "CLIENTE", "PENDIENTE", null);
+
+		assertThatThrownBy(() -> insertarTicket(ordenId, "CLIENTE", "PENDIENTE", null))
+			.isInstanceOf(SQLException.class);
+
+		// La reimpresión no está limitada por el índice parcial
+		long originalId = consultarInt(
+				"SELECT id FROM ticket_impresion WHERE orden_id = " + ordenId
+						+ " AND copia = 'CLIENTE'");
+		insertarTicket(ordenId, "CLIENTE", "PENDIENTE", originalId);
+		assertThat(contar("SELECT COUNT(*) FROM ticket_impresion")).isEqualTo(2);
+	}
+
+	// --------------------------------------------------------- helpers
+
+	private int precioVariante(String codigoServicio, String variante) throws SQLException {
+		return consultarInt("""
+				SELECT v.precio_centavos FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = '%s' AND v.nombre = '%s'
+				""".formatted(codigoServicio, variante));
+	}
+
+	private int comisionVariante(String codigoServicio, String variante) throws SQLException {
+		return consultarInt("""
+				SELECT v.precio_comision_centavos FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = '%s' AND v.nombre = '%s'
+				""".formatted(codigoServicio, variante));
+	}
+
+	private long ordenDePrueba() throws SQLException {
+		long usuarioId = insertarUsuario("operadora");
+		long clienteId = insertarCliente();
+		return insertarOrden(clienteId, usuarioId, "LAV-2026-000003");
+	}
+
+}
