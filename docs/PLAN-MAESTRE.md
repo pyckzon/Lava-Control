@@ -406,11 +406,12 @@ Reglas:
   - Gabino Barreda #367
   - Tel. 3121098567
   - "Nosotros lo hacemos por ti"
-- Al guardar una orden se generan **tres copias**:
-  1. **CLIENTE:** encabezado, folio, fecha, cliente, servicios, precios, subtotal, promoción/ahorro si aplica, IVA incluido, total, anticipo, saldo, método de pago y leyenda para recoger.
+- Al guardar una orden se generan **tres copias** (en Fase 1, solo si no hay
+  costura pendiente de autorización):
+  1. **CLIENTE:** encabezado, folio, fecha, cliente, servicios, precios, total e IVA incluido, y leyenda para recoger. En Fase 1 no muestra promoción, domicilio, anticipo ni saldo (valen 0); se añaden cuando existan pagos.
   2. **CONTROL INTERNO:** igual que la del cliente + operador, hora, estado, notas internas y **empleadas/piezas de planchado** para control de comisión; folio grande.
   3. **CANASTA:** folio grande, cliente, servicios sin precios, observaciones de lavado y fecha estimada; espacio para marcar la entrega.
-- Cada copia se registra como trabajo de impresión independiente, con estado PENDIENTE / IMPRESO / FALLIDO e intentos.
+- Cada copia se registra como trabajo de impresión independiente, con estado PENDIENTE / EN_PROCESO / IMPRESO / FALLIDO e intentos.
 - La orden se guarda aunque falle la impresora. Se puede reintentar o reimprimir.
 - La reimpresión se marca "REIMPRESIÓN N.º X" y se audita; **no genera nuevo cobro ni nueva orden**.
 - No hay confirmación física fiable por USB: se considera impreso cuando el trabajo fue aceptado por la cola; el personal verifica el papel. La contingencia es reimprimir.
@@ -888,7 +889,7 @@ Fase posterior (no v1):
 3. Si hay planchado, asignar empleada(s) y cantidad de piezas por empleada (normal/grande/extra-grande). La suma debe coincidir con la cantidad de la línea.
 4. Resumen: subtotal, ahorro por promoción, domicilio calculado por km, IVA incluido, total, anticipo, saldo. La promoción solo se activa si es miércoles, el pago es total al recibir y el método es efectivo o transferencia. No hay campo de descuento manual.
 5. Vista previa del ticket.
-6. Guardar y cobrar; si se paga completo, la orden se bloquea para agregar servicios. Se crean la orden, el pago y los tres trabajos de impresión en una transacción; la impresión corre después.
+6. Guardar y cobrar; si se paga completo, la orden se bloquea para agregar servicios. Se crean la orden, el pago y los tres trabajos de impresión en una transacción; la impresión corre después. En Fase 1 no hay pago: la orden nace con anticipo 0 y saldo = total, y los tickets se generan al guardar salvo que haya costura sin autorizar.
 7. Si la impresora falla, la orden queda guardada y se puede reintentar/reimprimir.
 
 Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar edición. Todo operable con teclado.

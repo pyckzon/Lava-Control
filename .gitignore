@@ -42,3 +42,5 @@ out/
 *.db-shm
 lava-control.db*
 tickets/
+logs/
+jpackage-input/

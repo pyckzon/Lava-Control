@@ -1,0 +1,44 @@
+<!--
+  WinSW 2.14.2 — servicio de Windows para LavaControl.
+
+  Layout esperado (todo en la misma carpeta):
+    LavaControl\LavaControl.exe          <- lanzador generado por jpackage
+    LavaControl\app\, runtime\           <- app-image
+    LavaControl\LavaControlService.exe   <- winsw.exe renombrado
+    LavaControl\LavaControlService.xml   <- este archivo (mismo nombre que el exe)
+    LavaControl\lava-control.db
+    LavaControl\logs\, tickets\
+
+  El XML debe llamarse igual que el ejecutable de WinSW. No renombres WinSW a
+  LavaControl.exe: ese nombre ya lo usa el lanzador de jpackage.
+
+  Sintaxis verificada contra doc/xmlConfigFile.md del tag v2.14.2:
+    - entorno:  <env name="..." value="..."/>
+    - log:      <log mode="append|reset|ignore|roll"> (no existe roll-by-size)
+
+  Instalar como Administrador:
+    .\LavaControlService.exe install
+    .\LavaControlService.exe start
+-->
+<service>
+  <id>LavaControl</id>
+  <name>LavaControl</name>
+  <description>Aplicación local-first para lavandería: órdenes, cálculo y tickets.</description>
+
+  <executable>%BASE%\LavaControl.exe</executable>
+  <workingdirectory>%BASE%</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart/>
+
+  <!-- WinSW 2.x rota el log al arrancar el servicio (mode="roll"). -->
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll"></log>
+
+  <onfailure action="restart" delay="10 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30sec</stoptimeout>
+
+  <env name="LAVA_DB_PATH" value="%BASE%\lava-control.db"/>
+  <env name="LAVA_PORT" value="8080"/>
+  <env name="LAVA_PRINT_MODE" value="pdf"/>
+</service>

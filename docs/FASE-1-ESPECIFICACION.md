@@ -362,9 +362,9 @@ No hay usuario semilla ni contraseña por defecto.
    `ADMINISTRADOR`, registra `SETUP_ADMIN` en auditoría y redirige a
    `/login?setup=ok`.
 3. La comprobación y el `INSERT` van en una sola transacción. Si dos peticiones
-   simultáneas intentan crear el primer usuario, la segunda recibe **409** y no
-   crea nada. Una vez que existe al menos un usuario, cualquier `GET` o `POST`
-   a `/setup` responde **404**, incluso si la petición perdió la carrera.
+   simultáneas intentan crear el primer usuario, la que pierde la carrera dentro
+   de la transacción recibe **409** y no crea nada. Una vez confirmado el primer
+   usuario, cualquier `GET` o `POST` posterior a `/setup` responde **404**.
 4. Después del setup, `/setup` deja de existir para siempre.
 
 La contraseña se guarda con BCrypt (fuerza 12). Nunca se registra en logs.
@@ -518,7 +518,7 @@ Reglas:
 
 | Copia | Contenido |
 |---|---|
-| `CLIENTE` | Datos del negocio, folio, fecha, cliente, líneas con precio, subtotal, ahorro, domicilio, total, IVA incluido, anticipo, saldo, leyenda para recoger |
+| `CLIENTE` | Datos del negocio, folio, fecha, cliente, líneas con precio, total e `IVA incluido 16%` informativo, leyenda para recoger. **En Fase 1 no muestra ahorro, domicilio, anticipo ni saldo** (valen 0); se añaden en Fase 2 cuando existan |
 | `CONTROL` | Igual que cliente + operador, hora, estado, notas internas y detalle de planchado (piezas normal/grande/extra) |
 | `CANASTA` | Folio grande, cliente, servicios **sin precios**, observaciones de lavado, fecha estimada y casilla de entrega |
 
@@ -817,11 +817,18 @@ cuando la impresora esté validada.
 4. Se imprimen las tres copias (PDF en desarrollo) y se reimprime sin duplicar.
 5. Se consulta la orden por folio, cliente y teléfono.
 6. La orden recorre `RECIBIDA → EN_PROCESO → LISTA` con auditoría.
-7. El operador no puede cancelar; el administrador sí, con motivo y auditoría.
+7. El operador no puede cancelar ni reprocesar; el administrador sí, con motivo
+   y auditoría.
 8. El catálogo y los precios solo los cambia el administrador y queda el
    antes/después auditado.
-9. La costura no avanza sin autorización del administrador.
-10. `.\gradlew.bat check` verde, cobertura ≥ 80% global y ≥ 90% en cálculo de
+9. La costura no avanza ni genera tickets sin autorización del administrador, y
+   el operador recibe 403 en `/autorizaciones`.
+10. Una orden de secado con 0 kg se rechaza con error explícito.
+11. Secado de 5.001 kg cobra $75.02 (medio centavo redondeado hacia arriba).
+12. Una fila `EN_PROCESO` huérfana se recupera como `FALLIDO` al arrancar y no
+    queda marcada como impresa.
+13. Resetear la contraseña de un usuario activo cierra su sesión de inmediato.
+14. `.\gradlew.bat check` verde, cobertura ≥ 80% global y ≥ 90% en cálculo de
     dinero, y revisión independiente del Reviewer.
 
 ---

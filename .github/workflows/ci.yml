@@ -1,0 +1,84 @@
+name: LavaControl CI
+
+on:
+  push:
+    branches: [Master]
+  pull_request:
+    branches: [Master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Build with tests
+        # 'build' incluye compilación, pruebas, 'check' y el bootJar.
+        run: .\gradlew.bat --no-daemon --console=plain build
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            build/reports/tests/test
+            build/test-results/test
+
+      - name: Verify loopback-only binding
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $jar = "build/libs/lava-control-0.1.0-SNAPSHOT.jar"
+          if (-not (Test-Path $jar)) {
+            Write-Error "No se generó el jar; no se puede verificar el loopback."
+            exit 1
+          }
+
+          $db = Join-Path $env:RUNNER_TEMP "ci-lava.db"
+          $env:LAVA_DB_PATH = $db
+          $env:LAVA_PORT = "18080"
+
+          $proc = Start-Process -FilePath "$env:JAVA_HOME\bin\java.exe" `
+            -ArgumentList "-jar", $jar `
+            -PassThru -NoNewWindow
+          try {
+            $found = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              $listen = @(Get-NetTCPConnection -LocalPort 18080 -State Listen -ErrorAction SilentlyContinue)
+              if ($listen.Count -gt 0) { $found = $true; break }
+              if ($proc.HasExited) { break }
+            }
+
+            if (-not $found) {
+              Write-Error "La app no abrió el puerto 18080 a tiempo."
+              exit 1
+            }
+
+            $bad = @($listen | Select-Object -ExpandProperty LocalAddress -Unique |
+                     Where-Object { $_ -ne "127.0.0.1" })
+            if ($bad.Count -gt 0) {
+              Write-Error ("Escucha en " + ($bad -join ", ") + "; se espera solo 127.0.0.1.")
+              exit 1
+            }
+
+            Write-Host "OK: la app escucha solo en 127.0.0.1:18080."
+          }
+          finally {
+            if ($proc -and -not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
