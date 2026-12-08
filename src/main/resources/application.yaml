@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: lava-control
+  datasource:
+    url: "jdbc:sqlite:${LAVA_DB_PATH:./lava-control.db}?journal_mode=WAL&synchronous=FULL&foreign_keys=on&busy_timeout=5000"
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1
+      pool-name: lava-control-pool
+  sql:
+    init:
+      mode: never
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    out-of-order: false
+
+server:
+  address: 127.0.0.1
+  port: ${LAVA_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
