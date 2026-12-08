@@ -40,5 +40,6 @@ Ejecutar desde la raíz del repositorio en PowerShell:
 - Sigue la arquitectura modular de `docs/PLAN-MAESTRE.md`; no inventes capas ni dependencias.
 - Antes de implementar una fase, lee su especificación (`docs/FASE-1-ESPECIFICACION.md`).
 - Toda tabla nueva entra por una migración `src/main/resources/db/migration/Vn__descripcion.sql`. Nunca edites una migración ya aplicada: agrega otra.
+- **Sin pruebas no se acepta código:** unitarias por cada regla (normal, límite e inválido), integración contra SQLite en archivo, y MockMvc por cada regla de rol. Cobertura ≥ 80% global y ≥ 90% en dinero.
 - Agrega pruebas por cada regla de dinero y actualiza este archivo si cambian los comandos.
 - Toda decisión de alcance, dinero o arquitectura se registra como ADR en el plan.
