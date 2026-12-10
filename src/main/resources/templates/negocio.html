@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Negocio')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Datos del negocio</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <p class="texto-secundario">
+        Estos datos se muestran en todas las pantallas. La primera vez se
+        capturaron en la configuración inicial (ADR-045).
+    </p>
+
+    <section class="tarjeta">
+        <form class="formulario" th:action="@{/negocio}" method="post">
+            <div th:replace="~{fragments/comun :: camposNegocio(${form}, ${errores})}"></div>
+            <button type="submit" class="primario">Guardar</button>
+        </form>
+    </section>
+</main>
+
+</body>
+</html>

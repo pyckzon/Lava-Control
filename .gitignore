@@ -44,3 +44,10 @@ lava-control.db*
 tickets/
 logs/
 jpackage-input/
+
+### Sistema / JVM ###
+hs_err_pid*.log
+replay_pid*.log
+*.db-journal
+Thumbs.db
+.DS_Store

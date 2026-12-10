@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="encabezado(titulo)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${titulo} + ' — Lava-Control'">Lava-Control</title>
+    <link rel="stylesheet" th:href="@{/css/lava.css}">
+</head>
+<body>
+
+<header th:fragment="barra">
+    <div class="marca">
+        <a class="nombre-negocio" th:href="@{/}" th:text="${negocio.nombre}">Lava-Control</a>
+        <span class="lema" th:text="${negocio.lema}"></span>
+    </div>
+    <nav aria-label="Navegación principal">
+        <a th:href="@{/}">Panel</a>
+        <a th:href="@{/clientes}" th:if="${esAdmin or esOperador}">Clientes</a>
+        <a th:href="@{/ordenes/nueva}" th:if="${esAdmin or esOperador}">Nueva orden</a>
+        <a th:href="@{/ordenes}" th:if="${esAdmin or esOperador}">Órdenes</a>
+        <a th:href="@{/catalogo}" th:if="${esAdmin}">Catálogo</a>
+        <a th:href="@{/autorizaciones}" th:if="${esAdmin}">Autorizaciones</a>
+        <a th:href="@{/usuarios}" th:if="${esAdmin}">Usuarios</a>
+        <a th:href="@{/negocio}" th:if="${esAdmin}">Negocio</a>
+        <a th:href="@{/auditoria}" th:if="${esAdmin}">Auditoría</a>
+        <a th:href="@{/soporte}" th:if="${esAdmin or esSoporte}">Soporte</a>
+    </nav>
+    <div class="sesion">
+        <span class="usuario-actual" th:text="${usuarioActual}">Usuario</span>
+        <form th:action="@{/logout}" method="post" class="formulario-sesion">
+            <button type="submit" class="secundario">Cerrar sesión</button>
+        </form>
+    </div>
+</header>
+
+<div th:fragment="camposNegocio(form, errores)">
+    <div class="campo">
+        <label for="nombreNegocio">Nombre del negocio</label>
+        <input type="text" id="nombreNegocio" name="nombreNegocio" maxlength="80"
+               autocomplete="organization" required
+               th:classappend="${errores.containsKey('nombreNegocio')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('nombreNegocio')} ? 'true' : null"
+               th:value="${form.nombreNegocio}">
+        <p class="error-campo" th:if="${errores.containsKey('nombreNegocio')}"
+           th:text="${errores['nombreNegocio']}">Error</p>
+    </div>
+
+    <div class="campo">
+        <label for="direccion">Dirección</label>
+        <input type="text" id="direccion" name="direccion" maxlength="120"
+               autocomplete="street-address" required
+               th:classappend="${errores.containsKey('direccion')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('direccion')} ? 'true' : null"
+               th:value="${form.direccion}">
+        <p class="error-campo" th:if="${errores.containsKey('direccion')}"
+           th:text="${errores['direccion']}">Error</p>
+    </div>
+
+    <div class="campo">
+        <label for="telefono">Teléfono</label>
+        <input type="tel" id="telefono" name="telefono" maxlength="20"
+               autocomplete="tel" required
+               th:classappend="${errores.containsKey('telefono')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('telefono')} ? 'true' : null"
+               th:value="${form.telefono}">
+        <p class="error-campo" th:if="${errores.containsKey('telefono')}"
+           th:text="${errores['telefono']}">Error</p>
+        <p class="ayuda">De 7 a 20 caracteres: dígitos, espacios y los signos +, - y paréntesis.</p>
+    </div>
+
+    <div class="campo">
+        <label for="lema">Lema</label>
+        <input type="text" id="lema" name="lema" maxlength="120"
+               th:classappend="${errores.containsKey('lema')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('lema')} ? 'true' : null"
+               th:value="${form.lema}">
+        <p class="error-campo" th:if="${errores.containsKey('lema')}"
+           th:text="${errores['lema']}">Error</p>
+        <p class="ayuda">Opcional.</p>
+    </div>
+</div>
+
+<div th:fragment="resumenErrores(errores)" class="resumen-error" role="alert"
+        th:if="${!errores.isEmpty()}">
+    <p>Corrija los campos marcados antes de guardar.</p>
+    <ul>
+        <li th:each="error : ${errores}" th:text="${error.value}">Mensaje</li>
+    </ul>
+</div>
+
+<div th:fragment="aviso(texto)" class="aviso aviso-exito" role="status"
+        th:if="${texto != null}" th:text="${texto}">Aviso</div>
+
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Panel del día')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Panel del día</h1>
+
+    <div class="tarjetas">
+        <section class="tarjeta">
+            <h2>Fecha de negocio</h2>
+            <p class="dato-grande" th:text="${fecha}">08/12/2026</p>
+        </section>
+
+        <section class="tarjeta">
+            <h2 th:text="${negocioActual.nombre}">Lava-Control</h2>
+            <p th:text="${negocioActual.direccion}"></p>
+            <p th:text="${negocioActual.telefono}"></p>
+            <p class="texto-secundario" th:text="${negocioActual.lema}"></p>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Accesos</h2>
+            <ul class="accesos">
+                <li th:if="${esAdmin or esOperador}">
+                    <a th:href="@{/ordenes/nueva}">Nueva orden</a>
+                </li>
+                <li th:if="${esAdmin or esOperador}">
+                    <a th:href="@{/ordenes}">Buscar orden</a>
+                </li>
+                <li th:if="${esAdmin or esOperador}">
+                    <a th:href="@{/clientes}">Clientes</a>
+                </li>
+                <li th:if="${esAdmin}">
+                    <a th:href="@{/usuarios}">Usuarios</a>
+                </li>
+                <li th:if="${esAdmin}">
+                    <a th:href="@{/auditoria}">Auditoría</a>
+                </li>
+            </ul>
+            <p class="ayuda" th:unless="${esAdmin or esOperador}">
+                No tiene permisos para operar órdenes desde esta pantalla.
+            </p>
+        </section>
+    </div>
+</main>
+
+</body>
+</html>

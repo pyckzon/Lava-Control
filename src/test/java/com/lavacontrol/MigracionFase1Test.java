@@ -22,13 +22,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Integración de las migraciones de la Fase 1 contra SQLite en archivo
  * temporal. No levanta el contexto de Spring.
+ *
+ * <p><strong>Excepción única a "no editar una migración aplicada":</strong>
+ * {@code V1} y {@code V2} fueron editadas para sustituir nombres reales de
+ * empleadas por datos sintéticos y para no publicar datos del negocio en un
+ * repositorio público (ADR-045). Ninguna instalación real había aplicado
+ * esas migraciones: la primera publicación es el mismo push que las contiene.
+ * A partir de ahí la regla vuelve a regir sin excepciones: una migración ya
+ * aplicada solo se cambia añadiendo una {@code Vn} nueva, forward-only.</p>
  */
 class MigracionFase1Test {
 
 	private static final List<String> TABLAS_FASE1 = List.of(
 			"usuario", "empleado", "cliente", "servicio", "servicio_variante",
 			"promocion", "secuencia_folio", "orden", "orden_item",
-			"ticket_impresion", "evento_auditoria");
+			"ticket_impresion", "evento_auditoria", "negocio");
 
 	@TempDir
 	Path temp;
@@ -147,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaDosVersionesSinErrores() throws SQLException {
+	void migracion_aplicaTresVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -158,21 +166,30 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2");
+		assertThat(versiones).containsExactly("1", "2", "3");
 	}
 
 	@Test
-	void esquema_creaLasOnceTablasDeFase1() throws SQLException {
+	void esquema_creaLasDoceTablasDeFase1() throws SQLException {
 		assertThat(contar("""
 				SELECT COUNT(*) FROM sqlite_master
 				WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
 				  AND name <> 'flyway_schema_history'
-				""")).isEqualTo(11);
+				""")).isEqualTo(12);
 
 		for (String tabla : TABLAS_FASE1) {
 			assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '"
 					+ tabla + "'")).as("tabla %s", tabla).isEqualTo(1);
 		}
+	}
+
+	@Test
+	void negocio_v3CreaLaTablaSinFilaInicial() throws SQLException {
+		// ADR-045: la identidad la captura /setup, no la migración.
+		assertThat(consultarLista("SELECT name FROM pragma_table_info('negocio')"))
+			.containsExactly("id", "nombre", "direccion", "telefono", "lema",
+					"actualizado_at");
+		assertThat(contar("SELECT COUNT(*) FROM negocio")).isZero();
 	}
 
 	@Test
@@ -220,12 +237,12 @@ class MigracionFase1Test {
 				SELECT nombre FROM empleado
 				WHERE es_comisionista = 1 AND recibe_sueldo = 1 AND usuario_id IS NULL
 				ORDER BY nombre
-				""")).containsExactly("Enedelia", "Moria");
+				""")).containsExactly("Empleada 1", "Empleada 2");
 
 		assertThat(consultarLista("""
 				SELECT nombre FROM empleado
 				WHERE es_comisionista = 1 AND recibe_sueldo = 0 AND usuario_id IS NULL
-				""")).containsExactly("Amalia");
+				""")).containsExactly("Empleada 3");
 	}
 
 	@ParameterizedTest(name = "{0} / {1} = {2} centavos")

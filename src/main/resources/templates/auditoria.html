@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Auditoría')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Auditoría de operaciones</h1>
+
+    <p class="aviso aviso-error" role="alert" th:if="${fechaInvalida}">
+        Alguna fecha no es válida. Use el formato aaaa-mm-dd.
+    </p>
+
+    <div class="aviso aviso-exito" role="status"
+         th:if="${verificado != null and verificado and cadenaIntegra}">
+        Cadena de hash íntegra: se verificaron
+        <span th:text="${totalVerificados}">0</span> eventos.
+    </div>
+    <div class="aviso aviso-error" role="alert"
+         th:if="${verificado != null and verificado and !cadenaIntegra}">
+        La cadena de hash se rompe en el evento
+        <span th:text="${idRoto}">0</span>. El hallazgo quedó registrado.
+    </div>
+
+    <section class="tarjeta">
+        <h2>Filtros</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/auditoria}" method="get">
+            <div class="campo">
+                <label for="f-entidad">Entidad</label>
+                <input type="text" id="f-entidad" name="entidad" th:value="${entidad}">
+            </div>
+            <div class="campo">
+                <label for="f-accion">Acción</label>
+                <input type="text" id="f-accion" name="accion" th:value="${accion}">
+            </div>
+            <div class="campo">
+                <label for="f-actor">Actor</label>
+                <input type="text" id="f-actor" name="actor" th:value="${actor}">
+            </div>
+            <div class="campo">
+                <label for="f-desde">Desde (aaaa-mm-dd)</label>
+                <input type="date" id="f-desde" name="desde" th:value="${desde}">
+            </div>
+            <div class="campo">
+                <label for="f-hasta">Hasta (aaaa-mm-dd)</label>
+                <input type="date" id="f-hasta" name="hasta" th:value="${hasta}">
+            </div>
+            <button type="submit" class="secundario">Buscar</button>
+        </form>
+
+        <form class="formulario-en-linea"
+              th:action="@{/auditoria/verificar}" method="post">
+            <input type="hidden" name="entidad" th:value="${entidad}">
+            <input type="hidden" name="accion" th:value="${accion}">
+            <input type="hidden" name="actor" th:value="${actor}">
+            <input type="hidden" name="desde" th:value="${desde}">
+            <input type="hidden" name="hasta" th:value="${hasta}">
+            <input type="hidden" name="pagina" th:value="${pagina}">
+            <button type="submit" class="primario">Verificar cadena</button>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Eventos</h2>
+        <p class="vacio" th:if="${total == 0}">No se encontraron eventos con esos filtros.</p>
+
+        <table class="tabla" th:unless="${total == 0}">
+            <caption class="oculto">Eventos de auditoría en orden inverso a su registro</caption>
+            <thead>
+            <tr>
+                <th scope="col">Fecha y hora</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Entidad</th>
+                <th scope="col">Acción</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="fila : ${eventos}">
+                <td th:text="${#temporals.format(fila.evento().ocurridoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
+                <td th:text="${fila.actorNombre() != null ? fila.actorNombre() : 'Sin actor'}">Actor</td>
+                <td th:text="${fila.evento().entidad()}">USUARIO</td>
+                <td th:text="${fila.evento().accion()}">ACCION</td>
+            </tr>
+            </tbody>
+        </table>
+
+        <nav class="paginacion" th:if="${totalPaginas > 1}" aria-label="Paginación">
+            <a th:if="${pagina > 1}"
+               th:href="@{/auditoria(entidad=${entidad}, accion=${accion}, actor=${actor}, desde=${desde}, hasta=${hasta}, pagina=${pagina - 1})}">
+                Anterior
+            </a>
+            <span>Página <span th:text="${pagina}">1</span> de
+                <span th:text="${totalPaginas}">1</span></span>
+            <a th:if="${pagina < totalPaginas}"
+               th:href="@{/auditoria(entidad=${entidad}, accion=${accion}, actor=${actor}, desde=${desde}, hasta=${hasta}, pagina=${pagina + 1})}">
+                Siguiente
+            </a>
+        </nav>
+    </section>
+</main>
+
+</body>
+</html>

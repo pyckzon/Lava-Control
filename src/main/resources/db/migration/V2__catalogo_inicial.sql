@@ -98,12 +98,14 @@ INSERT INTO servicio_variante (servicio_id, nombre, precio_centavos, precio_comi
                                es_grande, es_extra_grande, activo)
 SELECT id, 'Extra-grande', 6000, 3000, 0, 1, 1 FROM servicio WHERE codigo = 'PLANCHADO';
 
--- 5.3 Empleadas (3); sin usuario_id: el administrador las vincula después
+-- 5.3 Empleadas (3); sin usuario_id: el administrador las vincula después.
+-- Nombres sintéticos: el repositorio es público y no debe contener datos
+-- reales del negocio (ADR-045).
 INSERT INTO empleado (nombre, es_comisionista, recibe_sueldo, creado_at)
 VALUES
-    ('Enedelia', 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000),
-    ('Moria',    1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000),
-    ('Amalia',   1, 0, CAST(strftime('%s','now') AS INTEGER) * 1000);
+    ('Empleada 1', 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000),
+    ('Empleada 2', 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000),
+    ('Empleada 3', 1, 0, CAST(strftime('%s','now') AS INTEGER) * 1000);
 
 -- Promoción de miércoles para LAVADO (configurada, no se aplica en Fase 1)
 INSERT INTO promocion (nombre, dia_semana, servicio_id, precio_promocional_kg_centavos,

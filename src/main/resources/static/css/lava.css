@@ -1,0 +1,413 @@
+/* Lava-Control — hoja de estilo única, servida desde el propio servidor.
+   Sin CDN, sin fuentes externas, sin telemetría.
+   Reglas de UX (docs/UX-FASE-1.md): base 16 px, objetivos táctiles >= 44 px,
+   contraste AA, foco visible en todo momento. */
+
+:root {
+    --tinta: #1f2933;
+    --fondo: #f5f7fa;
+    --superficie: #ffffff;
+    --borde: #9aa5b1;
+    --primario: #1d4ed8;
+    --primario-fuerte: #1e40af;
+    --exito-fondo: #ecfdf5;
+    --exito-borde: #047857;
+    --exito-texto: #065f46;
+    --error-fondo: #fef2f2;
+    --error-borde: #b91c1c;
+    --error-texto: #991b1b;
+    --info-fondo: #eff6ff;
+    --info-borde: #1d4ed8;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    font-size: 16px;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    line-height: 1.5;
+    color: var(--tinta);
+    background: var(--fondo);
+}
+
+h1 {
+    font-size: 1.6rem;
+    margin: 0 0 1rem;
+}
+
+h2 {
+    font-size: 1.15rem;
+    margin: 0 0 0.75rem;
+}
+
+a {
+    color: var(--primario-fuerte);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+    outline: 3px solid var(--primario);
+    outline-offset: 2px;
+}
+
+.oculto {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ---------- Cabecera y navegación ---------- */
+
+header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1.25rem;
+    background: var(--superficie);
+    border-bottom: 1px solid var(--borde);
+}
+
+.marca {
+    display: flex;
+    flex-direction: column;
+}
+
+.nombre-negocio {
+    font-weight: 700;
+    font-size: 1.15rem;
+    text-decoration: none;
+    color: var(--tinta);
+}
+
+.lema {
+    font-size: 0.9rem;
+    color: #4b5563;
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+nav a,
+.sesion a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    text-decoration: none;
+    color: var(--primario-fuerte);
+    border-radius: 6px;
+}
+
+nav a:hover,
+.sesion a:hover {
+    background: var(--info-fondo);
+}
+
+.sesion {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.usuario-actual {
+    font-weight: 600;
+}
+
+.formulario-sesion {
+    display: inline;
+    margin: 0;
+}
+
+/* ---------- Contenido ---------- */
+
+.contenido {
+    max-width: 75rem;
+    margin: 0 auto;
+    padding: 1.25rem;
+}
+
+.tarjetas {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+}
+
+.tarjeta {
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    border-radius: 8px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+
+.dato-grande {
+    font-size: 2rem;
+    font-weight: 700;
+    margin: 0;
+}
+
+.accesos {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.accesos a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+/* ---------- Formularios ---------- */
+
+.formulario,
+.campo {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.formulario {
+    gap: 0.75rem;
+}
+
+.formulario-en-linea {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+label {
+    font-weight: 600;
+}
+
+input,
+select {
+    min-height: 44px;
+    padding: 0.35rem 0.5rem;
+    font-size: 1rem;
+    color: var(--tinta);
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+}
+
+input.con-error,
+select.con-error {
+    border: 2px solid var(--error-borde);
+}
+
+.ayuda {
+    margin: 0;
+    font-size: 0.9rem;
+    color: #4b5563;
+}
+
+.error-campo {
+    margin: 0;
+    color: var(--error-texto);
+    font-weight: 600;
+}
+
+/* ---------- Botones ---------- */
+
+button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 1.1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+
+button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.primario {
+    color: #ffffff;
+    background: var(--primario);
+}
+
+.primario:hover:not(:disabled) {
+    background: var(--primario-fuerte);
+}
+
+.secundario {
+    color: var(--tinta);
+    background: var(--superficie);
+    border-color: var(--borde);
+}
+
+.peligro {
+    color: #ffffff;
+    background: var(--error-borde);
+}
+
+/* ---------- Avisos y errores ---------- */
+
+.aviso,
+.resumen-error {
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    border: 1px solid;
+    margin-bottom: 1rem;
+}
+
+.aviso-exito,
+.resumen-error {
+    background: var(--exito-fondo);
+    border-color: var(--exito-borde);
+    color: var(--exito-texto);
+}
+
+.aviso-error {
+    background: var(--error-fondo);
+    border-color: var(--error-borde);
+    color: var(--error-texto);
+}
+
+.aviso-info {
+    background: var(--info-fondo);
+    border-color: var(--info-borde);
+    color: var(--primario-fuerte);
+}
+
+.resumen-error ul {
+    margin: 0.5rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.mensaje-error {
+    font-size: 1.1rem;
+    color: var(--error-texto);
+}
+
+.texto-secundario {
+    margin-top: 1rem;
+    font-size: 0.95rem;
+}
+
+/* ---------- Tablas y paginación ---------- */
+
+.tabla {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--superficie);
+}
+
+.tabla th,
+.tabla td {
+    text-align: left;
+    padding: 0.6rem;
+    border-bottom: 1px solid var(--borde);
+    vertical-align: top;
+}
+
+.tabla th {
+    background: #eef2f6;
+}
+
+.acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-start;
+}
+
+.vacio {
+    color: #4b5563;
+    font-style: italic;
+}
+
+.paginacion {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    margin-top: 0.75rem;
+}
+
+.paginacion a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+/* ---------- Confirmaciones ---------- */
+
+.confirmacion {
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+    padding: 0.35rem 0.6rem;
+    background: var(--superficie);
+}
+
+.confirmacion summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--error-texto);
+}
+
+.confirmacion form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-bottom: 0.5rem;
+}
+
+/* ---------- Pantallas públicas ---------- */
+
+.fondo-acceso {
+    background: #e8edf3;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+    padding: 2rem 1rem;
+}
+
+.tarjeta-acceso {
+    width: 100%;
+    max-width: 28rem;
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    border-radius: 10px;
+    padding: 1.5rem;
+}
+
+.tarjeta-acceso .marca {
+    margin-bottom: 1rem;
+}
+
+.tarjeta-error {
+    max-width: 32rem;
+}

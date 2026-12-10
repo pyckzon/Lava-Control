@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Configuración inicial')}"></head>
+<body class="fondo-acceso">
+
+<main class="tarjeta-acceso">
+    <div class="marca">
+        <span class="nombre-negocio" th:text="${negocio.nombre}">Lava-Control</span>
+        <span class="lema" th:text="${negocio.lema}"></span>
+    </div>
+
+    <h1>Configuración inicial</h1>
+    <p class="texto-secundario">
+        Capture los datos del negocio y cree el usuario administrador. Es la
+        única vez que se puede usar esta pantalla; después los datos del
+        negocio se editan desde la pantalla Negocio y los usuarios desde la
+        pantalla de Usuarios.
+    </p>
+
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <form class="formulario" th:action="@{/setup}" method="post">
+        <fieldset>
+            <legend>Datos del negocio</legend>
+            <div th:replace="~{fragments/comun :: camposNegocio(${form}, ${errores})}"></div>
+        </fieldset>
+
+        <fieldset>
+            <legend>Primer administrador</legend>
+
+            <div class="campo">
+                <label for="username">Usuario</label>
+                <input type="text" id="username" name="username" maxlength="32"
+                       autocomplete="username" required
+                       th:classappend="${errores.containsKey('username')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('username')} ? 'true' : null"
+                       th:value="${form.username}">
+                <p class="error-campo" th:if="${errores.containsKey('username')}"
+                   th:text="${errores['username']}">Error</p>
+                <p class="ayuda">De 3 a 32 caracteres: letras minúsculas, números, punto, guion bajo o guion.</p>
+            </div>
+
+            <div class="campo">
+                <label for="nombre">Nombre</label>
+                <input type="text" id="nombre" name="nombre" maxlength="80"
+                       autocomplete="name" required
+                       th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('nombre')} ? 'true' : null"
+                       th:value="${form.nombre}">
+                <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+                   th:text="${errores['nombre']}">Error</p>
+            </div>
+
+            <div class="campo">
+                <label for="password">Contraseña</label>
+                <input type="password" id="password" name="password"
+                       autocomplete="new-password" required
+                       th:classappend="${errores.containsKey('password')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('password')} ? 'true' : null">
+                <p class="error-campo" th:if="${errores.containsKey('password')}"
+                   th:text="${errores['password']}">Error</p>
+                <p class="ayuda">Mínimo 12 caracteres y distinta del usuario.</p>
+            </div>
+
+            <div class="campo">
+                <label for="confirmacion">Repita la contraseña</label>
+                <input type="password" id="confirmacion" name="confirmacion"
+                       autocomplete="new-password" required
+                       th:classappend="${errores.containsKey('confirmacion')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('confirmacion')} ? 'true' : null">
+                <p class="error-campo" th:if="${errores.containsKey('confirmacion')}"
+                   th:text="${errores['confirmacion']}">Error</p>
+            </div>
+        </fieldset>
+
+        <button type="submit" class="primario">Guardar configuración</button>
+    </form>
+
+    <p class="texto-secundario">
+        <a th:href="@{/login}">Volver al acceso</a>
+    </p>
+</main>
+
+</body>
+</html>

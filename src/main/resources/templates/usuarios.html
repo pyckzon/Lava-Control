@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Usuarios')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Usuarios del sistema</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <p class="aviso aviso-info" role="note" th:if="${ultimoAdmin != null}">
+        Solo hay un administrador activo: no se puede desactivar ni cambiar de rol.
+    </p>
+
+    <section class="tarjeta">
+        <h2>Nuevo usuario</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/usuarios}" method="post">
+            <div class="campo">
+                <label for="nuevo-username">Usuario</label>
+                <input type="text" id="nuevo-username" name="username" maxlength="32"
+                       autocomplete="off" required
+                       th:classappend="${errores.containsKey('username')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('username')} ? 'true' : null"
+                       th:value="${form.username}">
+                <p class="error-campo" th:if="${errores.containsKey('username')}"
+                   th:text="${errores['username']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="nuevo-nombre">Nombre</label>
+                <input type="text" id="nuevo-nombre" name="nombre" maxlength="80" required
+                       th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('nombre')} ? 'true' : null"
+                       th:value="${form.nombre}">
+                <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+                   th:text="${errores['nombre']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="nuevo-password">Contraseña</label>
+                <input type="password" id="nuevo-password" name="password"
+                       autocomplete="new-password" required
+                       th:classappend="${errores.containsKey('password')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('password')} ? 'true' : null">
+                <p class="error-campo" th:if="${errores.containsKey('password')}"
+                   th:text="${errores['password']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="nuevo-confirmacion">Repita la contraseña</label>
+                <input type="password" id="nuevo-confirmacion" name="confirmacion"
+                       autocomplete="new-password" required
+                       th:classappend="${errores.containsKey('confirmacion')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('confirmacion')} ? 'true' : null">
+                <p class="error-campo" th:if="${errores.containsKey('confirmacion')}"
+                   th:text="${errores['confirmacion']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="nuevo-rol">Rol</label>
+                <select id="nuevo-rol" name="rol" required
+                        th:classappend="${errores.containsKey('rol')} ? 'con-error'"
+                        th:aria-invalid="${errores.containsKey('rol')} ? 'true' : null">
+                    <option value="">Seleccione…</option>
+                    <option th:each="r : ${roles}" th:value="${r.name()}"
+                            th:text="${#strings.capitalize(#strings.toLowerCase(r.name()))}"
+                            th:selected="${r.name() == form.rol}">Operador</option>
+                </select>
+                <p class="error-campo" th:if="${errores.containsKey('rol')}"
+                   th:text="${errores['rol']}">Error</p>
+            </div>
+            <button type="submit" class="primario">Crear usuario</button>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Lista</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(usuarios)}">Aún no hay usuarios.</p>
+        <table class="tabla" th:unless="${#lists.isEmpty(usuarios)}">
+            <caption class="oculto">Usuarios del sistema con su rol y estado</caption>
+            <thead>
+            <tr>
+                <th scope="col">Nombre</th>
+                <th scope="col">Usuario</th>
+                <th scope="col">Rol</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="u : ${usuarios}">
+                <td th:text="${u.nombre}">Nombre</td>
+                <td th:text="${u.username}">usuario</td>
+                <td th:text="${#strings.capitalize(#strings.toLowerCase(u.rol().name()))}">Operador</td>
+                <td th:text="${u.activo() ? 'Activo' : 'Desactivado'}">Activo</td>
+                <td class="acciones">
+                    <form class="formulario-en-linea"
+                          th:action="@{/usuarios/{id}/rol(id=${u.id})}" method="post">
+                        <label class="oculto" th:for="|rol-${u.id}|">Nuevo rol de
+                            <span th:text="${u.nombre}">usuario</span></label>
+                        <select th:id="|rol-${u.id}|" name="rol">
+                            <option th:each="r : ${roles}" th:value="${r.name()}"
+                                    th:text="${#strings.capitalize(#strings.toLowerCase(r.name()))}"
+                                    th:selected="${r == u.rol()}">Operador</option>
+                        </select>
+                        <button type="submit" class="secundario"
+                                th:disabled="${ultimoAdmin == u.id}">
+                            Cambiar rol
+                        </button>
+                    </form>
+
+                    <details class="confirmacion"
+                             th:open="${resetAbierto != null and resetAbierto == u.id}">
+                        <summary>Reset contraseña</summary>
+                        <form th:action="@{/usuarios/{id}/reset(id=${u.id})}" method="post">
+                            <div class="campo">
+                                <label th:for="|reset-${u.id}|">Nueva contraseña</label>
+                                <input type="password" th:id="|reset-${u.id}|" name="password"
+                                       autocomplete="new-password" required
+                                       th:classappend="${errores.containsKey('password')} ? 'con-error'">
+                                <p class="error-campo" th:if="${errores.containsKey('password')}"
+                                   th:text="${errores['password']}">Error</p>
+                            </div>
+                            <div class="campo">
+                                <label th:for="|reset-conf-${u.id}|">Repita la contraseña</label>
+                                <input type="password" th:id="|reset-conf-${u.id}|"
+                                       name="confirmacion" autocomplete="new-password" required
+                                       th:classappend="${errores.containsKey('confirmacion')} ? 'con-error'">
+                                <p class="error-campo" th:if="${errores.containsKey('confirmacion')}"
+                                   th:text="${errores['confirmacion']}">Error</p>
+                            </div>
+                            <button type="submit" class="primario">Guardar contraseña</button>
+                        </form>
+                    </details>
+
+                    <details class="confirmacion">
+                        <summary>Desactivar</summary>
+                        <form th:action="@{/usuarios/{id}/desactivar(id=${u.id})}" method="post">
+                            <p>¿Está seguro de que desea desactivar a
+                                <strong th:text="${u.nombre}">usuario</strong>?</p>
+                            <label>
+                                <input type="checkbox" name="confirmar" value="si" required>
+                                Sí, desactivar
+                            </label>
+                            <button type="submit" class="peligro"
+                                    th:disabled="${ultimoAdmin == u.id}">
+                                Desactivar usuario
+                            </button>
+                        </form>
+                    </details>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+</main>
+
+</body>
+</html>

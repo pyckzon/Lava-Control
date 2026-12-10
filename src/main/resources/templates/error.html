@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Aviso')}"></head>
+<body class="fondo-acceso">
+
+<!-- Esta vista se renderiza desde el manejador de excepciones, sin los datos
+     globales de sesión: solo usa titulo y mensaje. -->
+<main class="tarjeta-acceso tarjeta-error">
+    <h1 th:text="${titulo}">Aviso</h1>
+    <p class="mensaje-error" th:text="${mensaje}">Ocurrió un problema.</p>
+    <p class="texto-secundario">
+        <a th:href="@{/}">Volver al panel</a>
+    </p>
+</main>
+
+</body>
+</html>

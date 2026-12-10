@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Acceso al sistema')}"></head>
+<body class="fondo-acceso">
+
+<main class="tarjeta-acceso">
+    <div class="marca">
+        <span class="nombre-negocio" th:text="${negocio.nombre}">Lava-Control</span>
+        <span class="lema" th:text="${negocio.lema}"></span>
+    </div>
+
+    <h1>Acceso al sistema</h1>
+
+    <div class="aviso aviso-exito" role="status" th:if="${setupOk}">
+        Usuario administrador creado. Ya puede iniciar sesión.
+    </div>
+    <div class="aviso aviso-error" role="alert" th:if="${conError}">
+        Usuario o contraseña incorrectos.
+    </div>
+    <div class="aviso aviso-error" role="alert" th:if="${conExpirada}">
+        Su sesión se cerró por inactividad o porque se abrió desde otro equipo.
+        Vuelva a iniciar sesión.
+    </div>
+    <div class="aviso aviso-exito" role="status" th:if="${conCierre}">
+        Sesión cerrada correctamente.
+    </div>
+
+    <form class="formulario" th:action="@{/login}" method="post">
+        <div class="campo">
+            <label for="username">Usuario</label>
+            <input type="text" id="username" name="username" autocomplete="username"
+                   maxlength="32" required autofocus>
+        </div>
+        <div class="campo">
+            <label for="password">Contraseña</label>
+            <input type="password" id="password" name="password"
+                   autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="primario">Iniciar sesión</button>
+    </form>
+
+    <p class="texto-secundario">
+        ¿Primera vez en el sistema?
+        <a th:href="@{/setup}">Configurar administrador</a>
+    </p>
+</main>
+
+</body>
+</html>
