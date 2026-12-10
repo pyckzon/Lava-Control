@@ -1,9 +1,9 @@
 # AGENTS.md
 
 ## Repo state
-- **Fase 0 (baseline técnico) completada.** La aplicación Spring Boot compila, pasa pruebas y arranca en `http://127.0.0.1:8080`. Todavía **no hay lógica de negocio, controladores propios, usuarios ni tablas de negocio**. Quedan pendientes el spike con la impresora física y la instalación offline; ninguno bloquea la Fase 1.
-- **Fase 1 especificada, aún sin implementar:** `docs/FASE-1-ESPECIFICACION.md` define esquema `V1`, datos iniciales `V2`, cálculo, folio, estados, tickets, seguridad y criterios de aceptación.
-- `docs/` es la fuente de verdad del producto: `docs/PLAN-MAESTRE.md` (arquitectura y reglas) y `docs/LISTA-DE-PRECIOS.md` (precios vigentes). Son documentos vivos.
+- **Fase 0 (baseline técnico) completada** y **Fase 1 en implementación**. Entregados: `shared` (dinero/peso/reloj), migraciones `V1`–`V3`, auditoría encadenada SHA-256, identidad (setup, login, usuarios, roles, sesiones) y datos del negocio. Pendientes de Fase 1: catálogo editable, clientes, órdenes, cálculo, folio, estados y tickets/impresión.
+- **El repositorio es público: no debe contener datos reales.** La identidad del negocio (nombre, dirección, teléfono, lema) se captura en `/setup` y vive en la tabla `negocio` (ADR-045); la configuración solo lleva valores neutros. Los nombres de ejemplo en pruebas y migraciones son sintéticos.
+- `docs/` es la fuente de verdad del producto: `docs/PLAN-MAESTRE.md` (arquitectura, reglas y ADR-001…ADR-045), `docs/FASE-1-ESPECIFICACION.md` (esquema, cálculo, seguridad, criterios de aceptación) y `docs/LISTA-DE-PRECIOS.md` (precios vigentes). Son documentos vivos.
 - El esqueleto anterior (`lyl.robotina`, Java 27, Modulith M1, Lombok, docker-compose) fue eliminado. No lo reintroduzcas.
 - The default branch is `Master` (capital M), not `main`.
 - IntelliJ project metadata (`.idea/`) is local and untracked.
@@ -28,7 +28,8 @@ Ejecutar desde la raíz del repositorio en PowerShell:
 - `LAVA_PORT` — puerto HTTP (default `8080`).
 - `LAVA_DB_PATH` — ruta del archivo SQLite (default `./lava-control.db`).
 - El servidor escucha **solo en `127.0.0.1`**. No lo expongas a la LAN.
-- La base usa WAL, `synchronous=FULL`, `foreign_keys=on`, `busy_timeout=5000` y pool de 1 conexión.
+- La base usa WAL, `synchronous=FULL`, `foreign_keys=on`, `busy_timeout=5000` y pool de **1 conexión**. Ese pool serializa las escrituras y es lo que mantiene lineal la cadena de auditoría; no lo aumentes.
+- `lava.business` solo lleva valores neutros de respaldo. La identidad real se captura en `/setup` y se edita en `/negocio` (solo administrador).
 
 ## Product decisions
 - Lee `docs/PLAN-MAESTRE.md` antes de cambiar alcance, reglas de dinero o arquitectura.
@@ -39,7 +40,8 @@ Ejecutar desde la raíz del repositorio en PowerShell:
 ## When adding code
 - Sigue la arquitectura modular de `docs/PLAN-MAESTRE.md`; no inventes capas ni dependencias.
 - Antes de implementar una fase, lee su especificación (`docs/FASE-1-ESPECIFICACION.md`).
-- Toda tabla nueva entra por una migración `src/main/resources/db/migration/Vn__descripcion.sql`. Nunca edites una migración ya aplicada: agrega otra.
+- Toda tabla nueva entra por una migración `src/main/resources/db/migration/Vn__descripcion.sql`. Nunca edites una migración ya aplicada: agrega otra. La única excepción registrada fue `V2` antes de la primera publicación (`Fase 1` aún no se había instalado ni publicado); ya no aplica.
+- **Nunca escribas datos reales en el repositorio:** ni direcciones, ni teléfonos, ni nombres de personas en migraciones, pruebas, plantillas o documentos. Usa datos sintéticos.
 - **Sin pruebas no se acepta código:** unitarias por cada regla (normal, límite e inválido), integración contra SQLite en archivo, y MockMvc por cada regla de rol. Cobertura ≥ 80% global y ≥ 90% en dinero.
 - Agrega pruebas por cada regla de dinero y actualiza este archivo si cambian los comandos.
 - Toda decisión de alcance, dinero o arquitectura se registra como ADR en el plan.

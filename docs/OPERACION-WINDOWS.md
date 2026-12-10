@@ -40,6 +40,25 @@ C:\LavaControl\
 3. En el primer arranque, Flyway crea la base y aplica las migraciones. La
    conexión usa WAL, `synchronous=FULL`, `foreign_keys=on` y `busy_timeout`.
 
+### Configuración inicial (una sola vez)
+
+La instalación **no trae datos del negocio ni usuarios**: el repositorio no
+contiene información real. Al abrir `http://127.0.0.1:8080` por primera vez, el
+sistema redirige a `/setup`, donde se capturan:
+
+- **Datos del negocio:** nombre, dirección, teléfono y lema. Son los que
+  aparecen impresos en el ticket.
+- **Primer administrador:** nombre, usuario y contraseña (mínimo 12
+  caracteres). No hay contraseña por defecto.
+
+El envío es atómico: si un dato es inválido no se guarda nada. Al terminar,
+`/setup` deja de existir y los datos se editan después en `/negocio` (solo el
+administrador), con registro en la auditoría.
+
+> Escribe estos datos con cuidado: la dirección y el teléfono se imprimen en
+> cada ticket, y cambiarlos después queda auditado pero no reimprime tickets
+> anteriores.
+
 > El servicio corre como **Sistema local**. No lo cambies salvo que necesites
 > una impresora de red concreta.
 

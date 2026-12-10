@@ -123,8 +123,8 @@ Fórmula: `(km × 4 / 8) × 24 × 1.35`, con mínimo de **$30.00**.
 | Dato | Valor |
 |---|---|
 | Nombre | Limpio & Liso Lavandería |
-| Dirección | Gabino Barreda #367 |
-| Teléfono | 3121098567 |
+| Dirección | Calle Ejemplo #000 |
+| Teléfono | 000 000 0000 |
 | Lema | "Nosotros lo hacemos por ti" |
 
 ---

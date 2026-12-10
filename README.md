@@ -4,7 +4,16 @@ Sistema de control para **Limpio & Liso Lavandería**: órdenes, cobros, caja, c
 
 ## Estado
 
-**Fase 0 — baseline técnico listo.** La aplicación Spring Boot compila, pasa las pruebas y arranca. Aún no hay funcionalidad de negocio ni esquema de base de datos.
+**Fase 1 en implementación.** Ya funcionan el baseline, el esquema (`V1`–`V3`), la
+auditoría encadenada, la identidad (configuración inicial, acceso, usuarios,
+roles y sesiones) y los datos del negocio. Faltan de la Fase 1 el catálogo
+editable, los clientes, las órdenes con su cálculo y folio, y los tickets.
+
+240 pruebas, `.\gradlew.bat check` verde, 93% de cobertura de líneas y 100% en
+el cálculo de dinero.
+
+El repositorio **no contiene datos reales**: la dirección, el teléfono y el
+nombre del negocio se capturan en la primera ejecución (ver abajo).
 
 La documentación del producto está en:
 
@@ -26,6 +35,22 @@ La documentación del producto está en:
 
 Sin JPA, sin Kafka, sin microservicios y sin Docker en producción.
 
+## Primera ejecución
+
+La instalación arranca **sin usuarios y sin datos del negocio**. Al abrir
+`http://127.0.0.1:8080` la aplicación lleva a `/setup`, donde se capturan, en un
+solo formulario:
+
+1. **Datos del negocio:** nombre, dirección, teléfono y lema (los que se
+   imprimen en el ticket).
+2. **Primer administrador:** nombre, usuario y contraseña (mínimo 12
+   caracteres; no hay contraseña por defecto).
+
+El envío es atómico: si un dato es inválido no se guarda nada. Después, los
+datos del negocio se editan en `/negocio` y los usuarios en `/usuarios`, ambos
+solo para el administrador, y todo cambio queda auditado. `/setup` deja de
+existir para siempre.
+
 ## Requisitos
 
 - Windows 11
@@ -38,6 +63,7 @@ Desde la raíz del repositorio, en PowerShell:
 
 ```powershell
 .\gradlew.bat build      # compilar y ejecutar pruebas
+.\gradlew.bat check      # pruebas + cobertura (umbrales de JaCoCo)
 .\gradlew.bat test       # solo pruebas
 .\gradlew.bat bootRun    # ejecutar en desarrollo
 .\gradlew.bat bootJar    # generar el jar en build\libs

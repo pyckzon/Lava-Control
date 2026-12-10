@@ -10,7 +10,7 @@
 ## 1. Principios de diseño (usuarios no técnicos)
 
 1. **Una acción primaria por pantalla.** Cada pantalla tiene un botón principal claramente diferenciado (guardar, autorizar, entregar). Las acciones secundarias (cancelar, volver, editar) son menos visuales.
-2. **Español claro, sin tecnicismos.** No se muestran códigos de error, nombres de tablas, trazas ni mensajes del servidor. Todo lo que lea el usuario debe ser comprensible para Enedelia, Moria o el dueño sin instrucción previa.
+2. **Español claro, sin tecnicismos.** No se muestran códigos de error, nombres de tablas, trazas ni mensajes del servidor. Todo lo que lea el usuario debe ser comprensible para Operadora 1, Operadora 2 o el dueño sin instrucción previa.
 3. **Prevención antes que corrección.** Validar al salir de cada campo y antes de guardar. Si un campo es obligatorio o tiene un mínimo (5 kg de lavado, $75 de secado), avisar antes de permitir el siguiente paso.
 4. **Confirmaciones solo para acciones destructivas.** Cancelar orden, desactivar usuario, rechazar costura. Nunca pedir confirmación para guardar una orden o cambiar a EN_PROCESO.
 5. **Teclado primero.** Toda operación debe completarse sin mouse: Tab, Enter, atajos de función y foco visible en todo momento. El mostrador tiene interrupciones y a veces se usa con guantes.
@@ -27,7 +27,7 @@
 
 | Persona | Quién es | Contexto | Necesita ver | No debe ver |
 |---|---|---|---|---|
-| **Operadora** | Enedelia o Moria, maneja caja | Mostrador con interrupciones, clientes esperando, prisa, posible uso con guantes | Nueva orden, buscar cliente, detalle de orden, entregar, mis órdenes del día | Catálogo de precios editable, usuarios, auditoría, comisiones ajenas, gastos, tarjetas |
+| **Operadora** | Operadora 1 o Operadora 2, maneja caja | Mostrador con interrupciones, clientes esperando, prisa, posible uso con guantes | Nueva orden, buscar cliente, detalle de orden, entregar, mis órdenes del día | Catálogo de precios editable, usuarios, auditoría, comisiones ajenas, gastos, tarjetas |
 | **Administrador** | Dueño o encargado | Oficina/mostrador, configura el negocio | Catálogo, precios, usuarios, autorización de costura, auditoría, soporte | Ninguna restricción de negocio, pero no borra movimientos financieros |
 | **Soporte** | Técnico ocasional | Diagnóstico de PC, impresora, respaldo | Versión, estado de base, estado de impresora, logs sin PII | Precios, pagos, saldos, comisiones, datos de clientes, dinero |
 
@@ -39,7 +39,7 @@
 
 | Ruta | Pantalla | Operador | Administrador | Soporte |
 |---|---|---|---|---|
-| `/setup` | Alta del primer administrador (una sola vez) | — | — | — |
+| `/setup` | Datos del negocio y alta del primer administrador (una sola vez) | — | — | — |
 | `/login` | Acceso con usuario y contraseña | ✅ | ✅ | ✅ |
 | `/` | Panel del día: órdenes de hoy, accesos rápidos | ✅ | ✅ | — |
 | `/clientes` | Lista, búsqueda por nombre/teléfono, alta y edición | ✅ | ✅ | — |
@@ -51,6 +51,7 @@
 | `/autorizaciones` | Cola de costura pendiente de autorizar | — | ✅ | — |
 | `/catalogo` | Servicios, variantes, precios, promoción (solo lectura en F1) | — | ✅ | — |
 | `/usuarios` | Alta, baja lógica, rol, reset de contraseña | — | ✅ | — |
+| `/negocio` | Nombre, dirección, teléfono y lema del negocio | — | ✅ | — |
 | `/auditoria` | Consulta y verificación de cadena de hash | — | ✅ | — |
 | `/soporte` | Versión, estado de base e impresora, sin PII | — | ✅ | ✅ |
 
@@ -91,18 +92,18 @@
 
 ```
 ┌─────────────────────────────────────┐
-│  LIMPIO & LISO Lavandería           │
-│  "Nosotros lo hacemos por ti"       │
+│  Lava-Control                       │
+│  Sistema de control de lavandería   │
 ├─────────────────────────────────────┤
 │                                     │
 │         Acceso al sistema           │
 │                                     │
-│  Usuario: [ Enedelia........... ]   │
+│  Usuario: [ op.uno ]                │
 │  Contraseña: [ ••••••••••••   ]     │
 │                                     │
 │  [ Iniciar sesión ]   (primario)    │
 │                                     │
-│  ¿Primera vez? Configurar admin     │
+│  ¿Primera vez? Configurar el sistema│
 │                                     │
 └─────────────────────────────────────┘
 ```
@@ -110,12 +111,46 @@
 - Enter en contraseña = iniciar sesión.
 - Error: "Usuario o contraseña incorrectos" (sin revelar si el usuario existe).
 
+### 5.1.1 Configuración inicial (`/setup`, solo la primera vez)
+
+Primera pantalla de una instalación nueva. Captura, en un solo envío, **los
+datos del negocio y el primer administrador** (ADR-045). Si ya existe algún
+usuario, la ruta responde 404 y nunca se muestra.
+
+```
+┌──────────────────────────────────────────────┐
+│  Configuración inicial                       │
+│  Estos datos aparecen en el ticket.          │
+├──────────────────────────────────────────────┤
+│  Datos del negocio                           │
+│  Nombre:     [ Mi lavandería        ]        │
+│  Dirección:  [ Calle y número       ]        │
+│  Teléfono:   [ 000 000 0000         ]        │
+│  Lema:       [ (opcional)           ]        │
+├──────────────────────────────────────────────┤
+│  Primer administrador                        │
+│  Nombre:     [                      ]        │
+│  Usuario:    [                      ]        │
+│  Contraseña: [                      ]        │
+│  Repetir:    [                      ]        │
+│                                              │
+│  [ Guardar y entrar ]   (primario)           │
+└──────────────────────────────────────────────┘
+```
+
+- Todo obligatorio salvo el lema. Los errores se muestran junto al campo y en
+  el resumen superior; un error no guarda **nada** (ni negocio ni usuario).
+- El teléfono admite dígitos, espacios, `+`, `-` y paréntesis.
+- Al guardar: "Listo. Ya puedes entrar con tu usuario." y se redirige al acceso.
+- Después del setup, estos datos se editan en `/negocio` (solo Administrador) y
+  el cambio queda auditado.
+
 ### 5.2 Panel del día (`/`)
 
 ```
 ┌──────────────────────────────────────────────┐
 │  Panel del día — 08/12/2026                  │
-│  Operadora: Enedelia                         │
+│  Usuario: Op. 1                              │
 ├──────────────┬──────────────┬────────────────┤
 │ Órdenes hoy  │ Pendientes   │ Accesos        │
 │ 12           │ 4 RECIBIDA   │ Nueva orden    │
@@ -166,7 +201,7 @@
 ├──────────────────────────────────────────────┤
 │  Cliente: María López García   tel: 555-0123 │
 │  Estado: RECIBIDA      Fecha: 08/12/2026     │
-│  Creadora: Enedelia                            │
+│  Creadora: Op. 1                             │
 ├──────────────────────────────────────────────┤
 │  1 Lavado de ropa 6.2 kg ............ $124.00│
 │  2 Planchado normal x 2 ............... $30.00│
@@ -174,7 +209,7 @@
 │  Total ............................ $154.00   │
 ├──────────────────────────────────────────────┤
 │  Historial:                                    │
-│  08/12 09:12 — Creada por Enedelia (RECIBIDA) │
+│  08/12 09:12 - Creada por Op. 1 (RECIBIDA)   │
 │                                                │
 │  [ Cambiar a EN_PROCESO ] [ Editar líneas ]   │
 │  [ Reimprimir tickets ]                       │
@@ -229,8 +264,8 @@
 │  Usuarios del sistema                        │
 ├──────────────────────────────────────────────┤
 │  Nombre     Usuario     Rol         Estado   │
-│  Enedelia   enedelia    Operador    Activo   │
-│  Moria      moria       Operador    Activo   │
+│  Op. 1      op.uno      Operador    Activo   │
+│  Op. 2      op.dos      Operador    Activo   │
 │  Dueño      admin       Administrador Activo │
 ├──────────────────────────────────────────────┤
 │  [ + Nuevo usuario ] [ Editar ] [ Reset     │
@@ -239,7 +274,7 @@
 │  desactivar ni cambiar de rol.               │
 └──────────────────────────────────────────────┘
 ```
-- Doña Amalia no aparece aquí (no tiene usuario; está solo en el catálogo de empleadas para comisiones futuras).
+- La planchadora no aparece aquí (no tiene usuario; está solo en el catálogo de empleadas para comisiones futuras).
 
 ### 5.8 Auditoría (`/auditoria`) — solo Administrador
 
@@ -248,7 +283,7 @@
 │  Auditoría de operaciones                    │
 ├──────────────────────────────────────────────┤
 │  Fecha/Hora      Actor       Entidad  Acción │
-│  08/12 09:12     Enedelia    Orden    Creada │
+│  08/12 09:12     Op. 1       Orden    Creada │
 │  08/12 09:45     Dueño       Servicio Precio  │
 │                                                        cambiado│
 │                                                        [ Verificar cadena ]│
@@ -377,8 +412,8 @@
 ```
 LIMPIO & LISO
 Lavanderia
-Gabino Barreda #367
-Tel. 3121098567
+Calle Ejemplo #000
+Tel. 000 000 0000
 Nosotros lo hacemos por ti
 --------------------------------
 FOLIO: LAV-2026-000001

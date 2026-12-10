@@ -341,9 +341,11 @@ Costura y domicilio no llevan variantes.
 
 ### 5.3 Empleadas y promoción
 
-- `empleado`: Enedelia (`es_comisionista=1`, `recibe_sueldo=1`), Moria
-  (igual), Amalia (`es_comisionista=1`, `recibe_sueldo=0`). Sin `usuario_id`;
-  el administrador las vincula cuando cree sus cuentas.
+- `empleado`: `Empleada 1` (`es_comisionista=1`, `recibe_sueldo=1`), `Empleada 2`
+  (igual), `Empleada 3` (`es_comisionista=1`, `recibe_sueldo=0`). Son nombres
+  genéricos a propósito: el administrador los renombra con los reales en su
+  instalación (ADR-045). Sin `usuario_id`; el administrador las vincula cuando
+  cree sus cuentas.
 - `promocion`: "Miércoles $18/kg", `dia_semana = 3` (ISO-8601: lunes = 1),
   `servicio_id = LAVADO`, `precio_promocional_kg_centavos = 1800`,
   `requiere_pago_anticipado = 1`, `vigente_desde = '2026-01-01'`, activa.
@@ -351,21 +353,44 @@ Costura y domicilio no llevan variantes.
 
 ---
 
-## 6. Primer administrador
+## 6. Configuración inicial: negocio y primer administrador
 
-No hay usuario semilla ni contraseña por defecto.
+No hay usuario semilla, ni contraseña por defecto, ni datos del negocio en el
+repositorio. **La identidad del negocio es un dato, no configuración**
+(ADR-045): se captura en el primer arranque y vive en la tabla `negocio`.
 
-1. `GET /setup`: si `SELECT COUNT(*) FROM usuario` es 0, muestra el formulario.
-   Si ya hay usuarios, responde **404**.
-2. `POST /setup`: valida `username` (3–32, `[a-z0-9._-]`), nombre y contraseña
-   (mínimo 12 caracteres, distinta del username, confirmación). Crea un
-   `ADMINISTRADOR`, registra `SETUP_ADMIN` en auditoría y redirige a
-   `/login?setup=ok`.
-3. La comprobación y el `INSERT` van en una sola transacción. Si dos peticiones
-   simultáneas intentan crear el primer usuario, la que pierde la carrera dentro
-   de la transacción recibe **409** y no crea nada. Una vez confirmado el primer
-   usuario, cualquier `GET` o `POST` posterior a `/setup` responde **404**.
-4. Después del setup, `/setup` deja de existir para siempre.
+```sql
+CREATE TABLE negocio (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    nombre         TEXT    NOT NULL,
+    direccion      TEXT    NOT NULL,
+    telefono       TEXT    NOT NULL,
+    lema           TEXT,
+    actualizado_at INTEGER NOT NULL
+);
+```
+
+1. `GET /setup`: si `SELECT COUNT(*) FROM usuario` es 0, muestra un formulario
+   con dos bloques: **datos del negocio** (`nombreNegocio`, `direccion`,
+   `telefono`, `lema`) y **primer administrador** (`nombre`, `username`,
+   `password`, `confirmacion`). Si ya hay usuarios, responde **404**.
+2. `POST /setup`: valida ambos bloques y, en una sola transacción, inserta la
+   fila `negocio` (id = 1) y crea el `ADMINISTRADOR`, registra `SETUP_ADMIN` y
+   redirige a `/login?setup=ok`. Si un bloque es inválido, no se escribe nada:
+   ni negocio ni usuario.
+3. `nombre`, `direccion` y `telefono` son obligatorios (recortados); `lema` es
+   opcional. El teléfono admite dígitos, espacios, `+`, `-` y paréntesis, entre
+   7 y 20 caracteres. `username` (3–32, `[a-z0-9._-]`), nombre de la persona y
+   contraseña (mínimo 12 caracteres, distinta del username, confirmación) siguen
+   la política de credenciales única.
+4. Si dos peticiones simultáneas intentan crear el primer usuario, la que pierde
+   la carrera dentro de la transacción recibe **409** y no crea nada. Una vez
+   confirmado el primer usuario, cualquier `GET` o `POST` posterior a `/setup`
+   responde **404**.
+5. Después del setup, los datos del negocio se editan en `/negocio` (solo
+   Administrador) y cada cambio deja `NEGOCIO_EDITADO` con antes/después.
+6. Mientras no exista la fila `negocio`, las pantallas usan un nombre neutro
+   (`Lava-Control`) y los campos vacíos; nunca fallan.
 
 La contraseña se guarda con BCrypt (fuerza 12). Nunca se registra en logs.
 
@@ -525,8 +550,8 @@ Reglas:
 ### 11.2 Formato
 
 - 58 mm, **32 caracteres** por línea, monoespaciado.
-- Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Gabino Barreda #367`,
-  teléfono `3121098567`, lema `"Nosotros lo hacemos por ti"`.
+- Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Calle Ejemplo #000`,
+  teléfono `000 000 0000`, lema `"Nosotros lo hacemos por ti"`.
 - Importes alineados a la derecha; descripciones truncadas con `...` (tres
   puntos ASCII, no `…`) si exceden, porque CP850 y WinAnsi no representan el
   carácter U+2026.
@@ -604,7 +629,7 @@ lava:
 | `/login`, `/setup`, `/css/**`, `/js/**`, `/vendor/**`, `/favicon.ico` | público |
 | `/actuator/health` | público (solo loopback) |
 | `/soporte/**` | Soporte, Administrador |
-| `/catalogo/**`, `/usuarios/**`, `/auditoria/**` | Administrador |
+| `/catalogo/**`, `/usuarios/**`, `/auditoria/**`, `/negocio/**` | Administrador |
 | `/autorizaciones/**` (incluye autorizar y rechazar costura) | **Administrador** |
 | `POST /ordenes/{folio}/cancelar` | **Administrador** |
 | `POST /ordenes/{folio}/reproceso` | **Administrador** |
@@ -623,8 +648,9 @@ Reglas obligatorias:
 - Control de sesiones concurrentes: se configura
   `sessionManagement().maximumSessions(1).maxSessionsPreventsLogin(false)
   .expiredUrl("/login?expired")` y un bean `SessionRegistry` respaldado por
-  `HttpSessionEventPublisher`. Resetear contraseña o desactivar un usuario
-  invalida sus sesiones de inmediato; no se espera el timeout de 30 minutos.
+  `HttpSessionEventPublisher`. Resetear contraseña, desactivar un usuario o
+  **cambiarle el rol** invalida sus sesiones de inmediato; no se espera el
+  timeout de 30 minutos (ADR-043).
 - Los errores de login no revelan si el usuario existe.
 
 ---
@@ -640,7 +666,8 @@ Eventos mínimos:
 - `ORDEN_CREADA`, `ORDEN_EDITADA`, `ORDEN_ESTADO`, `COSTURA_AUTORIZADA`,
   `COSTURA_RECHAZADA`.
 - `TICKET_IMPRESO`, `TICKET_FALLIDO`, `TICKET_REIMPRESO`.
-- `USUARIO_CREADO`, `USUARIO_DESACTIVADO`, `PASSWORD_RESET`.
+- `USUARIO_CREADO`, `USUARIO_DESACTIVADO`, `USUARIO_ROL_CAMBIADO`,
+  `PASSWORD_RESET`, `NEGOCIO_EDITADO` (con antes/después).
 
 Cadena de hash:
 
@@ -652,7 +679,8 @@ hash_actual = SHA-256(hash_anterior + payload)     // hexadecimal
 - `actor` es `actor_id` como texto; cuando es `NULL` (por ejemplo
   `LOGIN_FALLO` de un usuario inexistente) se usa la cadena vacía `""`. La
   misma regla se aplica al firmar y al verificar, para que la cadena no dé
-  falsos positivos.
+  falsos positivos. `LOGIN_FALLO` usa **siempre** `actor_id` nulo (ADR-042):
+  la cuenta intentada queda en `entidad_id` y en `despues`.
 - `antes` y `despues` nulos se serializan como `null` literal; el JSON es
   canónico (claves ordenadas, sin espacios).
 
@@ -667,7 +695,7 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 
 | Ruta | Pantalla | Rol |
 |---|---|---|
-| `/setup` | Alta del primer administrador (una sola vez) | público |
+| `/setup` | Datos del negocio y alta del primer administrador (una sola vez) | público |
 | `/login` | Acceso | público |
 | `/` | Panel del día: órdenes de hoy, pendientes por estado, accesos rápidos | autenticado |
 | `/clientes` | Lista, búsqueda por nombre/teléfono, alta y edición | Operador, Admin |
@@ -679,6 +707,7 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 | `/autorizaciones` | Cola de costura por autorizar | Admin |
 | `/catalogo` | Servicios, variantes, precios y promoción | Admin |
 | `/usuarios` | Alta, baja, rol y reset de contraseña | Admin |
+| `/negocio` | Datos del negocio: nombre, dirección, teléfono y lema | Admin |
 | `/auditoria` | Consulta y verificación de cadena | Admin |
 | `/soporte` | Versión, estado de la base y de la impresora; sin PII | Soporte, Admin |
 
@@ -738,15 +767,17 @@ server:
 
 lava:
   business:
+    # Solo la zona horaria es configuración. Nombre, dirección, teléfono y
+    # lema se capturan en /setup y viven en la tabla `negocio` (ADR-045).
     timezone: America/Mexico_City
-    nombre: "Limpio & Liso Lavandería"
-    direccion: "Gabino Barreda #367"
-    telefono: "3121098567"
-    lema: "Nosotros lo hacemos por ti"
   print:
     mode: ${LAVA_PRINT_MODE:pdf}
     output-dir: ${LAVA_TICKET_OUTPUT_DIR:./tickets}
 ```
+
+El repositorio **no contiene datos reales** del negocio ni de personas. La
+instalación arranca sin fila `negocio` y sin usuarios; todo se captura en
+`/setup`.
 
 `LAVA_PRINT_MODE=fake` en pruebas; `pdf` en desarrollo; `escpos` en producción
 cuando la impresora esté validada.
@@ -788,7 +819,10 @@ cuando la impresora esté validada.
 
 ### 16.3 Web y seguridad (MockMvc)
 
-- `/setup` funciona con 0 usuarios y da 404 con usuarios.
+- `/setup` funciona con 0 usuarios y da 404 con usuarios; crea negocio y
+  administrador de forma atómica, y un teléfono inválido no crea nada.
+- `/negocio`: operador → 403, administrador → 200; el cambio deja
+  `NEGOCIO_EDITADO` con antes/después.
 - Login correcto/incorrecto; no filtra existencia de usuario.
 - Matriz de roles: operador no entra a catálogo, usuarios ni auditoría.
 - Soporte no ve clientes, órdenes ni precios.
@@ -799,6 +833,8 @@ cuando la impresora esté validada.
 - **Cancelar y reproceso: operador → 403; administrador → 200.**
 - Resetear contraseña invalida la sesión activa del usuario (expiración
   inmediata, no al vencer los 30 minutos).
+- Cambiar el rol invalida la sesión activa del afectado (ADR-043), y un cambio
+  al mismo rol no genera evento de auditoría.
 
 ### 16.4 Impresión
 

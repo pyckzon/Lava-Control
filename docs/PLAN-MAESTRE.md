@@ -13,21 +13,21 @@
 |---|---|
 | Nombre | Lava-Control |
 | Negocio | Limpio & Liso Lavandería |
-| Dirección | Gabino Barreda #367 |
-| Teléfono | 3121098567 |
+| Dirección | Calle Ejemplo #000 |
+| Teléfono | 000 000 0000 |
 | Lema | "Nosotros lo hacemos por ti" |
 | Giro | Lavandería: recepción, servicios, cobro, entrega y control de dinero |
 | Modalidad | 100% local; **sin internet en la v1**; remoto y nube en fase posterior |
 | Equipo | Intel i5 4.ª gen, 8 GB RAM DDR3, SSD 250 GB, Windows 11 |
 | Usuarios | Operador, Administrador, Soporte; consulta remota en fase posterior |
-| Empleadas | Enedelia y Moria con cuenta propia (rol Operador); **Doña Amalia** solo plancha, no accede al sistema y se le paga por pieza. El administrador puede agregar, desactivar y resetear usuarios |
+| Empleadas | Operadora 1 y Operadora 2 con cuenta propia (rol Operador); **la planchadora** solo plancha, no accede al sistema y se le paga por pieza. El administrador puede agregar, desactivar y resetear usuarios |
 | Comisión planchado | **$5 normal / $10 grande / $30 extra-grande**; **pago diario**; redondeo hacia arriba a pesos |
 | Secado | Se pesa **ya seco**; **$15/kg**; **mínimo de cobro $75** (5 kg) |
 | Lavado | Mínimo **5 kg por carga**; el costo se calcula por **carga**, no solo por kilo |
 | Gas | Sin medidor; se registra cada **llenado** con cantidad y monto del ticket; **solo secadoras** |
 | Renta | **$4,000 MXN mensuales** (costo fijo) |
 | Internet | **$350 MXN mensuales** (costo fijo) |
-| Sueldos | **Sueldo semanal solo para Enedelia y Moria**; Amalia solo cobra planchado por pieza |
+| Sueldos | **Sueldo semanal solo para Operadora 1 y Operadora 2**; la planchadora solo cobra planchado por pieza |
 | Moneda | MXN |
 | Impuestos | IVA 16% incluido en precios; ticket simple, sin CFDI; facturación ocasional desde la app del SAT |
 | Impresora | Térmica 58 mm **USB** (ESC/POS); modelo por definir |
@@ -74,7 +74,7 @@ Incluido:
 - Pagos de clientes: efectivo, tarjeta y transferencia; anticipo y saldo.
 - Entrega de órdenes.
 - Pagos a proveedores con recibo firmado cuando son en efectivo.
-- Pagos a empleadas: **sueldo semanal** (Enedelia y Moria) y **comisión diaria** por planchado (incluida Amalia); retiro de efectivo del administrador.
+- Pagos a empleadas: **sueldo semanal** (Operadora 1 y Operadora 2) y **comisión diaria** por planchado (incluida la planchadora); retiro de efectivo del administrador.
 - Gastos operativos del negocio: luz, agua, gas, renta, internet, limpieza, agua embotellada, bolsas, refacciones y otros.
 - **Gastos pagados con tarjeta de crédito o débito** y **pagos a la tarjeta de crédito**, sin contarlos dos veces.
 - Compra de productos de limpieza con cantidad, unidad y costo; historial por producto.
@@ -166,7 +166,7 @@ Fuera del MVP (fases posteriores, salvo que se apruebe lo contrario):
 - **Saldo:** total menos pagos y devoluciones.
 - **Carga:** una carga de máquina (lavadora o secadora). Consume agua y luz casi igual con 1 kg que con 5 kg; por eso se cobra un mínimo de 5 kg y el costo se mide por carga. Una carga puede llevar de 1 a 10 kg.
 - **Comisión ("servicio delegado"):** pago **diario** a la empleada por cada pieza de planchado: **$5 normal, $10 grande, $30 extra-grande**; el total del día se redondea hacia arriba a pesos sin centavos.
-- **Sueldo:** pago **semanal** fijo **solo para Enedelia y Moria**, independiente de las piezas planchadas.
+- **Sueldo:** pago **semanal** fijo **solo para Operadora 1 y Operadora 2**, independiente de las piezas planchadas.
 - **Promoción de miércoles:** lavado de ropa a $18/kg, aplicable solo si la nota se paga completa al momento de recibirla, en efectivo o transferencia.
 - **Domicilio por distancia:** costo calculado con los kilómetros de ida desde Google Maps, multiplicados por 4 (recoger y entregar, ida y vuelta), convertidos a gasolina y con **35% de mantenimiento**.
 - **Pieza grande:** prenda que se plancha y se paga al doble de la normal (p. ej. abrigo).
@@ -364,24 +364,24 @@ Reglas:
 
 | Concepto | Periodicidad | Regla |
 |---|---|---|
-| **Sueldo** | Semanal | Monto fijo **solo para Enedelia y Moria**; lo captura el administrador |
+| **Sueldo** | Semanal | Monto fijo **solo para Operadora 1 y Operadora 2**; lo captura el administrador |
 | **Comisión de planchado** | **Diaria** | Por pieza planchada; se paga al terminar el día, **aunque la nota del cliente todavía no esté pagada**. Aplica a las tres empleadas |
 
 - Solo comisiona el **planchado**. Los demás servicios no generan comisión en el MVP.
 - La comisión es un **monto por pieza**: **normal $5.00**, **grande $10.00** y **extra-grande $30.00**. Los valores vigentes están en `docs/LISTA-DE-PRECIOS.md`.
 - **Pieza extra-grande:** es un **precio fijo** para prendas difíciles de planchar (sotanas, vestidos muy largos o grandes, manteles). Se cobra **$60** al cliente y se comisionan **$30**. **No es un múltiplo** de la normal.
-- **Amalia** solo cobra planchado por pieza: **no tiene sueldo semanal, no opera la caja y no requiere usuario**.
+- **La planchadora** solo cobra planchado por pieza: **no tiene sueldo semanal, no opera la caja y no requiere usuario**.
 - **Redondeo:** el total de la comisión del día se redondea **hacia arriba a pesos sin centavos**.
 - Cada línea de planchado se asigna a una o más empleadas, con la **cantidad de piezas** que hizo cada una. La suma de piezas asignadas debe ser igual a la cantidad de la línea. Esto permite repartir una nota entre varias empleadas.
 - La comisión se **causa cuando el trabajo de planchado queda terminado** (`planchado_trabajo` en TERMINADO), aunque la orden todavía no pase a LISTA por otros servicios, y no cuando el cliente recoge. Si la orden se cancela antes de planchar, no hay comisión. **Si se cancela después de planchar, la comisión se paga sí o sí** a quien planchó, porque el trabajo ya se hizo.
-- **Doña Amalia:** solo plancha y **no accede al sistema**; se registra en el catálogo de empleadas sin usuario y se le paga **solo por las piezas** que se le asignen. No tiene sueldo semanal. Enedelia y Moria sí tienen cuenta porque manejan caja y reciben sueldo semanal.
+- **La planchadora:** solo plancha y **no accede al sistema**; se registra en el catálogo de empleadas sin usuario y se le paga **solo por las piezas** que se le asignen. No tiene sueldo semanal. Operadora 1 y Operadora 2 sí tienen cuenta porque manejan caja y reciben sueldo semanal.
 - **Liquidación de comisiones:** **diaria**, al cierre del día, por las piezas terminadas, **sin esperar el pago del cliente**. Cada empleada ve sus piezas y su monto del día; la planchadora sin cuenta lo consulta a través del administrador.
-- **Sueldo:** semanal, monto fijo **solo para Enedelia y Moria**, independiente de las piezas. Se registra como `pago_empleada` con concepto `SUELDO` y periodo. Amalia no recibe sueldo.
+- **Sueldo:** semanal, monto fijo **solo para Operadora 1 y Operadora 2**, independiente de las piezas. Se registra como `pago_empleada` con concepto `SUELDO` y periodo. La planchadora no recibe sueldo.
 - Un reproceso no genera comisión nueva salvo que el administrador lo autorice.
 - El pago se hace por **lote**: empleada + periodo (día para comisión, semana para sueldo) + método. Un pago en efectivo afecta el turno; transferencia no.
 - El operador puede calcular y solicitar el pago; el administrador lo autoriza.
 - **Cada empleada que maneja caja tiene su propio usuario y contraseña** (rol Operador) y es responsable del dinero de su caja hasta el corte o cambio de turno. La empleada que solo plancha no requiere usuario: queda en el catálogo para asignarle piezas y pagarle comisión. No se permiten cuentas compartidas.
-- Empleadas actuales: **Enedelia y Moria** (con cuenta) y **Doña Amalia** (planchadora, sin cuenta). El administrador puede **agregar usuarios, desactivarlos** (baja lógica, sin borrar su historial), resetear contraseñas y asignar rol; el operador no administra usuarios.
+- Empleadas actuales: **Operadora 1 y Operadora 2** (con cuenta) y **la planchadora** (sin cuenta). El administrador puede **agregar usuarios, desactivarlos** (baja lógica, sin borrar su historial), resetear contraseñas y asignar rol; el operador no administra usuarios.
 - Toda comisión y todo pago quedan auditados. No se editan ni se borran; los errores se corrigen con reverso.
 
 ### 5.7 Turnos de caja y arqueo
@@ -403,8 +403,8 @@ Reglas:
 - Formato térmico 58 mm, aproximadamente 32 caracteres por línea. El modelo de impresora aún no está definido; el diseño debe ser configurable y probarse con la impresora real en Fase 0.
 - Encabezado fijo:
   - **Limpio & Liso Lavandería**
-  - Gabino Barreda #367
-  - Tel. 3121098567
+  - Calle Ejemplo #000
+  - Tel. 000 000 0000
   - "Nosotros lo hacemos por ti"
 - Al guardar una orden se generan **tres copias** (en Fase 1, solo si no hay
   costura pendiente de autorización):
@@ -741,7 +741,7 @@ Plan por fases:
 - **Saldo de tarjeta** = cargos con tarjeta − pagos a la tarjeta; es deuda, no gasto.
 - **Sin doble conteo:** pago a proveedor y gasto operativo son excluyentes; la comisión se reconoce como gasto al causarse y su pago no se suma otra vez; la compra con tarjeta y el pago a la tarjeta no se suman dos veces.
 - **La pieza extra-grande** se comisiona a **$30 fijos**, no como múltiplo de la normal.
-- **El sueldo semanal** solo aplica a Enedelia y Moria; Amalia solo recibe comisión por pieza.
+- **El sueldo semanal** solo aplica a Operadora 1 y Operadora 2; la planchadora solo recibe comisión por pieza.
 - **Costo por carga** = costo fijo por carga (agua + luz de lavado) + costo variable por kg (limpieza) × kg; el costo por kilo depende del tamaño de la carga. Se recalcula con los datos del periodo.
 - **Renta y sueldos no entran al costo por carga**: son costos fijos y se usan en el punto de equilibrio.
 - **La comisión se paga diario** aunque la nota del cliente no esté pagada; el sueldo se paga semanal. Ambos quedan auditados.
@@ -817,6 +817,10 @@ Plan por fases:
 | ADR-039 | Mínimos (`minimo_gramos`, `minimo_centavos`) como datos del catálogo, no constantes | Aprobada; ver especificación §4–5 | El administrador ajusta reglas sin recompilar |
 | ADR-040 | Cola de tickets con estado `EN_PROCESO` + `claimado_at` y recuperación al arranque; nunca se marca `IMPRESO` antes de imprimir | Aprobada; ver especificación §11.4 | Evita perder copias si el proceso muere a mitad de la impresión |
 | ADR-041 | `/autorizaciones/**`, cancelar y reproceso se autorizan explícitamente por rol en el filtro y se revalidan en el servicio | Aprobada; ver especificación §12 | Impide que el operador autorice su propia costura o cancele órdenes |
+| ADR-042 | `LOGIN_FALLO` se audita **siempre** con `actor_id` nulo; la cuenta intentada va en `entidad_id` y en `despues` | Aprobada; ver especificación §13 | Un intento no autenticado no puede atribuirse a la cuenta: quien falla no es el actor, y así no se envenena la traza con el id de la víctima |
+| ADR-043 | Cambiar el rol de un usuario **también** expira sus sesiones activas, igual que el reset de contraseña y la desactivación | Aprobada; ver especificación §12 | Las autoridades se cachean en la sesión: sin esto un administrador degradado conserva el rol hasta 30 minutos |
+| ADR-044 | `LOGOUT` se audita sin snapshots (`antes` y `despues` nulos); `USUARIO_ROL_CAMBIADO` se agrega a los eventos mínimos de §13 | Aprobada; ver especificación §13 | El cierre de sesión no cambia estado de negocio, y el cambio de rol sí es un evento de seguridad que debe quedar registrado |
+| ADR-045 | La identidad del negocio (nombre, dirección, teléfono, lema) es **dato capturado en `/setup`**, guardado en la tabla `negocio`; el repositorio no contiene datos reales | Aprobada; ver especificación §6 y §15 | El repositorio es público: los datos personales del negocio y de las empleadas se capturan en la instalación, no se publican |
 
 ### 7.3 Estructura de paquetes
 
@@ -1034,7 +1038,7 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 ### Fase 3 — Comisiones, proveedores, gastos y reportes (3 semanas)
 
 - Comisión por pieza de planchado (normal, grande y extra-grande; valores en la lista de precios), redondeo hacia arriba a peso, reparto entre empleadas y causación al terminar el planchado.
-- **Pago diario de comisiones** (aunque la nota no esté pagada), **sueldo semanal solo para Enedelia y Moria** y anticipos con su efecto en caja.
+- **Pago diario de comisiones** (aunque la nota no esté pagada), **sueldo semanal solo para Operadora 1 y Operadora 2** y anticipos con su efecto en caja.
 - Proveedores y pagos sin vínculo a órdenes; recibo firmado y ticket del proveedor, sin umbral de efectivo.
 - Gastos operativos: luz, agua, **gas por llenado (solo secadoras)**, renta ($4,000/mes), internet ($350/mes), limpieza e insumos; compras con cantidad y unidad.
 - **Costos fijos recurrentes** y su normalización mensual.
@@ -1079,7 +1083,7 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 
 ## 11. Pruebas y calidad
 
-- **Unitarias:** cálculo por kg con mínimo de 5 kg, secado sobre peso seco con precio $15/kg y mínimo de cobro **$75**, tamaños, planchado normal/grande/**extra-grande ($60 fijos)**, express, promoción de miércoles (elegible/no elegible, pago total/parcial, efectivo/transferencia vs tarjeta, cancelación), IVA incluido, redondeo, saldo, comisión **$5/$10/$30**, redondeo de comisión hacia arriba, reparto entre empleadas, comisión pagada tras cancelar después de planchar, **pago diario de comisión sin esperar el pago del cliente**, sueldo semanal solo Enedelia/Moria, calculadora de domicilio (km, factor, rendimiento, gasolina, **margen 35%**, mínimo $30), costura con precio variable autorizado, gastos operativos y categorías, **llenado de gas**, **normalización bimestral de agua**, costos fijos, retiro del administrador (no gasto), **costo por carga con componente fijo + variable por kg**, **escenarios de 5/8/10 kg**, margen, punto de equilibrio en cargas, **gasto con tarjeta de crédito/débito**, **pago a tarjeta que no es gasto**, **saldo de tarjeta**, **utilidad neta vs flujo de efectivo**, arqueo, máquina de estados y cancelación aprobada.
+- **Unitarias:** cálculo por kg con mínimo de 5 kg, secado sobre peso seco con precio $15/kg y mínimo de cobro **$75**, tamaños, planchado normal/grande/**extra-grande ($60 fijos)**, express, promoción de miércoles (elegible/no elegible, pago total/parcial, efectivo/transferencia vs tarjeta, cancelación), IVA incluido, redondeo, saldo, comisión **$5/$10/$30**, redondeo de comisión hacia arriba, reparto entre empleadas, comisión pagada tras cancelar después de planchar, **pago diario de comisión sin esperar el pago del cliente**, sueldo semanal solo Operadora 1 y Operadora 2, calculadora de domicilio (km, factor, rendimiento, gasolina, **margen 35%**, mínimo $30), costura con precio variable autorizado, gastos operativos y categorías, **llenado de gas**, **normalización bimestral de agua**, costos fijos, retiro del administrador (no gasto), **costo por carga con componente fijo + variable por kg**, **escenarios de 5/8/10 kg**, margen, punto de equilibrio en cargas, **gasto con tarjeta de crédito/débito**, **pago a tarjeta que no es gasto**, **saldo de tarjeta**, **utilidad neta vs flujo de efectivo**, arqueo, máquina de estados y cancelación aprobada.
 - **Integración:** SQLite real en archivo temporal; migraciones; transacciones; rollback; folio único; concurrencia de escritura; respaldo/restauración; cuadre de caja con pagos a empleadas, gastos, pagos a tarjeta y retiros; **conciliación de tarjetas** (cargos vs pagos vs saldo); reportes diario/semanal/mensual contra movimientos.
 - **Web/seguridad:** MockMvc; matriz de roles; CSRF; sesión; alta/desactivación de usuarios por el administrador; cancelación sin aprobación rechazada; gasto operativo solo administrador.
 - **Impresión:** adaptador PDF que genera archivos por copia; adaptador simulado que captura bytes/texto; golden files; fallo de impresora y reintento; reimpresión sin duplicar.
@@ -1177,7 +1181,7 @@ Windows 11 exige oficialmente TPM 2.0, Secure Boot y CPU de 8.ª generación o s
 - ~~Cobertor~~: $80 / $90 / $100 (individual / matrimonial / kingsize).
 - ~~Tintorería~~: **no se ofrece por ahora**; se agrega en el futuro.
 - ~~Costura~~: **disponible sin catálogo**; precio variable autorizado por el administrador.
-- ~~Sueldos~~: solo **Enedelia y Moria**; Amalia solo comisión por pieza.
+- ~~Sueldos~~: solo **Operadora 1 y Operadora 2**; la planchadora solo comisión por pieza.
 - ~~Gas~~: **solo secadoras**; se asigna 100% al secado.
 - ~~Cargas~~: captura **por orden** (por línea, por defecto 1, editable).
 - ~~Gastos fijos~~: renta $4,000 y **internet $350**; el resto varía cada mes.
@@ -1205,7 +1209,7 @@ Windows 11 exige oficialmente TPM 2.0, Secure Boot y CPU de 8.ª generación o s
 | Secado | Se pesa ya seco; $15/kg; mínimo de cobro **$75** |
 | Renta | $4,000/mes como costo fijo |
 | Internet | $350/mes como costo fijo |
-| Sueldos | Semanal fijo **solo Enedelia y Moria**; comisión diaria por pieza para las tres |
+| Sueldos | Semanal fijo **solo Operadora 1 y Operadora 2**; comisión diaria por pieza para las tres |
 | Comisiones | **$5 normal / $10 grande / $30 extra-grande**; redondeo hacia arriba; pago diario |
 | Cargas | 1 por defecto por línea; editable; luz lavado 70% (propuesta) |
 | Gas | 100% al secado |
@@ -1213,7 +1217,7 @@ Windows 11 exige oficialmente TPM 2.0, Secure Boot y CPU de 8.ª generación o s
 | Proveedores | Sin límite de efectivo; recibo firmado + ticket del proveedor |
 | Cancelaciones | Solo con aprobación del administrador y motivo registrado |
 | Usuarios | El administrador crea, desactiva y resetea contraseñas; sin cuentas compartidas |
-| Empleadas | Enedelia y Moria con cuenta; Doña Amalia solo catálogo (plancha) |
+| Empleadas | Operadora 1 y Operadora 2 con cuenta; la planchadora solo catálogo (plancha) |
 | Ropa no reclamada | Se guarda 1 mes y luego se dona |
 | Gastos operativos | Luz, agua, gas, renta, internet, limpieza, insumos y mantenimiento; captura el administrador |
 | Costeo | Costo fijo por carga + variable por kg; renta, internet y sueldos como costos fijos; promedio móvil de 3 meses |
@@ -1260,7 +1264,7 @@ Después de la aprobación:
 | Descuentos | No hay descuentos; hay promoción de miércoles con pago total anticipado | Sección 5.1.2, ADR-013 |
 | Domicilio | Costo variable según distancia | Zonas de domicilio, ADR-014 (sustituido el 2026-12-06 por calculadora por km) |
 | Secado | Se cobra por kilo | Servicio `POR_KG` |
-| Ticket | Limpio & Liso Lavandería, Gabino Barreda #367, Tel. 3121098567, "Nosotros lo hacemos por ti" | Encabezado del ticket |
+| Ticket | Limpio & Liso Lavandería, Calle Ejemplo #000, Tel. 000 000 0000, "Nosotros lo hacemos por ti" | Encabezado del ticket |
 | Impresora | Modelo aún no definido | Spike en Fase 0; formato 58 mm genérico |
 | IVA / CFDI | IVA incluido, sin CFDI; facturación ocasional desde la app del SAT | Sin módulo fiscal |
 
@@ -1284,7 +1288,7 @@ Después de la aprobación:
 | Domicilio | Mínimo de cobro $30 | Sección 5.1.3, 5.2 |
 | Tintorería | Artículos fijos con precio de catálogo (pospuesto: no disponible por ahora) | Tipo `POR_ARTICULO`, sección 5.1.1 |
 | Costura | Servicios con precio variable | Tipo `PRECIO_VARIABLE`, autorización admin |
-| Empleadas | Enedelia y Moria; el admin agrega/desactiva usuarios (tercera planchadora sin cuenta, definida en la tercera ronda) | Sección 5.6, 3.2 |
+| Empleadas | Operadora 1 y Operadora 2; el admin agrega/desactiva usuarios (tercera planchadora sin cuenta, definida en la tercera ronda) | Sección 5.6, 3.2 |
 | Cancelaciones | Siempre aprobadas por el administrador; motivo (fallecimiento, ropa no reclamada) | Sección 5.3, ADR-018 |
 | Proveedores | Sin límite de efectivo; recibo firmado + ticket del proveedor | Sección 5.5, ADR-020 |
 | Impresora | USB confirmado; modelo pendiente | Ficha, Fase 0 |
@@ -1302,7 +1306,7 @@ Después de la aprobación:
 
 | Tema | Decisión del dueño | Impacto en el plan |
 |---|---|---|
-| Tercera empleada | Doña Amalia; solo plancha, sin acceso al sistema | Sección 5.6, ficha |
+| Tercera empleada | La planchadora; solo plancha, sin acceso al sistema | Sección 5.6, ficha |
 | Secado | Se pesa ya seco; $15/kg; mínimo de cobro $70 (corregido a **$75** en la séptima ronda) | Sección 5.1, 5.2, glosario |
 | Promoción | $18/kg actual, modificable por el administrador | Sección 5.1.2 |
 
@@ -1341,7 +1345,7 @@ Después de la aprobación:
 | Cobertor | $80 / $90 / $100 | Lista de precios |
 | Tintorería | **No disponible por ahora**; se agregará en el futuro | Fuera de la v1; tipo `POR_ARTICULO` preparado |
 | Costura | Disponible **sin catálogo**; precio variable autorizado | Sección 5.1 |
-| Sueldos | Solo **Enedelia y Moria**; Amalia solo planchado por pieza | Sección 5.6 |
+| Sueldos | Solo **Operadora 1 y Operadora 2**; la planchadora solo planchado por pieza | Sección 5.6 |
 | Gas | **Solo secadoras**; 100% al secado | Sección 5.12 |
 | Cargas | Captura **por orden**, por línea, default 1 | Sección 5.1, 8.2 |
 | Gastos fijos | Renta $4,000 e **internet $350**; los demás varían | Sección 5.11 |
