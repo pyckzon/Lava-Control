@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Clientes')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Clientes</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <section class="tarjeta">
+        <h2>Buscar</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/clientes}" method="get">
+            <div class="campo">
+                <label for="q">Nombre o teléfono</label>
+                <input type="search" id="q" name="q" autocomplete="off"
+                       th:value="${consulta}" placeholder="Escriba sin acentos si es más rápido">
+            </div>
+            <button type="submit" class="primario">Buscar</button>
+            <a class="secundario" th:href="@{/clientes}"
+               th:if="${!#strings.isEmpty(consulta)}">Ver todos</a>
+        </form>
+    </section>
+
+    <section class="tarjeta" th:if="${!coincidencias.isEmpty()}">
+        <h2>Ese teléfono ya está registrado</h2>
+        <p>
+            Estos clientes activos ya usan ese número. Puede abrir uno de ellos o crear
+            uno nuevo de todos modos; no se bloquea porque una familia comparte teléfono.
+        </p>
+        <ul>
+            <li th:each="c : ${coincidencias}">
+                <a th:href="@{/clientes/{id}(id=${c.id})}" th:text="${c.nombre}">Nombre</a>
+                <span th:text="| · ${c.telefono}|">· 000 000 0000</span>
+            </li>
+        </ul>
+        <form class="formulario-en-linea" th:action="@{/clientes}" method="post">
+            <input type="hidden" name="nombre" th:value="${form.nombre}">
+            <input type="hidden" name="telefono" th:value="${form.telefono}">
+            <input type="hidden" name="direccion" th:value="${form.direccion}">
+            <input type="hidden" name="notas" th:value="${form.notas}">
+            <input type="hidden" name="confirmar" value="true">
+            <button type="submit" class="peligro">Crear de todos modos</button>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Nuevo cliente</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/clientes}" method="post">
+            <div th:replace="~{fragments/cliente :: camposCliente(${form}, ${errores})}"></div>
+            <button type="submit" class="primario">Guardar cliente</button>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Lista</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(clientes)}">
+            No hay clientes con ese criterio. Puede crearlo arriba.
+        </p>
+        <table class="tabla" th:unless="${#lists.isEmpty(clientes)}">
+            <caption class="oculto">Clientes activos</caption>
+            <thead>
+            <tr>
+                <th scope="col">Nombre</th>
+                <th scope="col">Teléfono</th>
+                <th scope="col">Dirección</th>
+                <th scope="col">Acciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="c : ${clientes}">
+                <td>
+                    <a th:href="@{/clientes/{id}(id=${c.id})}" th:text="${c.nombre}">Nombre</a>
+                </td>
+                <td th:text="${c.telefono}">000 000 0000</td>
+                <td th:text="${#strings.isEmpty(c.direccion()) ? '—' : c.direccion}">—</td>
+                <td class="acciones">
+                    <a class="secundario" th:href="@{/clientes/{id}(id=${c.id})}">Ver ficha</a>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="ayuda" th:if="${#lists.size(clientes) >= 20}">
+            Se muestran los primeros resultados. Escriba parte del nombre o del teléfono
+            para acotar la búsqueda.
+        </p>
+    </section>
+</main>
+
+</body>
+</html>

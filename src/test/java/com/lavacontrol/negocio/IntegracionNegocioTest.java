@@ -63,10 +63,10 @@ class IntegracionNegocioTest {
 
 	@Test
 	@Order(1)
-	void migracionV3AplicaSinFilaInicial() {
+	void migracionesAplicanSinFilaInicialDeNegocio() {
 		assertThat(jdbc.sql("SELECT version FROM flyway_schema_history "
 				+ "WHERE success = 1 ORDER BY installed_rank").query(String.class).list())
-			.containsExactly("1", "2", "3");
+			.containsExactly("1", "2", "3", "4", "5", "6");
 		assertThat(contarFilas()).isZero();
 	}
 

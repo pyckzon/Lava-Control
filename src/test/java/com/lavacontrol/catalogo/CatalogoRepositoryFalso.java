@@ -1,0 +1,140 @@
+package com.lavacontrol.catalogo;
+
+import org.springframework.dao.DuplicateKeyException;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Doble en memoria de {@link CatalogoRepository} para las pruebas de unidad de
+ * {@link CatalogoService}. Reproduce lo justo para las reglas: el catálogo se
+ * agrupa por servicio, nada se borra y un nombre de variante repetido dentro
+ * del mismo servicio falla como lo haría el índice único de SQLite.
+ */
+public class CatalogoRepositoryFalso implements CatalogoRepository {
+
+	private final Map<Long, Servicio> servicios = new LinkedHashMap<>();
+	private final Map<Long, VarianteServicio> variantes = new LinkedHashMap<>();
+	private long ultimoServicioId;
+	private long ultimaVarianteId;
+	private int ultimoOrden;
+
+	/** Siembra un servicio con sus variantes ya existentes. */
+	public Servicio sembrar(String codigo, String nombre, TipoCalculo tipo, boolean activo,
+			long minimoGramos, long minimoCentavos, VarianteServicio... delServicio) {
+		long id = ++ultimoServicioId;
+		Servicio servicio = new Servicio(id, codigo, nombre, tipo, minimoGramos, minimoCentavos,
+				tipo == TipoCalculo.PRECIO_VARIABLE, false, activo, ++ultimoOrden,
+				List.of(delServicio));
+		servicios.put(id, servicio);
+		for (VarianteServicio variante : delServicio) {
+			variantes.put(variante.id(), variante);
+			ultimaVarianteId = Math.max(ultimaVarianteId, variante.id());
+		}
+		return servicio;
+	}
+
+	/** Atajo para construir una variante de prueba. */
+	public static VarianteServicio variante(long id, long servicioId, String nombre, long precio,
+			boolean activo) {
+		return new VarianteServicio(id, servicioId, nombre, precio, null, false, false, activo);
+	}
+
+	@Override
+	public List<Servicio> todos() {
+		return servicios.values().stream().map(this::conVariantes).toList();
+	}
+
+	@Override
+	public Optional<Servicio> porId(long id) {
+		return Optional.ofNullable(servicios.get(id)).map(this::conVariantes);
+	}
+
+	@Override
+	public Optional<VarianteServicio> variantePorId(long id) {
+		return Optional.ofNullable(variantes.get(id));
+	}
+
+	@Override
+	public boolean existeCodigo(String codigo) {
+		return servicios.values().stream().anyMatch(s -> s.codigo().equals(codigo));
+	}
+
+	@Override
+	public int siguienteOrden() {
+		return ++ultimoOrden;
+	}
+
+	@Override
+	public long insertarServicio(String codigo, String nombre, TipoCalculo tipo,
+			long minimoGramos, long minimoCentavos, boolean requiereAutorizacion, boolean activo,
+			int orden) {
+		long id = ++ultimoServicioId;
+		servicios.put(id, new Servicio(id, codigo, nombre, tipo, minimoGramos, minimoCentavos,
+				requiereAutorizacion, false, activo, orden, List.of()));
+		return id;
+	}
+
+	@Override
+	public void actualizarServicio(long id, String nombre, long minimoGramos,
+			long minimoCentavos) {
+		Servicio actual = servicios.get(id);
+		servicios.put(id, new Servicio(actual.id(), actual.codigo(), nombre, actual.tipo(),
+				minimoGramos, minimoCentavos, actual.requiereAutorizacion(),
+				actual.permitePromocion(), actual.activo(), actual.orden(), List.of()));
+	}
+
+	@Override
+	public void actualizarActivoServicio(long id, boolean activo) {
+		Servicio actual = servicios.get(id);
+		servicios.put(id, new Servicio(actual.id(), actual.codigo(), actual.nombre(),
+				actual.tipo(), actual.minimoGramos(), actual.minimoCentavos(),
+				actual.requiereAutorizacion(), actual.permitePromocion(), activo,
+				actual.orden(), List.of()));
+	}
+
+	@Override
+	public long insertarVariante(long servicioId, String nombre, long precioCentavos,
+			Long precioComisionCentavos, boolean esGrande, boolean esExtraGrande,
+			boolean activo) {
+		boolean repetida = variantes.values().stream()
+			.anyMatch(v -> v.servicioId() == servicioId && v.nombre().equals(nombre));
+		if (repetida) {
+			throw new DuplicateKeyException("variante repetida: " + nombre);
+		}
+		long id = ++ultimaVarianteId;
+		variantes.put(id, new VarianteServicio(id, servicioId, nombre, precioCentavos,
+				precioComisionCentavos, esGrande, esExtraGrande, activo));
+		return id;
+	}
+
+	@Override
+	public void actualizarVariante(long id, String nombre, long precioCentavos,
+			Long precioComisionCentavos) {
+		VarianteServicio actual = variantes.get(id);
+		variantes.put(id, new VarianteServicio(id, actual.servicioId(), nombre, precioCentavos,
+				precioComisionCentavos, actual.esGrande(), actual.esExtraGrande(),
+				actual.activo()));
+	}
+
+	@Override
+	public void actualizarActivoVariante(long id, boolean activo) {
+		VarianteServicio actual = variantes.get(id);
+		variantes.put(id, new VarianteServicio(id, actual.servicioId(), actual.nombre(),
+				actual.precioCentavos(), actual.precioComisionCentavos(), actual.esGrande(),
+				actual.esExtraGrande(), activo));
+	}
+
+	private Servicio conVariantes(Servicio servicio) {
+		List<VarianteServicio> propias = variantes.values().stream()
+			.filter(v -> v.servicioId() == servicio.id())
+			.toList();
+		return new Servicio(servicio.id(), servicio.codigo(), servicio.nombre(),
+				servicio.tipo(), servicio.minimoGramos(), servicio.minimoCentavos(),
+				servicio.requiereAutorizacion(), servicio.permitePromocion(),
+				servicio.activo(), servicio.orden(), propias);
+	}
+
+}

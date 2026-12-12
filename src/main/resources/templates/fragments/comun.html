@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="${titulo} + ' — Lava-Control'">Lava-Control</title>
     <link rel="stylesheet" th:href="@{/css/lava.css}">
+    <!-- El token CSRF viaja a HTMX como cabecera; la version de HTMX esta fijada
+         y vendorizada en static/vendor (sin CDN: produccion sin internet). -->
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : 'X-CSRF-TOKEN'}">
+    <script th:src="@{/vendor/htmx.min.js}" defer></script>
+    <script th:src="@{/js/lava.js}" defer></script>
 </head>
 <body>
 

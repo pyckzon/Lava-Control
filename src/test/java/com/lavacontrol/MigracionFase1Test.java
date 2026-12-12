@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaTresVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasSeisVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,18 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6");
+	}
+
+	@Test
+	void migracionV6EsJavaSinChecksumYDelegaEnElReparador() throws SQLException {
+		// ADR-048: V6 es una migración Java (BaseJavaMigration), así que no
+		// tiene checksum de archivo que validar y su script es la clase.
+		assertThat(consultarString(
+				"SELECT script FROM flyway_schema_history WHERE version = '6'"))
+			.contains("V6__normaliza_nombres_cliente");
+		assertThat(contar("SELECT COUNT(*) FROM flyway_schema_history "
+				+ "WHERE version = '6' AND checksum IS NULL")).isOne();
 	}
 
 	@Test
@@ -193,14 +204,15 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void esquema_creaDoceIndicesYDosTriggers() throws SQLException {
+	void esquema_creaTreceIndicesYDosTriggers() throws SQLException {
 		// Los índices de la tabla de historial los crea Flyway, no V1
 		List<String> indices = consultarLista("""
 				SELECT name FROM sqlite_master
 				WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'flyway_%'
 				ORDER BY name
 				""");
-		assertThat(indices).hasSize(12);
+		assertThat(indices).hasSize(13);
+		assertThat(indices).contains("ix_cliente_nombre_norm");
 		assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")).isEqualTo(2);
 	}
 
@@ -305,6 +317,50 @@ class MigracionFase1Test {
 				"SELECT minimo_centavos FROM servicio WHERE codigo = 'DOMICILIO'")).isEqualTo(3000);
 		assertThat(consultarInt(
 				"SELECT minimo_gramos FROM servicio WHERE codigo = 'EXPRESS'")).isEqualTo(5000);
+	}
+
+	@Test
+	void catalogo_v4DejaDomicilioInactivoSinBorrarlo() throws SQLException {
+		// ADR-046: el esquema lo conserva, pero no se ofrece hasta que exista la
+		// calculadora por kilómetros.
+		assertThat(contar("SELECT COUNT(*) FROM servicio WHERE codigo = 'DOMICILIO'")).isOne();
+		assertThat(consultarInt("SELECT activo FROM servicio WHERE codigo = 'DOMICILIO'")).isZero();
+		assertThat(consultarLista("""
+				SELECT codigo FROM servicio WHERE activo = 1 AND codigo = 'DOMICILIO'
+				""")).isEmpty();
+	}
+
+	@Test
+	void clientes_v5AgregaNombreNormalizadoObligatorio() throws SQLException {
+		assertThat(consultarLista("SELECT name FROM pragma_table_info('cliente')"))
+			.contains("nombre_normalizado");
+		assertThat(consultarInt("""
+				SELECT "notnull" FROM pragma_table_info('cliente')
+				WHERE name = 'nombre_normalizado'
+				""")).isOne();
+
+		// El alta sin normalizar cae al valor por omisión: nunca queda NULL.
+		long clienteId = insertarCliente();
+		assertThat(consultarString("SELECT nombre_normalizado FROM cliente WHERE id = "
+				+ clienteId)).isEmpty();
+	}
+
+	@Test
+	void clientes_v5NormalizaElNombreParaBuscarSinAcentos() throws SQLException {
+		ejecutar("""
+				INSERT INTO cliente (nombre, nombre_normalizado, telefono,
+					telefono_normalizado, creado_at, actualizado_at)
+				VALUES ('María Fernández', 'maria fernandez', '555 123 4567', '5551234567', 1, 1)
+				""");
+
+		assertThat(contar("""
+				SELECT COUNT(*) FROM cliente
+				WHERE activo = 1 AND nombre_normalizado LIKE '%maria%'
+				""")).isOne();
+		assertThat(contar("""
+				SELECT COUNT(*) FROM cliente
+				WHERE activo = 1 AND telefono_normalizado LIKE '%1234567%'
+				""")).isOne();
 	}
 
 	@Test

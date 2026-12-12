@@ -411,3 +411,54 @@ button:disabled {
 .tarjeta-error {
     max-width: 32rem;
 }
+
+/* --- Catálogo y clientes (Fase 1) --- */
+.insignia {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.insignia-activo { background: #e3f5e9; color: #146c2e; }
+.insignia-borrador { background: #fdf1d8; color: #7a5200; }
+.insignia-inactivo { background: #ececec; color: #555; }
+.lista-variantes {
+    list-style: none;
+    padding: 0;
+    margin: 6px 0 0;
+    font-size: 0.95rem;
+}
+.lista-variantes li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+}
+.resultados-cliente {
+    max-height: 260px;
+    overflow-y: auto;
+    border: 1px solid #d8d8d8;
+    border-radius: 6px;
+}
+.resultados-cliente ul { list-style: none; margin: 0; padding: 0; }
+.resultados-cliente li { border-bottom: 1px solid #eee; }
+.resultados-cliente li:last-child { border-bottom: none; }
+.resultados-cliente button {
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 8px 10px;
+    cursor: pointer;
+    font: inherit;
+}
+.resultados-cliente button:hover { background: #f2f6ff; }
+.cliente-seleccionado {
+    border: 1px solid #cdd9e5;
+    border-radius: 6px;
+    padding: 8px 12px;
+    background: #f7fafc;
+}

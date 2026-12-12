@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<!-- Campos compartidos: alta en /clientes, edición en la ficha y alta rápida. -->
+<div th:fragment="camposCliente(form, errores)">
+    <div class="campo">
+        <label for="nombre">Nombre</label>
+        <input type="text" id="nombre" name="nombre" maxlength="80" required
+               autocomplete="name"
+               th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('nombre')} ? 'true' : null"
+               th:value="${form.nombre}">
+        <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+           th:text="${errores['nombre']}">Error</p>
+    </div>
+    <div class="campo">
+        <label for="telefono">Teléfono</label>
+        <input type="tel" id="telefono" name="telefono" maxlength="20" required
+               autocomplete="tel"
+               th:classappend="${errores.containsKey('telefono')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('telefono')} ? 'true' : null"
+               th:value="${form.telefono}">
+        <p class="error-campo" th:if="${errores.containsKey('telefono')}"
+           th:text="${errores['telefono']}">Error</p>
+        <p class="ayuda">De 7 a 20 caracteres: dígitos, espacios y los signos +, - y paréntesis.</p>
+    </div>
+    <div class="campo">
+        <label for="direccion">Dirección</label>
+        <input type="text" id="direccion" name="direccion" maxlength="120"
+               autocomplete="street-address"
+               th:classappend="${errores.containsKey('direccion')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('direccion')} ? 'true' : null"
+               th:value="${form.direccion}">
+        <p class="error-campo" th:if="${errores.containsKey('direccion')}"
+           th:text="${errores['direccion']}">Error</p>
+        <p class="ayuda">Opcional.</p>
+    </div>
+    <div class="campo">
+        <label for="notas">Notas</label>
+        <input type="text" id="notas" name="notas" maxlength="300"
+               th:classappend="${errores.containsKey('notas')} ? 'con-error'"
+               th:aria-invalid="${errores.containsKey('notas')} ? 'true' : null"
+               th:value="${form.notas}">
+        <p class="error-campo" th:if="${errores.containsKey('notas')}"
+           th:text="${errores['notas']}">Error</p>
+        <p class="ayuda">Opcional: referencias para entregar la ropa.</p>
+    </div>
+</div>
+
+<!--
+  Bloque completo de cliente para la captura de la orden: buscador, cliente
+  seleccionado y alta rápida. La pantalla de órdenes solo incluye este bloque;
+  no necesita saber nada más de los clientes.
+-->
+<div th:fragment="bloqueCliente">
+    <div th:replace="~{fragments/cliente :: buscador}"></div>
+    <div id="cliente-seleccionado" aria-live="polite"></div>
+    <div id="alta-rapida" aria-live="polite"></div>
+</div>
+
+<div th:fragment="buscador" class="campo">
+    <label for="buscar-cliente">Cliente</label>
+    <input type="search" id="buscar-cliente" name="q" autocomplete="off"
+           placeholder="Buscar por nombre o teléfono"
+           th:attr="hx-get=@{/clientes/buscar}"
+           hx-trigger="keyup changed delay:300ms, search"
+           hx-target="#resultados-cliente"
+           hx-swap="innerHTML">
+    <p class="ayuda">Si el cliente no existe, créelo aquí mismo sin salir de la nota.</p>
+    <div id="resultados-cliente" class="resultados-cliente"></div>
+</div>
+
+<th:block th:fragment="resultados(clientes)">
+    <p class="vacio" th:if="${#lists.isEmpty(clientes)}">
+        No hay clientes con ese nombre o teléfono.
+    </p>
+    <ul th:unless="${#lists.isEmpty(clientes)}">
+        <li th:each="c : ${clientes}">
+            <button type="button"
+                    th:attr="hx-get=@{/clientes/{id}/seleccion(id=${c.id})}"
+                    hx-target="#cliente-seleccionado"
+                    hx-swap="innerHTML">
+                <strong th:text="${c.nombre}">Nombre del cliente</strong>
+                <span th:text="| · ${c.telefono}|">· 000 000 0000</span>
+            </button>
+        </li>
+    </ul>
+</th:block>
+
+<th:block th:fragment="seleccionado(cliente)">
+    <div class="cliente-seleccionado">
+        <input type="hidden" name="clienteId" th:value="${cliente.id}">
+        <strong th:text="${cliente.nombre}">Nombre</strong>
+        <span th:text="| · ${cliente.telefono}|">· 000 000 0000</span>
+    </div>
+</th:block>
+
+<!-- Alta rápida dentro de la nota. -->
+<div th:fragment="rapido(form, errores)" id="alta-rapida">
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+    <form class="formulario" th:action="@{/clientes/rapido}"
+          th:attr="hx-post=@{/clientes/rapido}"
+          method="post" hx-target="#alta-rapida" hx-swap="innerHTML">
+        <h3>Cliente nuevo</h3>
+        <div class="campo">
+            <label for="rapido-nombre">Nombre</label>
+            <input type="text" id="rapido-nombre" name="nombre" maxlength="80" required
+                   autocomplete="name"
+                   th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+                   th:value="${form.nombre}">
+            <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+               th:text="${errores['nombre']}">Error</p>
+        </div>
+        <div class="campo">
+            <label for="rapido-telefono">Teléfono</label>
+            <input type="tel" id="rapido-telefono" name="telefono" maxlength="20" required
+                   autocomplete="tel"
+                   th:classappend="${errores.containsKey('telefono')} ? 'con-error'"
+                   th:value="${form.telefono}">
+            <p class="error-campo" th:if="${errores.containsKey('telefono')}"
+               th:text="${errores['telefono']}">Error</p>
+        </div>
+        <div class="campo">
+            <label for="rapido-direccion">Dirección (opcional)</label>
+            <input type="text" id="rapido-direccion" name="direccion" maxlength="120"
+                   autocomplete="street-address"
+                   th:classappend="${errores.containsKey('direccion')} ? 'con-error'"
+                   th:value="${form.direccion}">
+            <p class="error-campo" th:if="${errores.containsKey('direccion')}"
+               th:text="${errores['direccion']}">Error</p>
+        </div>
+        <button type="submit" class="primario">Guardar cliente</button>
+    </form>
+</div>
+
+<div th:fragment="rapidoCoincidencias(form, coincidencias)" id="alta-rapida">
+    <div class="aviso aviso-info" role="alert">
+        <p><strong>Ese teléfono ya está registrado.</strong> Puede usar uno de estos
+            clientes o crear uno nuevo de todos modos.</p>
+    </div>
+    <ul>
+        <li th:each="c : ${coincidencias}">
+            <button type="button" class="secundario"
+                    th:attr="hx-get=@{/clientes/{id}/seleccion(id=${c.id})}"
+                    hx-target="#cliente-seleccionado"
+                    hx-swap="innerHTML"
+                    th:text="|Usar a ${c.nombre} (${c.telefono})|">Usar este cliente</button>
+        </li>
+    </ul>
+    <form class="formulario-en-linea" th:action="@{/clientes/rapido}"
+          th:attr="hx-post=@{/clientes/rapido}" method="post"
+          hx-target="#alta-rapida" hx-swap="innerHTML">
+        <input type="hidden" name="nombre" th:value="${form.nombre}">
+        <input type="hidden" name="telefono" th:value="${form.telefono}">
+        <input type="hidden" name="direccion" th:value="${form.direccion}">
+        <input type="hidden" name="confirmar" value="true">
+        <button type="submit" class="peligro">Crear de todos modos</button>
+    </form>
+</div>
+
+<th:block th:fragment="rapidoOk(cliente)">
+    <div id="cliente-seleccionado" hx-swap-oob="true" class="cliente-seleccionado">
+        <input type="hidden" name="clienteId" th:value="${cliente.id}">
+        <strong th:text="${cliente.nombre}">Nombre</strong>
+        <span th:text="| · ${cliente.telefono}|">· 000 000 0000</span>
+    </div>
+    <p class="aviso aviso-exito" role="status">
+        Cliente creado y seleccionado. Las líneas de la nota siguen igual.
+    </p>
+</th:block>
+
+</body>
+</html>

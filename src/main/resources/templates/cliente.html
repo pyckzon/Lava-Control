@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Cliente')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <p><a th:href="@{/clientes}">← Volver a clientes</a></p>
+
+    <h1 th:text="${cliente.nombre}">Nombre del cliente</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <section class="tarjeta">
+        <h2>Datos</h2>
+        <dl class="datos-cliente">
+            <dt>Teléfono</dt>
+            <dd th:text="${cliente.telefono}">000 000 0000</dd>
+            <dt>Dirección</dt>
+            <dd th:text="${#strings.isEmpty(cliente.direccion()) ? '—' : cliente.direccion}">—</dd>
+            <dt>Notas</dt>
+            <dd th:text="${#strings.isEmpty(cliente.notas()) ? '—' : cliente.notas}">—</dd>
+            <dt>Estado</dt>
+            <dd>
+                <span class="insignia insignia-activo" th:if="${cliente.activo()}">Activo</span>
+                <span class="insignia insignia-inactivo" th:unless="${cliente.activo()}">Inactivo</span>
+            </dd>
+        </dl>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Editar</h2>
+        <div class="aviso aviso-info" role="alert" th:if="${pendiente}">
+            <p><strong>Ese teléfono ya está registrado.</strong> Puede abrir uno de estos
+                clientes o guardar el cambio de todos modos; no se bloquea porque una
+                familia comparte teléfono.</p>
+        </div>
+        <ul th:if="${pendiente}">
+            <li th:each="c : ${coincidencias}">
+                <a th:href="@{/clientes/{id}(id=${c.id})}" th:text="${c.nombre}">Nombre</a>
+                <span th:text="| · ${c.telefono}|">· 000 000 0000</span>
+            </li>
+        </ul>
+        <form class="formulario formulario-en-linea"
+              th:action="@{/clientes/{id}/editar(id=${cliente.id})}" method="post">
+            <div th:replace="~{fragments/cliente :: camposCliente(${form}, ${errores})}"></div>
+            <input type="hidden" name="confirmar" value="true" th:if="${pendiente}">
+            <button type="submit" class="primario" th:unless="${pendiente}">Guardar cambios</button>
+            <button type="submit" class="peligro" th:if="${pendiente}">Guardar de todos modos</button>
+        </form>
+    </section>
+
+    <section class="tarjeta" th:if="${esAdmin and cliente.activo()}">
+        <h2>Desactivar</h2>
+        <p>
+            El cliente deja de aparecer en la búsqueda, pero sus órdenes lo siguen
+            mostrando. No se borra nada.
+        </p>
+        <details class="confirmacion">
+            <summary>Desactivar cliente</summary>
+            <form th:action="@{/clientes/{id}/desactivar(id=${cliente.id})}" method="post">
+                <button type="submit" class="peligro">Desactivar cliente</button>
+            </form>
+        </details>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Historial de órdenes</h2>
+        <p class="texto-secundario">
+            El historial se mostrará aquí cuando esté lista la captura de órdenes.
+        </p>
+    </section>
+</main>
+
+</body>
+</html>

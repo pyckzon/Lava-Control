@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Catálogo')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Catálogo de servicios y precios</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <p class="aviso aviso-info" role="note">
+        Un servicio sin precio queda como <strong>borrador</strong>: se guarda y se
+        puede completar después, pero no aparece al capturar una orden. Nada se
+        borra: lo que ya no se vende se desactiva.
+    </p>
+
+    <!--
+      Corrección de una edición o de un alta de variante fallida. Va en su
+      propia tarjeta, con el id al que pertenece: así lo capturado no se mezcla
+      con el alta de un servicio nuevo, que es lo que provocaría un duplicado
+      con un segundo clic. El formulario de servicio se oculta también cuando
+      lo que falló fue el alta de una variante.
+    -->
+    <section class="tarjeta" th:if="${edicion != null}">
+        <h2>Corregir</h2>
+        <p class="texto-secundario">
+            No se guardó nada. Revise el dato marcado y vuelva a intentarlo.
+        </p>
+
+        <form class="formulario formulario-en-linea"
+              th:if="${edicion.varianteExistente or edicion.varianteNueva}"
+              th:action="${edicion.varianteExistente}
+                      ? @{/catalogo/variantes/{id}(id=${edicion.varianteId})}
+                      : @{/catalogo/{id}/variantes(id=${edicion.servicioId})}" method="post">
+            <div class="campo">
+                <label for="corregir-variante-nombre">Variante</label>
+                <input type="text" id="corregir-variante-nombre" name="varianteNombre"
+                       maxlength="60" required
+                       th:classappend="${errores.containsKey('varianteNombre')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('varianteNombre')} ? 'true' : null"
+                       th:value="${edicion.varianteNombre}">
+                <p class="error-campo" th:if="${errores.containsKey('varianteNombre')}"
+                   th:text="${errores['varianteNombre']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="corregir-variante-precio">Precio (centavos)</label>
+                <input type="text" inputmode="numeric" id="corregir-variante-precio"
+                       name="variantePrecio" required
+                       th:classappend="${errores.containsKey('variantePrecio')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('variantePrecio')} ? 'true' : null"
+                       th:value="${edicion.variantePrecio}">
+                <p class="error-campo" th:if="${errores.containsKey('variantePrecio')}"
+                   th:text="${errores['variantePrecio']}">Error</p>
+                <p class="ayuda">En centavos: $20.00 es 2000.</p>
+            </div>
+            <div class="campo">
+                <label for="corregir-variante-comision">Comisión (centavos, opcional)</label>
+                <input type="text" inputmode="numeric" id="corregir-variante-comision"
+                       name="varianteComision"
+                       th:classappend="${errores.containsKey('varianteComision')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('varianteComision')} ? 'true' : null"
+                       th:value="${edicion.varianteComision}">
+                <p class="error-campo" th:if="${errores.containsKey('varianteComision')}"
+                   th:text="${errores['varianteComision']}">Error</p>
+            </div>
+            <button type="submit" class="primario">Guardar variante</button>
+        </form>
+
+        <form class="formulario formulario-en-linea"
+              th:unless="${edicion.varianteExistente or edicion.varianteNueva}"
+              th:action="@{/catalogo/{id}(id=${edicion.servicioId})}" method="post">
+            <div class="campo">
+                <label for="corregir-nombre">Nombre</label>
+                <input type="text" id="corregir-nombre" name="nombre" maxlength="60" required
+                       th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('nombre')} ? 'true' : null"
+                       th:value="${edicion.nombre}">
+                <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+                   th:text="${errores['nombre']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="corregir-minimo-gramos">Mínimo (gramos)</label>
+                <input type="text" inputmode="numeric" id="corregir-minimo-gramos"
+                       name="minimoGramos"
+                       th:classappend="${errores.containsKey('minimoGramos')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('minimoGramos')} ? 'true' : null"
+                       th:value="${edicion.minimoGramos}">
+                <p class="error-campo" th:if="${errores.containsKey('minimoGramos')}"
+                   th:text="${errores['minimoGramos']}">Error</p>
+            </div>
+            <div class="campo">
+                <label for="corregir-minimo-centavos">Mínimo de cobro (centavos)</label>
+                <input type="text" inputmode="numeric" id="corregir-minimo-centavos"
+                       name="minimoCentavos"
+                       th:classappend="${errores.containsKey('minimoCentavos')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('minimoCentavos')} ? 'true' : null"
+                       th:value="${edicion.minimoCentavos}">
+                <p class="error-campo" th:if="${errores.containsKey('minimoCentavos')}"
+                   th:text="${errores['minimoCentavos']}">Error</p>
+            </div>
+            <button type="submit" class="primario">Guardar servicio</button>
+        </form>
+
+        <p><a th:href="@{/catalogo}">Cancelar</a></p>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Nuevo servicio</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/catalogo}" method="post">
+            <div class="campo">
+                <label for="nuevo-nombre">Nombre</label>
+                <input type="text" id="nuevo-nombre" name="nombre" maxlength="60" required
+                       th:classappend="${errores.containsKey('nombre')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('nombre')} ? 'true' : null"
+                       th:value="${form.nombre}">
+                <p class="error-campo" th:if="${errores.containsKey('nombre')}"
+                   th:text="${errores['nombre']}">Error</p>
+            </div>
+
+            <div class="campo">
+                <label for="nuevo-tipo">Tipo de cálculo</label>
+                <select id="nuevo-tipo" name="tipo" required
+                        th:classappend="${errores.containsKey('tipo')} ? 'con-error'"
+                        th:aria-invalid="${errores.containsKey('tipo')} ? 'true' : null">
+                    <option value="">Seleccione…</option>
+                    <option th:each="t : ${tipos}" th:value="${t.name()}"
+                            th:text="${t.etiqueta()}"
+                            th:disabled="${!t.disponible()}"
+                            th:selected="${t.name() == form.tipo}">Por kg</option>
+                </select>
+                <p class="error-campo" th:if="${errores.containsKey('tipo')}"
+                   th:text="${errores['tipo']}">Error</p>
+                <p class="ayuda">
+                    Los tipos de domicilio y tintorería por artículo no están disponibles:
+                    la tintorería se captura como “Por pieza”.
+                </p>
+            </div>
+
+            <div class="campo">
+                <label for="nuevo-minimo-gramos">Mínimo (gramos)</label>
+                <input type="number" id="nuevo-minimo-gramos" name="minimoGramos" min="0"
+                       step="1" value="0"
+                       th:classappend="${errores.containsKey('minimoGramos')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('minimoGramos')} ? 'true' : null"
+                       th:value="${form.minimoGramos}">
+                <p class="error-campo" th:if="${errores.containsKey('minimoGramos')}"
+                   th:text="${errores['minimoGramos']}">Error</p>
+                <p class="ayuda">Solo para servicios por kg. 0 si no aplica.</p>
+            </div>
+
+            <div class="campo">
+                <label for="nuevo-minimo-centavos">Mínimo de cobro (centavos)</label>
+                <input type="number" id="nuevo-minimo-centavos" name="minimoCentavos" min="0"
+                       step="1" value="0"
+                       th:classappend="${errores.containsKey('minimoCentavos')} ? 'con-error'"
+                       th:aria-invalid="${errores.containsKey('minimoCentavos')} ? 'true' : null"
+                       th:value="${form.minimoCentavos}">
+                <p class="error-campo" th:if="${errores.containsKey('minimoCentavos')}"
+                   th:text="${errores['minimoCentavos']}">Error</p>
+                <p class="ayuda">En centavos: $75.00 se captura como 7500.</p>
+            </div>
+
+            <fieldset>
+                <legend>Precio inicial (opcional)</legend>
+                <p class="ayuda">
+                    Si lo deja vacío, el servicio se guarda como borrador y lo completa
+                    después. Los precios se capturan en centavos: $20.00 es 2000.
+                </p>
+                <div class="campo">
+                    <label for="nuevo-variante-nombre">Variante</label>
+                    <input type="text" id="nuevo-variante-nombre" name="varianteNombre"
+                           maxlength="60"
+                           th:classappend="${errores.containsKey('varianteNombre')} ? 'con-error'"
+                           th:value="${form.varianteNombre}">
+                    <p class="error-campo" th:if="${errores.containsKey('varianteNombre')}"
+                       th:text="${errores['varianteNombre']}">Error</p>
+                </div>
+                <div class="campo">
+                    <label for="nuevo-variante-precio">Precio</label>
+                    <input type="number" id="nuevo-variante-precio" name="variantePrecio"
+                           min="0" step="1"
+                           th:classappend="${errores.containsKey('variantePrecio')} ? 'con-error'"
+                           th:value="${form.variantePrecio}">
+                    <p class="error-campo" th:if="${errores.containsKey('variantePrecio')}"
+                       th:text="${errores['variantePrecio']}">Error</p>
+                </div>
+                <div class="campo">
+                    <label for="nuevo-variante-comision">Comisión (opcional)</label>
+                    <input type="number" id="nuevo-variante-comision" name="varianteComision"
+                           min="0" step="1"
+                           th:classappend="${errores.containsKey('varianteComision')} ? 'con-error'"
+                           th:value="${form.varianteComision}">
+                    <p class="error-campo" th:if="${errores.containsKey('varianteComision')}"
+                       th:text="${errores['varianteComision']}">Error</p>
+                </div>
+            </fieldset>
+
+            <button type="submit" class="primario">Crear servicio</button>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Servicios</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(servicios)}">Aún no hay servicios.</p>
+
+        <table class="tabla" th:unless="${#lists.isEmpty(servicios)}">
+            <caption class="oculto">Servicios, variantes, precios y estado</caption>
+            <thead>
+            <tr>
+                <th scope="col">Servicio</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Mínimos</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="s : ${servicios}">
+                <td>
+                    <strong th:text="${s.nombre}">Lavado</strong>
+                    <div class="texto-secundario" th:text="${s.codigo}">LAVADO</div>
+                    <ul class="lista-variantes" th:unless="${#lists.isEmpty(s.variantes())}">
+                        <li th:each="v : ${s.variantes()}">
+                            <span th:text="${v.nombre}">Normal</span>
+                            — <span th:text="${formato.pesos(v.precioCentavos())}">$0.00</span>
+                            <span class="texto-secundario"
+                                  th:if="${v.precioComisionCentavos() != null}"
+                                  th:text="| · comisión ${formato.pesos(v.precioComisionCentavos())}|"></span>
+                            <span class="texto-secundario"
+                                  th:text="${v.activo() ? ' · activa' : ' · inactiva'}"> · activa</span>
+                            <form class="formulario-en-linea"
+                                  th:action="@{/catalogo/variantes/{id}/{accion}(id=${v.id}, accion=${v.activo() ? 'desactivar' : 'activar'})}"
+                                  method="post">
+                                <button type="submit" class="secundario"
+                                        th:text="${v.activo() ? 'Desactivar' : 'Activar'}">Desactivar</button>
+                            </form>
+                        </li>
+                    </ul>
+                    <p class="texto-secundario" th:if="${#lists.isEmpty(s.variantes())}">
+                        Sin variantes ni precio: es un borrador.
+                    </p>
+                </td>
+                <td th:text="${s.tipo().etiqueta()}">Por kg</td>
+                <td>
+                    <span th:if="${s.minimoGramos() > 0}"
+                          th:text="|Mín. ${formato.kilogramos(s.minimoGramos())}|">Mín. 5 kg</span>
+                    <span th:if="${s.minimoCentavos() > 0}"
+                          th:text="|Mín. de cobro ${formato.pesos(s.minimoCentavos())}|">Mín. $75.00</span>
+                    <span th:if="${s.minimoGramos() == 0 and s.minimoCentavos() == 0}">—</span>
+                </td>
+                <td>
+                    <span class="insignia insignia-activo" th:if="${s.estado() == 'Activo'}"
+                          th:text="${s.estado()}">Activo</span>
+                    <span class="insignia insignia-borrador" th:if="${s.estado() == 'Borrador'}"
+                          th:text="${s.estado()}">Borrador</span>
+                    <span class="insignia insignia-inactivo" th:if="${s.estado() == 'Inactivo'}"
+                          th:text="${s.estado()}">Inactivo</span>
+                </td>
+                <td class="acciones">
+                    <details class="confirmacion">
+                        <summary>Editar</summary>
+                        <form th:action="@{/catalogo/{id}(id=${s.id})}" method="post">
+                            <div class="campo">
+                                <label th:for="|nombre-${s.id}|">Nombre</label>
+                                <input type="text" th:id="|nombre-${s.id}|" name="nombre"
+                                       maxlength="60" required th:value="${s.nombre}">
+                            </div>
+                            <div class="campo">
+                                <label th:for="|gramos-${s.id}|">Mínimo (gramos)</label>
+                                <input type="number" th:id="|gramos-${s.id}|" name="minimoGramos"
+                                       min="0" step="1" th:value="${s.minimoGramos()}">
+                            </div>
+                            <div class="campo">
+                                <label th:for="|centavos-${s.id}|">Mínimo de cobro (centavos)</label>
+                                <input type="number" th:id="|centavos-${s.id}|"
+                                       name="minimoCentavos" min="0" step="1"
+                                       th:value="${s.minimoCentavos()}">
+                            </div>
+                            <button type="submit" class="primario">Guardar servicio</button>
+                        </form>
+                    </details>
+
+                    <details class="confirmacion">
+                        <summary>Agregar variante</summary>
+                        <form th:action="@{/catalogo/{id}/variantes(id=${s.id})}" method="post">
+                            <div class="campo">
+                                <label th:for="|var-nombre-${s.id}|">Variante</label>
+                                <input type="text" th:id="|var-nombre-${s.id}|"
+                                       name="varianteNombre" maxlength="60" required>
+                            </div>
+                            <div class="campo">
+                                <label th:for="|var-precio-${s.id}|">Precio (centavos)</label>
+                                <input type="number" th:id="|var-precio-${s.id}|"
+                                       name="variantePrecio" min="0" step="1" required>
+                            </div>
+                            <div class="campo">
+                                <label th:for="|var-comision-${s.id}|">Comisión (centavos, opcional)</label>
+                                <input type="number" th:id="|var-comision-${s.id}|"
+                                       name="varianteComision" min="0" step="1">
+                            </div>
+                            <button type="submit" class="primario">Guardar variante</button>
+                        </form>
+                    </details>
+
+                    <details class="confirmacion" th:each="v : ${s.variantes()}">
+                        <summary th:text="|Editar ${v.nombre}|">Editar Normal</summary>
+                        <form th:action="@{/catalogo/variantes/{id}(id=${v.id})}" method="post">
+                            <div class="campo">
+                                <label th:for="|ev-nombre-${v.id}|">Variante</label>
+                                <input type="text" th:id="|ev-nombre-${v.id}|" name="varianteNombre"
+                                       maxlength="60" required th:value="${v.nombre()}">
+                            </div>
+                            <div class="campo">
+                                <label th:for="|ev-precio-${v.id}|">Precio (centavos)</label>
+                                <input type="number" th:id="|ev-precio-${v.id}|"
+                                       name="variantePrecio" min="0" step="1" required
+                                       th:value="${v.precioCentavos()}">
+                            </div>
+                            <div class="campo">
+                                <label th:for="|ev-comision-${v.id}|">Comisión (centavos, opcional)</label>
+                                <input type="number" th:id="|ev-comision-${v.id}|"
+                                       name="varianteComision" min="0" step="1"
+                                       th:value="${v.precioComisionCentavos()}">
+                            </div>
+                            <button type="submit" class="primario">Guardar variante</button>
+                        </form>
+                    </details>
+
+                    <form class="formulario-en-linea"
+                          th:action="@{/catalogo/{id}/{accion}(id=${s.id}, accion=${s.activo() ? 'desactivar' : 'activar'})}"
+                          method="post">
+                        <button type="submit" class="secundario"
+                                th:text="${s.activo() ? 'Desactivar' : 'Activar'}">Desactivar</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+</main>
+
+</body>
+</html>

@@ -48,6 +48,10 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers("/soporte/**")
 				.hasAnyRole("SOPORTE", "ADMINISTRADOR")
+				// Operador y administrador; Soporte queda fuera aunque `/**` sea
+				// "autenticado" (ADR-047, spec §12).
+				.requestMatchers("/clientes", "/clientes/**")
+				.hasAnyRole("OPERADOR", "ADMINISTRADOR")
 				.requestMatchers("/catalogo", "/catalogo/**", "/usuarios", "/usuarios/**",
 						"/auditoria", "/auditoria/**", "/autorizaciones", "/autorizaciones/**",
 						"/negocio", "/negocio/**")
