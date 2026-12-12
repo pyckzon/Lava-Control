@@ -205,7 +205,7 @@ Cada servicio define un **tipo de cálculo**; el administrador puede agregar ser
 | `POR_TAMANO` | Edredón, edrecolcha, cobertor | Precio fijo según individual / matrimonial / kingsize |
 | `POR_PIEZA` | Tenis, chamarra, almohadas chica/grande, tapetes pequeños, mochilas | Precio fijo por pieza |
 | `POR_PIEZA_GRANDE` | Planchado | Precio por pieza; pieza grande (p. ej. vestido) se cobra doble |
-| `POR_ARTICULO` | Tintorería (futuro) | Precio fijo por artículo del catálogo; **no se usa en la v1** |
+| `POR_ARTICULO` | — (reservado) | Existe en el esquema pero **no se activa**: tintorería se modela como `POR_PIEZA` (ADR-046) |
 | `PRECIO_VARIABLE` | Costura | El operador captura el precio del trabajo; requiere autorización del administrador |
 | `DOMICILIO_KM` | Servicio a domicilio | Calculado con la distancia de ida y la fórmula configurable; no usa zonas |
 
@@ -226,15 +226,25 @@ Cada servicio define un **tipo de cálculo**; el administrador puede agregar ser
 | Planchado | `POR_PIEZA_GRANDE` | **Normal $15 cliente / $5 comisión**; **grande $30 / $10**; **extra-grande $60 / $30** (precio fijo, no múltiplo: sotanas, vestidos largos o grandes, manteles) |
 | Secado | `POR_KG` | Se pesa ya seco; $15/kg; mínimo de cobro $75 |
 | Costura | `PRECIO_VARIABLE` | Disponible; sin catálogo fijo; precio capturado y autorizado por el administrador |
-| Servicio a domicilio | `DOMICILIO_KM` | Calculado por distancia; mínimo $30; una vez por orden |
+| Servicio a domicilio | `DOMICILIO_KM` | Calculado por distancia; mínimo $30; una vez por orden. **No se ofrece en Fase 1**: la fila queda en el catálogo, desactivada, hasta que exista la calculadora |
 
 Reglas transversales:
 
 - Cada ítem guarda **snapshot** de nombre, variante, precio unitario, multiplicador y metadata de cálculo. Cambiar precios después no altera órdenes históricas.
 - El operador no edita precios. Solo selecciona servicio, variante y cantidad/peso.
 - **Costura:** disponible; el operador captura el precio del trabajo y el administrador lo autoriza; el precio y la autorización quedan auditados. No hay catálogo fijo.
-- **Tintorería:** **no se ofrece en la v1**; el tipo `POR_ARTICULO` queda preparado para cuando se active.
+- **Tintorería:** **no se ofrece todavía.** Se modela como servicios `POR_PIEZA`
+  (un artículo por servicio, variante única); el administrador los agrega desde
+  el catálogo cuando defina sus precios, **sin cambio de código ni versión
+  nueva** (ADR-046).
 - Servicios y variantes tienen estado activo/inactivo; no se borran si tienen historial.
+- **Regla de venta:** un servicio se ofrece en la captura solo si está activo
+  **y** tiene precio: al menos una variante activa con precio mayor que cero, o
+  es `PRECIO_VARIABLE` (costura). Un servicio sin precio queda como **borrador**
+  en el catálogo y no aparece para el operador (ADR-046).
+- **Tipos no implementados:** `DOMICILIO_KM` y `POR_ARTICULO` no se pueden
+  activar desde la interfaz; el catálogo los muestra como no disponibles con el
+  motivo, para que nadie venda algo que el sistema no sabe calcular.
 - El mínimo de 5 kg aplica a lavado normal y express. El secado tiene un **mínimo de cobro de $75** sobre el peso seco: `subtotal = max(75, peso_seco_kg × 15)`.
 - El planchado se modela con variantes: **normal** ($15 cliente / $5 comisión), **grande** ($30 / $10) y **extra-grande** ($60 / $30, precio fijo para sotanas, vestidos largos/grandes y manteles).
 - El cargo a domicilio se aplica una vez por orden, no por ítem.
@@ -821,6 +831,9 @@ Plan por fases:
 | ADR-043 | Cambiar el rol de un usuario **también** expira sus sesiones activas, igual que el reset de contraseña y la desactivación | Aprobada; ver especificación §12 | Las autoridades se cachean en la sesión: sin esto un administrador degradado conserva el rol hasta 30 minutos |
 | ADR-044 | `LOGOUT` se audita sin snapshots (`antes` y `despues` nulos); `USUARIO_ROL_CAMBIADO` se agrega a los eventos mínimos de §13 | Aprobada; ver especificación §13 | El cierre de sesión no cambia estado de negocio, y el cambio de rol sí es un evento de seguridad que debe quedar registrado |
 | ADR-045 | La identidad del negocio (nombre, dirección, teléfono, lema) es **dato capturado en `/setup`**, guardado en la tabla `negocio`; el repositorio no contiene datos reales | Aprobada; ver especificación §6 y §15 | El repositorio es público: los datos personales del negocio y de las empleadas se capturan en la instalación, no se publican |
+| ADR-046 | El catálogo **solo ofrece lo que se puede cobrar**: un servicio sin precio no aparece en la captura, y tintorería se modela como servicios `POR_PIEZA` que el administrador agrega cuando defina precios | Aprobada; ver especificación §5.4 | El dueño pidió omitir los servicios sin precio y dejar la puerta abierta para agregarlos después desde el sistema, sin recompilar ni esperar una versión nueva |
+| ADR-047 | El cliente lo pueden crear y editar Operador y Administrador, **también en línea desde la captura de la orden**, con persistencia inmediata y aviso si el teléfono ya existe | Aprobada; ver especificación §5.5 y §14 | En el mostrador, salir de la nota para dar de alta un cliente hace perder la captura; un cliente sin órdenes es inofensivo y un teléfono compartido no debe bloquear la venta |
+| ADR-048 | Las columnas de búsqueda derivadas (`nombre_normalizado`) las calcula **siempre la aplicación**; una migración **Java** (`V6`) las recalcula una vez, porque `lower()` de SQLite no quita acentos. La búsqueda compara con `instr()` (literal), no con `LIKE`, para que `%` y `_` no actúen como comodines | Aprobada; ver especificación §5.5 | El backfill de `V5` con `lower()` dejaba "María" como "maría" y la búsqueda sin acentos no la encontraba; un `LIKE` sin escapar convertía un `%` tecleado en el mostrador en un listado arbitrario de clientes |
 
 ### 7.3 Estructura de paquetes
 

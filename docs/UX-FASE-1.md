@@ -193,6 +193,22 @@ usuario, la ruta responde 404 y nunca se muestra.
 - Mensajes de error bajo cada campo (ej. "Mínimo 5 kg para lavado").
 - Si hay costura sin autorizar: aviso rojo "Esta orden tiene costura pendiente de autorización. No se puede pasar a proceso hasta que el administrador la autorice."
 
+#### Cliente: buscar o crear en línea
+
+El bloque de cliente tiene tres estados y nunca saca a la operadora de la nota:
+
+1. **Buscando.** Escribe nombre o teléfono; los resultados (máx. 20) aparecen
+   debajo y Enter selecciona. No recarga la página ni pierde lo capturado.
+2. **Sin resultados.** "No hay clientes con ese nombre o teléfono" y el formulario
+   de alta desplegado: nombre y teléfono obligatorios, dirección opcional,
+   `[ Guardar cliente ]`.
+3. **Teléfono repetido.** Si el número ya existe, se muestran esos clientes y dos
+   botones: `[ Usar este cliente ]` y `[ Crear de todos modos ]`. No se bloquea:
+   una casa comparte teléfono.
+
+Al guardar, el cliente queda seleccionado y la nota sigue igual: las líneas ya
+capturadas no se pierden. El alta queda auditada con el usuario que la hizo.
+
 ### 5.4 Detalle de orden (`/ordenes/{folio}`)
 
 ```
@@ -225,21 +241,36 @@ usuario, la ruta responde 404 y nunca se muestra.
 ┌──────────────────────────────────────────────┐
 │  Catálogo de servicios y precios             │
 ├──────────────────────────────────────────────┤
-│  Servicio        Tipo        Precio          │
-│  Lavado de ropa  Por kg      $20.00 / kg     │
+│  Servicio        Tipo      Precio    Estado  │
+│  Lavado de ropa  Por kg    $20.00/kg Activo  │
 │                  Mínimo: 5 kg                │
-│  Secado          Por kg      $15.00 / kg     │
+│  Secado          Por kg    $15.00/kg Activo  │
 │                  Mínimo de cobro: $75        │
-│  Planchado       Por pieza   Normal $15      │
+│  Planchado       Por pieza Normal $15 Activo │
 │                            Grande  $30       │
-│                            Extra-grande $60  │
-│  Costura         Variable    — (autorizar)   │
+│                            Extra   $60       │
+│  Costura         Variable  — (autorizar) Act.│
+│  Vestido         Por pieza —        Borrador │
 ├──────────────────────────────────────────────┤
-│  [ + Nuevo servicio ] [ Editar precios ]     │
+│  [ + Nuevo servicio ] [ Editar ]             │
 │  Cambios quedan auditados (antes / después)  │
 └──────────────────────────────────────────────┘
 ```
 - El operador no ve esta pantalla.
+- Un servicio en **Borrador** (sin precio) se guarda y se completa después; **no
+  aparece** en la captura de órdenes hasta tener precio.
+- Si una edición falla, lo capturado se muestra en una tarjeta **«Corregir»** con
+  el servicio o la variante a la que pertenece, nunca en «Nuevo servicio»: así un
+  segundo clic no crea un duplicado.
+- No se puede activar un servicio sin precio: el botón Activar aparece
+  deshabilitado con el motivo a la vista.
+- Los tipos que esta versión no sabe calcular (domicilio por kilómetros,
+  tintorería por artículo) no se pueden crear ni activar; la pantalla los muestra
+  como no disponibles.
+- Desactivar no borra: el servicio sale de la captura y las órdenes anteriores
+  conservan el precio con el que se cobraron.
+- **Tintorería:** cuando el dueño fije precios, cada artículo se crea como
+  "Por pieza" con su precio y queda vendible en el acto, sin versión nueva.
 
 ### 5.6 Autorizaciones de costura (`/autorizaciones`) — solo Administrador
 

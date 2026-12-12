@@ -295,6 +295,10 @@ Se cargan con `INSERT ... SELECT` sobre `servicio.codigo` para no depender de
 ids. Los precios son los de `docs/LISTA-DE-PRECIOS.md`; el administrador puede
 cambiarlos después.
 
+`V2` carga **solo lo que se puede cobrar** en Fase 1. `V4__catalogo_solo_vendible.sql`
+desactiva `DOMICILIO`, que todavía no es seleccionable. Un servicio sin precio no
+se ofrece al operador (ADR-046, §5.4).
+
 ### 5.1 Servicios
 
 | `codigo` | Nombre | Tipo | Mín. gramos | Mín. centavos | Promoción |
@@ -315,8 +319,9 @@ cambiarlos después.
 | `DOMICILIO` | Servicio a domicilio | `DOMICILIO_KM` | 0 | 3000 | No |
 
 `COSTURA.requiere_autorizacion = 1`. `LAVADO.permite_promocion = 1`.
-`DOMICILIO` se carga para Fase 2, pero **no es seleccionable en Fase 1**; el
-dominio lo rechaza. `POR_ARTICULO` no se usa ni se carga.
+`DOMICILIO` se carga para Fase 2 y `V4` lo deja inactivo: **no es seleccionable
+en Fase 1** y el dominio lo rechaza. `POR_ARTICULO` no se usa ni se carga;
+tintorería se modela como `POR_PIEZA` (§5.4).
 
 ### 5.2 Variantes y precios
 
@@ -350,6 +355,71 @@ Costura y domicilio no llevan variantes.
   `servicio_id = LAVADO`, `precio_promocional_kg_centavos = 1800`,
   `requiere_pago_anticipado = 1`, `vigente_desde = '2026-01-01'`, activa.
   La promoción **no se aplica** en Fase 1; solo queda configurada.
+
+### 5.4 Catálogo administrable (ADR-046)
+
+El administrador administra el catálogo en `/catalogo`; el operador solo lo usa
+a través de la captura de la orden.
+
+**Regla de venta.** Un servicio aparece en el selector de líneas solo si:
+
+1. está `activo = 1`, y
+2. tiene al menos una variante `activo = 1` con `precio_centavos > 0`, o su
+   `tipo_calculo` es `PRECIO_VARIABLE` (costura).
+
+Cualquier otro caso es un **borrador**: se ve en `/catalogo`, no se puede
+seleccionar y la captura no lo muestra. Es la defensa contra vender a precio
+cero por un catálogo a medio configurar.
+
+**Alta.** El administrador crea servicios de tipo `POR_KG`, `POR_TAMANO`,
+`POR_PIEZA`, `POR_PIEZA_GRANDE` y `PRECIO_VARIABLE`, con sus variantes y precios.
+El `codigo` se deriva del nombre (mayúsculas, sin acentos ni espacios, máximo 40
+caracteres, con sufijo numérico si choca) y no se edita después. `DOMICILIO_KM` y
+`POR_ARTICULO` no se pueden crear ni activar desde la interfaz: aparecen como no
+disponibles en esta versión, con el motivo.
+
+**Tintorería.** No necesita tipo nuevo: cada artículo (traje, saco, vestido,
+abrigo…) es un servicio `POR_PIEZA` con variante `Único`. Cuando el dueño fije
+sus precios, el administrador los agrega desde la pantalla y quedan vendibles en
+el acto, sin recompilar.
+
+**Baja.** Servicios y variantes no se borran: se desactivan. Lo desactivado
+desaparece de la captura y sigue visible en el historial, que guarda snapshot de
+nombre y precio.
+
+**Validación.** Nombre de 1 a 60 caracteres; precio entre 0 y 100 000 centavos
+($1 000); la comisión no puede superar el precio; `minimo_gramos` y
+`minimo_centavos` no negativos. Activar un servicio sin precio válido responde
+**422** con el motivo; el borrador se guarda igual.
+
+### 5.5 Clientes (ADR-047)
+
+- Operador y Administrador **crean y editan** clientes; Soporte no los ve.
+- Campos: `nombre` (obligatorio, 1–80), `telefono` (obligatorio, 7–20, con los
+  mismos caracteres que el teléfono del negocio), `direccion` y `notas`
+  (opcionales).
+- `telefono_normalizado` son solo los dígitos del teléfono. Es la clave de
+  búsqueda junto con `nombre_normalizado`, que guarda el nombre sin acentos, en
+  minúsculas y con los espacios colapsados (ADR-048): `lower()` de SQLite no
+  quita acentos. Ambas columnas las calcula **siempre** la aplicación al crear o
+  editar; `V6` recalcula una vez las filas que dejó el backfill de `V5`.
+- **Búsqueda:** por nombre o teléfono, insensible a mayúsculas y acentos; por
+  teléfono compara los últimos dígitos normalizados. Compara con `instr()`
+  (literal), así que `%` y `_` no son comodines. Devuelve como máximo 20
+  resultados, activos primero.
+- **Alta en línea en `/ordenes/nueva`:** el bloque de cliente es un buscador
+  (HTMX, sin recargar) con formulario de alta. Al guardar, el cliente se registra
+  con `CLIENTE_CREADO` **en su propia transacción** y queda seleccionado en la
+  orden. Si el operador abandona la orden, el cliente permanece: es preferible un
+  cliente sin órdenes a perder la captura.
+- **Teléfono duplicado:** si ya existe un cliente activo con el mismo
+  `telefono_normalizado`, se muestran las coincidencias y se pide confirmación
+  explícita ("Usar este cliente" / "Crear de todos modos"). No es un bloqueo: una
+  casa comparte teléfono. La misma regla aplica al **editar** el teléfono: se
+  avisa salvo que el cliente sea el mismo.
+- **Edición:** cada cambio deja `CLIENTE_EDITADO` con antes/después.
+- **Baja:** desactivar es **solo del administrador**; el cliente desaparece de la
+  búsqueda pero sus órdenes lo siguen mostrando. No se borra nunca.
 
 ---
 
@@ -661,8 +731,8 @@ Eventos mínimos:
 
 - `SETUP_ADMIN`, `LOGIN_OK`, `LOGIN_FALLO`, `LOGOUT`.
 - `CLIENTE_CREADO`, `CLIENTE_EDITADO`, `CLIENTE_DESACTIVADO`.
-- `SERVICIO_CREADO`, `SERVICIO_EDITADO`, `VARIANTE_CREADA`,
-  `PRECIO_CAMBIADO` (con antes/después).
+- `SERVICIO_CREADO`, `SERVICIO_EDITADO`, `SERVICIO_DESACTIVADO`,
+  `VARIANTE_CREADA`, `VARIANTE_EDITADA`, `PRECIO_CAMBIADO` (con antes/después).
 - `ORDEN_CREADA`, `ORDEN_EDITADA`, `ORDEN_ESTADO`, `COSTURA_AUTORIZADA`,
   `COSTURA_RECHAZADA`.
 - `TICKET_IMPRESO`, `TICKET_FALLIDO`, `TICKET_REIMPRESO`.
@@ -700,12 +770,12 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 | `/` | Panel del día: órdenes de hoy, pendientes por estado, accesos rápidos | autenticado |
 | `/clientes` | Lista, búsqueda por nombre/teléfono, alta y edición | Operador, Admin |
 | `/clientes/{id}` | Ficha, historial de órdenes | Operador, Admin |
-| `/ordenes/nueva` | Captura: cliente, líneas, peso, cargas, vista previa del total | Operador, Admin |
+| `/ordenes/nueva` | Captura: cliente (buscar o crear en línea), líneas, peso, cargas, vista previa del total | Operador, Admin |
 | `/ordenes` | Búsqueda por folio, cliente, teléfono, estado y fecha | Operador, Admin |
 | `/ordenes/{folio}` | Detalle, estados, tickets, reimpresión, cancelación | Operador, Admin |
 | `/ordenes/{folio}/editar` | Editar líneas solo en `RECIBIDA` | Operador, Admin |
 | `/autorizaciones` | Cola de costura por autorizar | Admin |
-| `/catalogo` | Servicios, variantes, precios y promoción | Admin |
+| `/catalogo` | Servicios, variantes y precios: alta, edición, activación y desactivación; promoción | Admin |
 | `/usuarios` | Alta, baja, rol y reset de contraseña | Admin |
 | `/negocio` | Datos del negocio: nombre, dirección, teléfono y lema | Admin |
 | `/auditoria` | Consulta y verificación de cadena | Admin |
@@ -801,6 +871,10 @@ cuando la impresora esté validada.
 - IVA incluido: `roundHalfUp(total×16, 116)`; no se suma.
 - Costura: monto variable, pendiente de autorización, bloqueo de estado.
 - `DOMICILIO_KM` y `POR_ARTICULO` rechazados como no seleccionables en Fase 1.
+- Catálogo: un servicio sin variante con precio no es vendible; `PRECIO_VARIABLE`
+  sí lo es sin variantes; activar un borrador sin precio falla con 422.
+- Teléfono de cliente: normalización a dígitos, largo 7–20, duplicado detectado al
+  crear **y al editar**, y búsqueda literal (un `%` o `_` no devuelve clientes).
 - Folio: formato, año, secuencia y no reutilización; con `Reloj` inyectado,
   31-dic 23:59 y 1-ene 00:01 en `America/Mexico_City`.
 - Máquina de estados: todas las transiciones válidas e inválidas por rol.
@@ -809,8 +883,16 @@ cuando la impresora esté validada.
 
 ### 16.2 Integración (SQLite real en archivo temporal)
 
-- Flyway aplica `V1` y `V2` desde cero.
+- Flyway aplica `V1` a `V6` desde cero, incluida la migración Java que
+  recalcula `nombre_normalizado` (ADR-048).
 - Alta de cliente y orden; totales persistidos coinciden con el dominio.
+- `V4` deja `DOMICILIO` inactivo y el catálogo inicial solo expone servicios con
+  precio.
+- Servicio creado por el administrador con su variante y precio queda vendible;
+  desactivarlo lo saca de la captura sin tocar órdenes históricas.
+- Reparación de nombres: una fila con `nombre_normalizado = lower(nombre)` queda
+  con el nombre sin acentos, se encuentra buscando sin acentos y una segunda
+  pasada no cambia nada.
 - Folio único con dos creaciones consecutivas; `UNIQUE` ante duplicado.
 - Rollback: si falla la inserción de un ítem, no queda orden huérfana.
 - `evento_auditoria` rechaza UPDATE y DELETE.
@@ -825,6 +907,14 @@ cuando la impresora esté validada.
   `NEGOCIO_EDITADO` con antes/después.
 - Login correcto/incorrecto; no filtra existencia de usuario.
 - Matriz de roles: operador no entra a catálogo, usuarios ni auditoría.
+- Operador y administrador crean y editan clientes; desactivar es solo del
+  administrador (403 para el operador). Crear el cliente desde la captura de la
+  orden lo deja seleccionado y deja `CLIENTE_CREADO`. Editar hacia un teléfono ya
+  usado pide confirmación salvo que sea el mismo cliente.
+- Catálogo: operador → 403 en `/catalogo`; administrador crea servicio, variante
+  y precio, y el cambio de precio deja `PRECIO_CAMBIADO` con antes/después.
+- Id inexistente → 404 en `/catalogo/{id}`, `/catalogo/variantes/{id}` y
+  `/clientes/{id}`; POST sin CSRF → 403 en **cada** ruta de mutación.
 - Soporte no ve clientes, órdenes ni precios.
 - POST sin CSRF → 403.
 - Sesión configurada a 30 minutos.
@@ -864,7 +954,12 @@ cuando la impresora esté validada.
 12. Una fila `EN_PROCESO` huérfana se recupera como `FALLIDO` al arrancar y no
     queda marcada como impresa.
 13. Resetear la contraseña de un usuario activo cierra su sesión de inmediato.
-14. `.\gradlew.bat check` verde, cobertura ≥ 80% global y ≥ 90% en cálculo de
+14. El catálogo inicial no ofrece ningún servicio sin precio y el administrador
+    agrega uno nuevo (por ejemplo, un artículo de tintorería como `POR_PIEZA`)
+    desde `/catalogo` y queda vendible sin recompilar.
+15. Desde `/ordenes/nueva`, una operadora busca un cliente inexistente, lo crea
+    en línea y la orden queda con ese cliente seleccionado.
+16. `.\gradlew.bat check` verde, cobertura ≥ 80% global y ≥ 90% en cálculo de
     dinero, y revisión independiente del Reviewer.
 
 ---
@@ -872,11 +967,11 @@ cuando la impresora esté validada.
 ## 17. Orden de implementación sugerido
 
 1. `shared`: `Dinero`, `Peso`, `Reloj`, `ZonaNegocio`, errores.
-2. `V1` + `V2` + pruebas de migración.
+2. `V1` a `V6` + pruebas de migración.
 3. `identity`: setup, login, usuarios, roles, sesión.
 4. `audit`: registro y cadena de hash.
-5. `customer`: repositorio, servicio, pantallas.
-6. `catalog`: repositorio, precios, pantallas de administrador.
+5. `catalog`: repositorio, regla de venta, pantalla de administrador.
+6. `customer`: repositorio, búsqueda, pantallas y alta en línea.
 7. `order`: calculadora, folio, estados, repositorio, pantallas.
 8. `ticket`: contrato, PDF, falso, cola, reimpresión.
 9. Pruebas de seguridad y matriz de roles.

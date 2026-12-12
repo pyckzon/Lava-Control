@@ -4,12 +4,13 @@ Sistema de control para **Limpio & Liso Lavandería**: órdenes, cobros, caja, c
 
 ## Estado
 
-**Fase 1 en implementación.** Ya funcionan el baseline, el esquema (`V1`–`V3`), la
+**Fase 1 en implementación.** Ya funcionan el baseline, el esquema (`V1`–`V6`), la
 auditoría encadenada, la identidad (configuración inicial, acceso, usuarios,
-roles y sesiones) y los datos del negocio. Faltan de la Fase 1 el catálogo
-editable, los clientes, las órdenes con su cálculo y folio, y los tickets.
+roles y sesiones), los datos del negocio, el catálogo administrable y los
+clientes con alta en línea. Faltan de la Fase 1 las órdenes con su cálculo y
+folio, y los tickets.
 
-240 pruebas, `.\gradlew.bat check` verde, 93% de cobertura de líneas y 100% en
+378 pruebas, `.\gradlew.bat check` verde, 94% de cobertura de líneas y 100% en
 el cálculo de dinero.
 
 El repositorio **no contiene datos reales**: la dirección, el teléfono y el
