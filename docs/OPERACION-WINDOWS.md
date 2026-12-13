@@ -65,8 +65,10 @@ sistema redirige a `/setup`, donde se capturan:
 
 - **Datos del negocio:** nombre, dirección, teléfono y lema. Son los que
   aparecen impresos en el ticket.
-- **Primer administrador:** nombre, usuario y contraseña (mínimo 12
-  caracteres). No hay contraseña por defecto.
+- **Primer administrador:** nombre, usuario y contraseña (mínimo 8
+  caracteres para el administrador; 5 para Operador y Soporte). No hay
+  contraseña por defecto ni cuenta inicial: hasta no completar `/setup` no
+  existe ningún usuario.
 
 El envío es atómico: si un dato es inválido no se guarda nada. Al terminar,
 `/setup` deja de existir y los datos se editan después en `/negocio` (solo el

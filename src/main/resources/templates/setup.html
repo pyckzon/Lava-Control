@@ -11,10 +11,16 @@
 
     <h1>Configuración inicial</h1>
     <p class="texto-secundario">
-        Capture los datos del negocio y cree el usuario administrador. Es la
-        única vez que se puede usar esta pantalla; después los datos del
-        negocio se editan desde la pantalla Negocio y los usuarios desde la
-        pantalla de Usuarios.
+        Capture los datos del negocio y cree el primer usuario. Es la única
+        vez que se puede usar esta pantalla; después los datos del negocio se
+        editan desde la pantalla Negocio y los usuarios desde la pantalla de
+        Usuarios.
+    </p>
+    <p class="aviso aviso-info" role="note">
+        Todavía no existe ninguna cuenta en el sistema: hasta que no guarde
+        este formulario no podrá entrar. <strong>Este será el usuario
+        administrador: solo él podrá crear usuarios y configurar el negocio y
+        el catálogo. Los demás usuarios no verán la configuración.</strong>
     </p>
 
     <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
@@ -59,7 +65,7 @@
                        th:aria-invalid="${errores.containsKey('password')} ? 'true' : null">
                 <p class="error-campo" th:if="${errores.containsKey('password')}"
                    th:text="${errores['password']}">Error</p>
-                <p class="ayuda">Mínimo 12 caracteres y distinta del usuario.</p>
+                <p class="ayuda">Mínimo 8 caracteres (rol Administrador) y distinta del usuario.</p>
             </div>
 
             <div class="campo">

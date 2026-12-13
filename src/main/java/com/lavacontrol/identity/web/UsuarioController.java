@@ -152,8 +152,10 @@ public class UsuarioController {
 	private static Map<String, String> erroresDeRol(FormularioCredenciales form) {
 		LinkedHashMap<String, String> errores = new LinkedHashMap<>();
 		errores.put("rol", "Seleccione un rol válido.");
+		// Sin rol válido se aplica el mínimo más estricto (8, ADR-054): un rol
+		// malformado nunca puede debilitar la regla de la contraseña.
 		errores.putAll(PoliticaCredenciales.validar(form.getUsername(), form.getPassword(),
-				form.getConfirmacion(), form.getNombre()));
+				form.getConfirmacion(), form.getNombre(), null));
 		return errores;
 	}
 

@@ -19,8 +19,9 @@ import org.springframework.security.web.session.HttpSessionEventPublisher;
  *   <li>Formulario propio en {@code /login}, logout por POST.</li>
  *   <li>CSRF activo en todos los POST.</li>
  *   <li>La matriz de roles se declara de forma explícita, en el orden en que
- *       se evalúa: públicos → soporte → administrador → acciones de órdenes →
- *       autenticado.</li>
+ *       se evalúa: públicos → soporte → administrador → Panel → autenticado.</li>
+ *   <li>Tras el login, Soporte aterriza en {@code /soporte} y el resto en
+ *       {@code /} (ADR-054).</li>
  *   <li>Sesiones concurrentes: una por usuario; la segunda expulsa a la
  *       primera ({@code maxSessionsPreventsLogin(false)}) y redirige a
  *       {@code /login?expired}.</li>
@@ -64,12 +65,17 @@ public class SecurityConfig {
 				// revalida el rol (ADR-041, defensa en profundidad).
 				.requestMatchers("/ordenes", "/ordenes/**")
 				.hasAnyRole("OPERADOR", "ADMINISTRADOR")
+				// El Panel es para operador y administrador: Soporte recibe 403
+				// y aterriza en /soporte (ADR-054, spec §12).
+				.requestMatchers("/")
+				.hasAnyRole("OPERADOR", "ADMINISTRADOR")
 				.anyRequest()
 				.authenticated())
 			.formLogin(formulario -> formulario
 				.loginPage("/login")
 				.loginProcessingUrl("/login")
-				.defaultSuccessUrl("/", false)
+				// Soporte va a /soporte; el resto conserva la ruta guardada o /.
+				.successHandler(new DestinoPostAcceso())
 				.failureUrl("/login?error")
 				.permitAll())
 			.logout(cierre -> cierre

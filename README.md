@@ -44,8 +44,8 @@ solo formulario:
 
 1. **Datos del negocio:** nombre, dirección, teléfono y lema (los que se
    imprimen en el ticket).
-2. **Primer administrador:** nombre, usuario y contraseña (mínimo 12
-   caracteres; no hay contraseña por defecto).
+2. **Primer administrador:** nombre, usuario y contraseña (mínimo 8
+   caracteres; no hay contraseña por defecto ni cuenta inicial).
 
 El envío es atómico: si un dato es inválido no se guarda nada. Después, los
 datos del negocio se editan en `/negocio` y los usuarios en `/usuarios`, ambos

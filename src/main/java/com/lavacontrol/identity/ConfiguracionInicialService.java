@@ -69,7 +69,9 @@ public class ConfiguracionInicialService {
 
 		Map<String, String> errores = new LinkedHashMap<>();
 		errores.putAll(negocio.validar(datos));
-		errores.putAll(PoliticaCredenciales.validar(username, password, confirmacion, nombre));
+		// El primer usuario es siempre administrador (ADR-054): mínimo 8.
+		errores.putAll(PoliticaCredenciales.validar(username, password, confirmacion, nombre,
+				Rol.ADMINISTRADOR));
 		if (!errores.isEmpty()) {
 			throw new ValidacionException(errores);
 		}

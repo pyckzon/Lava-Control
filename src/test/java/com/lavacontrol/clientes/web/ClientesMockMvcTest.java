@@ -135,7 +135,16 @@ class ClientesMockMvcTest {
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("href=\"/clientes\"")));
 
+		mockMvc.perform(get("/").with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("href=\"/clientes\"")));
+
+		// ADR-054: Soporte ya no entra al Panel (403) y su pantalla de
+		// soporte tampoco ofrece el enlace de Clientes.
 		mockMvc.perform(get("/").with(user("soporte.uno").roles("SOPORTE")))
+			.andExpect(status().isForbidden());
+
+		mockMvc.perform(get("/soporte").with(user("soporte.uno").roles("SOPORTE")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(not(containsString("href=\"/clientes\""))));
 	}

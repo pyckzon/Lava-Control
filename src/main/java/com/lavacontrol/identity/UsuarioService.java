@@ -18,10 +18,10 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Reglas de usuarios (spec §6 y §12): validación de credenciales, alta del
- * primer administrador atómica, regla del último administrador dentro de la
- * transacción, auditoría de cada cambio e invalidación inmediata de sesiones
- * al resetear contraseña o desactivar.
+ * Reglas de usuarios (spec §6 y §12, ADR-054): validación de credenciales con
+ * mínimo según el rol destino, alta del primer administrador atómica, regla del
+ * último administrador dentro de la transacción, auditoría de cada cambio e
+ * invalidación inmediata de sesiones al resetear contraseña o desactivar.
  */
 @Service
 public class UsuarioService {
@@ -51,7 +51,9 @@ public class UsuarioService {
 	@Transactional
 	public long crearPrimerAdmin(String username, String password, String confirmacion,
 			String nombre) {
-		exigirCredencialesValidas(username, password, confirmacion, nombre);
+		// El primer usuario es siempre administrador: aplica su mínimo (8, ADR-054).
+		exigirCredencialesValidas(username, password, confirmacion, nombre,
+				Rol.ADMINISTRADOR);
 		return crearPrimerAdminCodificado(username, codificador.encode(password), nombre.trim());
 	}
 
@@ -83,8 +85,8 @@ public class UsuarioService {
 	@Transactional
 	public long crear(String username, String password, String confirmacion, String nombre,
 			Rol rol, long actorId) {
-		exigirCredencialesValidas(username, password, confirmacion, nombre);
 		Objects.requireNonNull(rol, "el rol no puede ser nulo");
+		exigirCredencialesValidas(username, password, confirmacion, nombre, rol);
 		if (usuarios.porUsername(username).isPresent()) {
 			throw new ConflictoException("Ya existe un usuario con ese nombre de usuario.");
 		}
@@ -160,8 +162,9 @@ public class UsuarioService {
 	@Transactional
 	public void resetearPassword(long id, String password, String confirmacion, long actorId) {
 		Usuario usuario = exigirUsuario(id);
+		// El mínimo es el del rol que el usuario tiene hoy (ADR-054).
 		Map<String, String> errores = PoliticaCredenciales.validar(usuario.username(), password,
-				confirmacion, usuario.nombre());
+				confirmacion, usuario.nombre(), usuario.rol());
 		if (!errores.isEmpty()) {
 			throw new ValidacionException(errores);
 		}
@@ -174,9 +177,9 @@ public class UsuarioService {
 	}
 
 	private void exigirCredencialesValidas(String username, String password, String confirmacion,
-			String nombre) {
+			String nombre, Rol rol) {
 		Map<String, String> errores = PoliticaCredenciales.validar(username, password, confirmacion,
-				nombre);
+				nombre, rol);
 		if (!errores.isEmpty()) {
 			throw new ValidacionException(errores);
 		}

@@ -16,11 +16,13 @@
 
 <header th:fragment="barra">
     <div class="marca">
-        <a class="nombre-negocio" th:href="@{/}" th:text="${negocio.nombre}">Lava-Control</a>
+        <!-- Soporte no tiene Panel (ADR-054): el logotipo también lo respeta. -->
+        <a class="nombre-negocio" th:href="${esSoporte} ? @{/soporte} : @{/}"
+           th:text="${negocio.nombre}">Lava-Control</a>
         <span class="lema" th:text="${negocio.lema}"></span>
     </div>
     <nav aria-label="Navegación principal">
-        <a th:href="@{/}">Panel</a>
+        <a th:href="@{/}" th:if="${esAdmin or esOperador}">Panel</a>
         <a th:href="@{/clientes}" th:if="${esAdmin or esOperador}">Clientes</a>
         <a th:href="@{/ordenes/nueva}" th:if="${esAdmin or esOperador}">Nueva orden</a>
         <a th:href="@{/ordenes}" th:if="${esAdmin or esOperador}">Órdenes</a>

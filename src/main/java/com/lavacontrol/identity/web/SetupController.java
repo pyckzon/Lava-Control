@@ -12,12 +12,14 @@ import org.springframework.web.bind.annotation.PostMapping;
 import java.util.Map;
 
 /**
- * Configuración inicial, una sola vez (spec §6 y §14, ADR-035 y ADR-045):
- * captura la identidad del negocio y crea el primer administrador.
+ * Configuración inicial, una sola vez (spec §6 y §14, ADR-035, ADR-045 y
+ * ADR-054): captura la identidad del negocio y crea el primer administrador.
  *
  * <ul>
  *   <li>{@code GET /setup}: formulario solo si aún no hay usuarios; si ya
- *       existe alguno responde 404.</li>
+ *       existe alguno responde 404. El usuario se precarga como {@code admin}
+ *       y la pantalla deja claro que <strong>no existe ninguna cuenta</strong>
+ *       hasta completar este formulario.</li>
  *   <li>{@code POST /setup}: 404 si ya hay usuarios; la carrera dentro de la
  *       transacción la pierde la otra petición con 409. Si la validación de
  *       cualquiera de los dos bloques falla, se pintan todos los errores en
@@ -26,6 +28,9 @@ import java.util.Map;
  */
 @Controller
 public class SetupController {
+
+	/** Sugerencia precargada en el formulario; no es una cuenta existente. */
+	static final String USUARIO_PRECARGADO = "admin";
 
 	private final ConfiguracionInicialService configuracion;
 
@@ -36,7 +41,11 @@ public class SetupController {
 	@GetMapping("/setup")
 	public String formulario(Model modelo) {
 		configuracion.exigirSinUsuarios();
-		modelo.addAttribute("form", new FormularioSetup());
+		FormularioSetup form = new FormularioSetup();
+		// Precarga sugerida, no una cuenta creada: hasta que no se envíe este
+		// formulario no existe ningún usuario (ADR-054).
+		form.setUsername(USUARIO_PRECARGADO);
+		modelo.addAttribute("form", form);
 		modelo.addAttribute("errores", Map.of());
 		return "setup";
 	}

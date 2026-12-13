@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Soporte')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Soporte</h1>
+
+    <p class="texto-secundario">
+        Diagnóstico del equipo. Esta pantalla no muestra nombres, teléfonos,
+        folios ni importes: solo el estado que se necesita para reportar un
+        problema.
+    </p>
+
+    <div class="tarjetas">
+        <section class="tarjeta">
+            <h2>Programa</h2>
+            <p class="dato-grande" th:text="${version}">0.1.0-SNAPSHOT</p>
+            <p class="texto-secundario">Versión instalada.</p>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Base de datos</h2>
+            <p class="dato-grande" th:text="${baseDisponible} ? 'Responde' : 'No responde'">
+                Responde</p>
+            <p class="texto-secundario">
+                Esquema aplicado:
+                <strong th:text="${esquema}">V8</strong>
+            </p>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Impresora de tickets</h2>
+            <p class="dato-grande" th:text="${impresion.mode}">pdf</p>
+            <ul>
+                <li>
+                    Papel:
+                    <span th:text="|${impresion.paperWidthMm} mm|">80 mm</span>,
+                    <span th:text="|${impresion.columns} columnas|">48 columnas</span>
+                </li>
+                <li>
+                    Impresora:
+                    <span th:text="${impresion.printerName.isEmpty()
+                            ? 'no configurada (solo aplica en modo escpos)'
+                            : impresion.printerName}">
+                        no configurada
+                    </span>
+                </li>
+            </ul>
+        </section>
+    </div>
+</main>
+
+</body>
+</html>

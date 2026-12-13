@@ -183,14 +183,36 @@ class UsuarioServiceTest {
 	@Test
 	void crearUsuarioConPasswordCortaNoGrabaNada() {
 		int eventos = auditoria.todosEnBase().size();
-
+		// Límite: para Operador el mínimo es 5 (ADR-054), así que 4 se rechaza.
 		assertThatThrownBy(
-				() -> servicio.crear("kiko", "corta", "corta", "Kiko", Rol.OPERADOR, adminId))
+				() -> servicio.crear("kiko", "cort", "cort", "Kiko", Rol.OPERADOR, adminId))
 			.isInstanceOf(ValidacionException.class)
 			.satisfies(e -> assertThat(((ValidacionException) e).errores())
 				.containsKey("password"));
 
 		assertThat(auditoria.todosEnBase()).hasSize(eventos);
+		assertThat(repositorio.porUsername("kiko")).isEmpty();
+	}
+
+	@Test
+	void crearUsuarioOperadorConCincoCaracteresEsElLimiteValido() {
+		// Límite: la contraseña de 5 caracteres exactos sí se acepta.
+		servicio.crear("kiko", "clave", "clave", "Kiko", Rol.OPERADOR, adminId);
+
+		assertThat(repositorio.porUsername("kiko")).hasValueSatisfying(
+				u -> assertThat(u.rol()).isEqualTo(Rol.OPERADOR));
+	}
+
+	@Test
+	void crearUsuarioAdministradorRepiteElMinimoDeOcho() {
+		// El mínimo del rol destino se aplica también al alta (ADR-054).
+		assertThatThrownBy(
+				() -> servicio.crear("kiko", "clave5", "clave5", "Kiko", Rol.ADMINISTRADOR,
+						adminId))
+			.isInstanceOf(ValidacionException.class)
+			.satisfies(e -> assertThat(((ValidacionException) e).errores())
+				.containsEntry("password", "La contraseña debe tener al menos 8 caracteres."));
+
 		assertThat(repositorio.porUsername("kiko")).isEmpty();
 	}
 
@@ -220,7 +242,8 @@ class UsuarioServiceTest {
 		User principal = registrarSesion("operadora.uno", "s-2");
 		int eventos = auditoria.todosEnBase().size();
 
-		assertThatThrownBy(() -> servicio.resetearPassword(operadorId, "corta", "corta", adminId))
+		// El mínimo de Operador es 5 (ADR-054): 4 caracteres se rechaza.
+		assertThatThrownBy(() -> servicio.resetearPassword(operadorId, "cort", "cort", adminId))
 			.isInstanceOf(ValidacionException.class);
 
 		assertThat(repositorio.porId(operadorId).orElseThrow().passwordHash())
@@ -235,6 +258,29 @@ class UsuarioServiceTest {
 				() -> servicio.resetearPassword(999L, "clave-nueva-2026", "clave-nueva-2026",
 						adminId))
 			.isInstanceOf(NoEncontradoException.class);
+	}
+
+	@Test
+	void resetearPasswordDelOperadorAceptaElMinimoDeCincoCaracteres() {
+		// El reset usa el mínimo del rol que el usuario tiene hoy (ADR-054).
+		servicio.resetearPassword(operadorId, "clave", "clave", adminId);
+
+		assertThat(repositorio.porId(operadorId))
+			.hasValueSatisfying(u -> assertThat(u.passwordHash()).isEqualTo("clave"));
+	}
+
+	@Test
+	void resetearPasswordDelAdministradorRechazaSieteCaracteres() {
+		String hashOriginal = repositorio.porId(adminId).orElseThrow().passwordHash();
+
+		assertThatThrownBy(() -> servicio.resetearPassword(adminId, "clave8a", "clave8a",
+				adminId))
+			.isInstanceOf(ValidacionException.class)
+			.satisfies(e -> assertThat(((ValidacionException) e).errores())
+				.containsEntry("password", "La contraseña debe tener al menos 8 caracteres."));
+
+		assertThat(repositorio.porId(adminId))
+			.hasValueSatisfying(u -> assertThat(u.passwordHash()).isEqualTo(hashOriginal));
 	}
 
 	// ----------------------------------------------------- primer administrador
@@ -274,6 +320,35 @@ class UsuarioServiceTest {
 
 		assertThatThrownBy(() -> nuevo.crearPrimerAdmin("in", "corta", "corta", "Inicial"))
 			.isInstanceOf(ValidacionException.class);
+
+		assertThat(vacio.contarTodos()).isZero();
+	}
+
+	@Test
+	void crearPrimerAdminConOchoCaracteresEsElLimiteValido() {
+		// Límite: el mínimo del administrador (8, ADR-054) sí crea la cuenta.
+		UsuarioRepositoryFalso vacio = new UsuarioRepositoryFalso();
+		UsuarioService nuevo = nuevoServicio(vacio);
+
+		long id = nuevo.crearPrimerAdmin("inicial", "clave8ab", "clave8ab", "Inicial");
+
+		assertThat(vacio.porId(id)).hasValueSatisfying(u -> {
+			assertThat(u.rol()).isEqualTo(Rol.ADMINISTRADOR);
+			assertThat(u.passwordHash()).isEqualTo("clave8ab");
+		});
+	}
+
+	@Test
+	void crearPrimerAdminConSieteCaracteresNoInsertaNada() {
+		// Límite: un carácter menos se rechaza y no queda ni el usuario.
+		UsuarioRepositoryFalso vacio = new UsuarioRepositoryFalso();
+		UsuarioService nuevo = nuevoServicio(vacio);
+
+		assertThatThrownBy(() -> nuevo.crearPrimerAdmin("inicial", "clave8a", "clave8a",
+				"Inicial"))
+			.isInstanceOf(ValidacionException.class)
+			.satisfies(e -> assertThat(((ValidacionException) e).errores())
+				.containsEntry("password", "La contraseña debe tener al menos 8 caracteres."));
 
 		assertThat(vacio.contarTodos()).isZero();
 	}

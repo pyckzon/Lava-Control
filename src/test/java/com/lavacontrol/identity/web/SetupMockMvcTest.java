@@ -31,7 +31,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.hasProperty;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -41,18 +44,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 /**
- * Spec §6 y §14, ADR-045: {@code /setup} captura la identidad del negocio y
- * crea el primer administrador en una sola petición atómica. Los errores de
- * los dos bloques se pintan juntos y no se escribe nada; la carrera entre dos
- * POST la gana uno con 302 y la otra recibe 409; con usuarios ya creados la
- * ruta responde 404. La base es SQLite en archivo, nunca {@code :memory:}.
+ * Spec §6 y §14, ADR-045 y ADR-054: {@code /setup} captura la identidad del
+ * negocio y crea el primer administrador en una sola petición atómica. El
+ * formulario precarga el usuario {@code admin} (sugerencia, no cuenta
+ * creada) y la contraseña del administrador pide 8 caracteres exactos en el
+ * caso límite. Los errores de los dos bloques se pintan juntos y no se
+ * escribe nada; la carrera entre dos POST la gana uno con 302 y la otra
+ * recibe 409; con usuarios ya creados la ruta responde 404. La base es
+ * SQLite en archivo, nunca {@code :memory:}.
  */
 @SpringBootTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SetupMockMvcTest {
 
-	private static final String CLAVE = "clave-segura-12";
+	/** Mínimo exacto del rol Administrador (8, ADR-054). */
+	private static final String CLAVE = "clave8ch";
 
 	@TempDir
 	static Path directorio;
@@ -85,17 +92,37 @@ class SetupMockMvcTest {
 
 	@Test
 	@Order(1)
-	void getSetupSinUsuariosRespondeFormulario() throws Exception {
+	void getSetupSinUsuariosRespondeFormularioYPrecargaElUsuarioAdmin() throws Exception {
 		assertThat(repositorio.contarTodos()).isZero();
 
 		mockMvc.perform(get("/setup")).andExpect(status().isOk())
 			.andExpect(view().name("setup"))
 			.andExpect(model().attributeExists("form"))
-			.andExpect(model().attributeExists("errores"));
+			.andExpect(model().attributeExists("errores"))
+			.andExpect(model().attribute("form",
+					hasProperty("username", is(SetupController.USUARIO_PRECARGADO))));
 	}
 
 	@Test
 	@Order(2)
+	void postSetupConContrasenaDeSieteCaracteresNoCreaNada() throws Exception {
+		// Límite: el administrador pide 8 (ADR-054); con 7 no se escribe nada,
+		// ni el usuario ni el negocio.
+		mockMvc.perform(post("/setup").with(csrf()).param("nombreNegocio", "Lava Limpia")
+			.param("direccion", "Calle 1 #2").param("telefono", "555 010 2030")
+			.param("lema", "").param("username", "duenio").param("password", "clave8a")
+			.param("confirmacion", "clave8a").param("nombre", "Dueño"))
+			.andExpect(status().isOk())
+			.andExpect(view().name("setup"))
+			.andExpect(model().attribute("errores",
+					hasEntry("password", "La contraseña debe tener al menos 8 caracteres.")));
+
+		assertThat(repositorio.contarTodos()).isZero();
+		assertThat(negocios.actual()).isEmpty();
+	}
+
+	@Test
+	@Order(3)
 	void postSetupInvalidoDeLosDosBloquesPintaErroresSinEscribirNada() throws Exception {
 		// Teléfono de 6 caracteres (límite inferior inválido) y usuario con
 		// mayúscula: los errores de ambos bloques deben aparecer juntos.
@@ -114,7 +141,7 @@ class SetupMockMvcTest {
 	}
 
 	@Test
-	@Order(3)
+	@Order(4)
 	void postSetupSinCsrfResponde403SinEscribirNada() throws Exception {
 		mockMvc.perform(post("/setup").param("nombreNegocio", "Lava Limpia")
 			.param("direccion", "Calle 1 #2").param("telefono", "555 010 2030")
@@ -127,7 +154,7 @@ class SetupMockMvcTest {
 	}
 
 	@Test
-	@Order(4)
+	@Order(5)
 	void carreraDeDosPostesGanaUnoCon302YLaOtraRecibe409() throws Exception {
 		assertThat(repositorio.contarTodos()).isZero();
 		assertThat(negocios.actual()).isEmpty();
@@ -176,13 +203,13 @@ class SetupMockMvcTest {
 	}
 
 	@Test
-	@Order(5)
+	@Order(6)
 	void getSetupConUsuariosResponde404() throws Exception {
 		mockMvc.perform(get("/setup")).andExpect(status().isNotFound());
 	}
 
 	@Test
-	@Order(6)
+	@Order(7)
 	void postSetupConUsuariosResponde404() throws Exception {
 		mockMvc.perform(post("/setup").with(csrf()).param("nombreNegocio", "Otro")
 			.param("direccion", "Calle 9 #9").param("telefono", "555 010 2030")

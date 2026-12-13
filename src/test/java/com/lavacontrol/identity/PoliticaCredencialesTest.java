@@ -7,10 +7,11 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Spec §6: username de 3 a 32 caracteres en {@code [a-z0-9._-]}, contraseña de
- * al menos 12 caracteres distinta del username, nombre obligatorio y
- * confirmación coincidente. Cada regla se prueba en su caso normal, en su
- * límite y en su caso inválido.
+ * Spec §6 y ADR-054: username de 3 a 32 caracteres en {@code [a-z0-9._-]},
+ * contraseña distinta del username, nombre obligatorio y confirmación
+ * coincidente. La longitud mínima depende del rol destino: 8 para
+ * Administrador y 5 para Operador y Soporte. Cada regla se prueba en su caso
+ * normal, en su límite y en su caso inválido.
  */
 class PoliticaCredencialesTest {
 
@@ -19,7 +20,7 @@ class PoliticaCredencialesTest {
 	@Test
 	void usernameValidoNoProduceErrores() {
 		Map<String, String> errores = PoliticaCredenciales.validar("operadora.uno",
-				"contrasena-segura", "contrasena-segura", "Ana López");
+				"contrasena-segura", "contrasena-segura", "Ana López", Rol.OPERADOR);
 
 		assertThat(errores).isEmpty();
 	}
@@ -74,30 +75,98 @@ class PoliticaCredencialesTest {
 			.hasValue("Este campo es obligatorio.");
 	}
 
+	// --------------------------------------- longitud mínima por rol (ADR-054)
+
+	@Test
+	void passwordDeOchoCaracteresEsElLimiteValidoDeAdministrador() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(8), "duenio",
+				Rol.ADMINISTRADOR)).isEmpty();
+	}
+
+	@Test
+	void passwordDeSieteCaracteresSeRechazaParaAdministrador() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(7), "duenio",
+				Rol.ADMINISTRADOR))
+			.hasValue("La contraseña debe tener al menos 8 caracteres.");
+	}
+
+	@Test
+	void passwordDeCincoCaracteresEsElLimiteValidoDeOperador() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(5), "operadora.uno",
+				Rol.OPERADOR)).isEmpty();
+	}
+
+	@Test
+	void passwordDeCuatroCaracteresSeRechazaParaOperador() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(4), "operadora.uno",
+				Rol.OPERADOR))
+			.hasValue("La contraseña debe tener al menos 5 caracteres.");
+	}
+
+	@Test
+	void passwordDeCincoCaracteresEsElLimiteValidoDeSoporte() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(5), "soporte.uno",
+				Rol.SOPORTE)).isEmpty();
+	}
+
+	@Test
+	void passwordDeCuatroCaracteresSeRechazaParaSoporte() {
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(4), "soporte.uno",
+				Rol.SOPORTE))
+			.hasValue("La contraseña debe tener al menos 5 caracteres.");
+	}
+
+	@Test
+	void passwordDeCincoCaracteresSeRechazaParaAdministrador() {
+		// Límite cruzado: lo que basta para Operador no basta para Admin.
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(5), "duenio",
+				Rol.ADMINISTRADOR)).isPresent();
+	}
+
+	@Test
+	void passwordDeOchoCaracteresSeAceptaParaOperador() {
+		// Límite cruzado: el mínimo del administrador también sirve al operador.
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(8), "operadora.uno",
+				Rol.OPERADOR)).isEmpty();
+	}
+
+	@Test
+	void sinRolSeAplicaElMinimoMasEstricto() {
+		// Un rol inválido (null) nunca debilita la regla: pide 8.
+		assertThat(PoliticaCredenciales.longitudMinima(null)).isEqualTo(8);
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(7), "duenio", null))
+			.hasValue("La contraseña debe tener al menos 8 caracteres.");
+		assertThat(PoliticaCredenciales.errorPassword("a".repeat(8), "duenio", null)).isEmpty();
+	}
+
+	@Test
+	void longitudMinimaSegunElRol() {
+		assertThat(PoliticaCredenciales.longitudMinima(Rol.ADMINISTRADOR)).isEqualTo(8);
+		assertThat(PoliticaCredenciales.longitudMinima(Rol.OPERADOR)).isEqualTo(5);
+		assertThat(PoliticaCredenciales.longitudMinima(Rol.SOPORTE)).isEqualTo(5);
+	}
+
 	// ---------------------------------------------------------- contraseña
 
 	@Test
-	void passwordDeDoceCaracteresEsElLimiteValido() {
-		assertThat(PoliticaCredenciales.errorPassword("a".repeat(12), "operadora.uno")).isEmpty();
+	void passwordIgualAlUsernameSeRechazaParaAdministrador() {
+		assertThat(PoliticaCredenciales.errorPassword("administrador", "administrador",
+				Rol.ADMINISTRADOR))
+			.hasValue("La contraseña debe ser distinta del usuario.");
 	}
 
 	@Test
-	void passwordDeOnceCaracteresSeRechaza() {
-		assertThat(PoliticaCredenciales.errorPassword("a".repeat(11), "operadora.uno"))
-			.hasValue("La contraseña debe tener al menos 12 caracteres.");
-	}
-
-	@Test
-	void passwordIgualAlUsernameSeRechaza() {
-		assertThat(PoliticaCredenciales.errorPassword("administrador1", "administrador1"))
+	void passwordIgualAlUsernameSeRechazaParaOperador() {
+		assertThat(PoliticaCredenciales.errorPassword("operadora.uno", "operadora.uno",
+				Rol.OPERADOR))
 			.hasValue("La contraseña debe ser distinta del usuario.");
 	}
 
 	@Test
 	void passwordVacioSeRechazaComoObligatorio() {
-		assertThat(PoliticaCredenciales.errorPassword("", "operadora.uno"))
+		assertThat(PoliticaCredenciales.errorPassword("", "operadora.uno", Rol.OPERADOR))
 			.hasValue("Este campo es obligatorio.");
-		assertThat(PoliticaCredenciales.errorPassword(null, "operadora.uno"))
+		assertThat(PoliticaCredenciales.errorPassword(null, "operadora.uno", Rol.OPERADOR))
 			.hasValue("Este campo es obligatorio.");
 	}
 
@@ -146,14 +215,23 @@ class PoliticaCredencialesTest {
 	@Test
 	void credencialesCompletasValidasNoProducenErrores() {
 		Map<String, String> errores = PoliticaCredenciales.validar("operadora.dos",
-				"lavanderia-2026", "lavanderia-2026", "Beto Hernández");
+				"lavanderia-2026", "lavanderia-2026", "Beto Hernández", Rol.OPERADOR);
+
+		assertThat(errores).isEmpty();
+	}
+
+	@Test
+	void credencialesDeAdministradorEnSuLimiteNoProducenErrores() {
+		Map<String, String> errores = PoliticaCredenciales.validar("duenio", "clave8ab",
+				"clave8ab", "Dueño", Rol.ADMINISTRADOR);
 
 		assertThat(errores).isEmpty();
 	}
 
 	@Test
 	void todosLosErroresSeDevuelvenEnElOrdenDeValidacion() {
-		Map<String, String> errores = PoliticaCredenciales.validar("", "corta", "distinta", "");
+		Map<String, String> errores = PoliticaCredenciales.validar("", "corta", "distinta", "",
+				Rol.ADMINISTRADOR);
 
 		assertThat(errores.keySet())
 			.containsExactly("username", "password", "confirmacion", "nombre");
@@ -162,7 +240,7 @@ class PoliticaCredencialesTest {
 	@Test
 	void mapaDeErroresVacioCuandoSoloFaltaLaConfirmacion() {
 		Map<String, String> errores = PoliticaCredenciales.validar("operadora.uno",
-				"contrasena-segura", "otra-cosa", "Ana");
+				"contrasena-segura", "otra-cosa", "Ana", Rol.OPERADOR);
 
 		assertThat(errores).containsOnlyKeys("confirmacion");
 	}

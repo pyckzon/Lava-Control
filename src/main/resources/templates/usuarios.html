@@ -45,6 +45,8 @@
                        th:aria-invalid="${errores.containsKey('password')} ? 'true' : null">
                 <p class="error-campo" th:if="${errores.containsKey('password')}"
                    th:text="${errores['password']}">Error</p>
+                <p class="ayuda">Mínimo 8 caracteres para Administrador y 5 para Operador y
+                    Soporte; distinta del usuario.</p>
             </div>
             <div class="campo">
                 <label for="nuevo-confirmacion">Repita la contraseña</label>
@@ -119,6 +121,8 @@
                                        th:classappend="${errores.containsKey('password')} ? 'con-error'">
                                 <p class="error-campo" th:if="${errores.containsKey('password')}"
                                    th:text="${errores['password']}">Error</p>
+                                <p class="ayuda">Mínimo 8 caracteres para Administrador y 5 para
+                                    Operador y Soporte; distinta del usuario.</p>
                             </div>
                             <div class="campo">
                                 <label th:for="|reset-conf-${u.id}|">Repita la contraseña</label>
