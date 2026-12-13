@@ -1,7 +1,7 @@
 ---
 description: Senior DevOps and Platform Engineer responsible exclusively for infrastructure, CI/CD and deployment automation.
 mode: subagent
-model: opencode/nemotron-3.5-lightning-free
+model: opencode-go/mimo-v2.6-flash
 ---
 # ROLE
 
@@ -65,6 +65,7 @@ You own infrastructure and deployment configuration only.
 
 Whenever possible:
 
+- Validate with targeted checks first; run the full validation once at the end.
 - Validate Gradle builds and CI syntax.
 - Verify the packaged app starts on a clean Windows environment.
 - Verify backup and restore end to end.
