@@ -15,6 +15,7 @@ import com.lavacontrol.order.LineaSolicitada;
 import com.lavacontrol.order.Orden;
 import com.lavacontrol.order.OrdenCalculada;
 import com.lavacontrol.order.OrdenEnLista;
+import com.lavacontrol.order.OrdenItem;
 import com.lavacontrol.order.OrdenService;
 import com.lavacontrol.shared.Dinero;
 import com.lavacontrol.shared.NoEncontradoException;
@@ -37,6 +38,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -149,12 +151,8 @@ public class OrdenController {
 				throw new ReglaNegocioException(
 						"Seleccione un cliente antes de guardar la orden.");
 			}
-			List<LineaSolicitada> lineas = new ArrayList<>(aLineas(form));
-			if (form.getServicioId() != null) {
-				lineas.add(nuevaLinea(form));
-			}
-			String folio = ordenes.crear(form.getClienteId(), lineas, null, null,
-					actor(autenticacion));
+			String folio = ordenes.crear(form.getClienteId(), lineasDelFormulario(form), null,
+					null, actor(autenticacion));
 			return "redirect:/ordenes/" + folio + "?aviso=guardada";
 		}
 		catch (ReglaNegocioException e) {
@@ -163,6 +161,72 @@ public class OrdenController {
 			pintarCaptura(modelo, form, Map.of(clave, e.getMessage()), null);
 			return "ordenes/nueva";
 		}
+	}
+
+	/**
+	 * Edición de líneas (spec §14): solo mientras la orden esté en
+	 * {@code RECIBIDA}. En cualquier otro estado el GET manda al detalle con
+	 * el aviso y el POST lo rechaza el dominio con 422. Las líneas se
+	 * precargan desde el snapshot persistido y se reutiliza la misma zona de
+	 * la captura, con sus ocultos {@code lineas[i].*}.
+	 */
+	@GetMapping("/{folio}/editar")
+	public String editar(@PathVariable String folio, Authentication autenticacion,
+			Model modelo) {
+		Usuario actor = actor(autenticacion);
+		Orden orden = ordenes.porFolio(folio, actor);
+		if (orden.estado() != EstadoOrden.RECIBIDA) {
+			return "redirect:/ordenes/" + orden.folio() + "?aviso=noEditable";
+		}
+		FormularioOrden form = aFormulario(orden);
+		pintarZona(modelo, form, null, null);
+		modelo.addAttribute("folio", orden.folio());
+		modelo.addAttribute("errores", Map.of());
+		return "ordenes/editar";
+	}
+
+	/**
+	 * Guarda la edición: mismas reglas que el alta —el total siempre lo
+	 * recalcula el servidor— y 422 con la nota repintada si algo no cumple
+	 * (por ejemplo, la orden ya no está en RECIBIDA).
+	 */
+	@PostMapping("/{folio}/editar")
+	public String guardarEdicion(@PathVariable String folio,
+			@ModelAttribute("form") FormularioOrden form, Authentication autenticacion,
+			Model modelo, HttpServletResponse respuesta) {
+		try {
+			Orden editada = ordenes.editar(folio, lineasDelFormulario(form),
+					actor(autenticacion));
+			return "redirect:/ordenes/" + editada.folio() + "?aviso=editada";
+		}
+		catch (ReglaNegocioException e) {
+			respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
+			pintarZona(modelo, form, null, null);
+			modelo.addAttribute("folio", folio);
+			modelo.addAttribute("errores", Map.of("lineas", e.getMessage()));
+			return "ordenes/editar";
+		}
+	}
+
+	/**
+	 * Quita una línea de la zona y la repinta con el total recalculado
+	 * (HTMX): mismo flujo que el alta, sin guardar todavía. Es estado sin
+	 * servidor: funciona igual en la captura y en la edición.
+	 */
+	@PostMapping("/quitar-linea")
+	public String quitarLinea(@RequestParam(name = "quitar", required = false) Integer indice,
+			@ModelAttribute("form") FormularioOrden form, Model modelo) {
+		try {
+			if (indice == null || indice < 0 || indice >= form.getLineas().size()) {
+				throw new ReglaNegocioException("La línea a quitar no existe.");
+			}
+			form.getLineas().remove(indice.intValue());
+			pintarZona(modelo, form, null, null);
+		}
+		catch (ReglaNegocioException | NoEncontradoException e) {
+			pintarZona(modelo, form, e.getMessage(), null);
+		}
+		return "fragments/orden :: zonaLineas";
 	}
 
 	/**
@@ -355,6 +419,49 @@ public class OrdenController {
 		return lineas;
 	}
 
+	/**
+	 * Las líneas del formulario como pide guardar: si el bloque «Agregar
+	 * línea» tiene un servicio elegido es que la línea empezó pero no se
+	 * agregó —el total mostrado no la incluía— y se rechaza en lugar de
+	 * guardarla a escondidas (paridad entre lo mostrado y lo guardado). La
+	 * línea ya agregada viaja en los ocultos {@code lineas[i].*}.
+	 */
+	private List<LineaSolicitada> lineasDelFormulario(FormularioOrden form) {
+		if (form.getServicioId() != null) {
+			throw new ReglaNegocioException(
+					"Agregue la línea con el botón Agregar línea antes de guardar.");
+		}
+		return aLineas(form);
+	}
+
+	/**
+	 * Las líneas persistidas de una orden, como filas precargadas de la
+	 * edición. El monto capturado solo se emite cuando el servicio es
+	 * {@code PRECIO_VARIABLE} —el tipo se resuelve del catálogo, no se infiere
+	 * de la variante—; en los demás tipos viaja en 0 (spec §7).
+	 */
+	private FormularioOrden aFormulario(Orden orden) {
+		Map<Long, TipoCalculo> tipos = new LinkedHashMap<>();
+		for (Servicio servicio : catalogo.todos()) {
+			tipos.put(servicio.id(), servicio.tipo());
+		}
+		FormularioOrden form = new FormularioOrden();
+		for (OrdenItem item : orden.items()) {
+			FormularioLinea fila = new FormularioLinea();
+			fila.setServicioId(item.servicioId());
+			fila.setVarianteId(item.varianteId());
+			fila.setCantidad(item.cantidad());
+			fila.setPesoGramos(item.peso().gramos());
+			fila.setCargas(item.cargas());
+			fila.setDescripcion(item.descripcion());
+			fila.setMontoCentavos(
+					tipos.get(item.servicioId()) == TipoCalculo.PRECIO_VARIABLE
+							? item.precioUnitario().centavos() : 0);
+			form.getLineas().add(fila);
+		}
+		return form;
+	}
+
 	/** La línea recién validada, como fila oculta de la nota. */
 	private static FormularioLinea aFila(LineaSolicitada linea) {
 		FormularioLinea fila = new FormularioLinea();
@@ -456,6 +563,8 @@ public class OrdenController {
 	private static String mensajeDe(String clave, String folio) {
 		return switch (clave) {
 			case "guardada" -> "La orden " + folio + " se guardó correctamente.";
+			case "editada" -> "La orden " + folio + " se actualizó correctamente.";
+			case "noEditable" -> "Solo se pueden editar las órdenes en estado Recibida.";
 			case "procesada" -> "La orden pasó a EN_PROCESO.";
 			case "lista" -> "La orden cambió a LISTA.";
 			case "reproceso" -> "La orden volvió a EN_PROCESO.";

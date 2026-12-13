@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaLasSieteVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasOchoVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,7 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 	}
 
 	@Test
@@ -204,15 +204,16 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void esquema_creaTreceIndicesYDosTriggers() throws SQLException {
+	void esquema_creaCatorceIndicesYDosTriggers() throws SQLException {
 		// Los índices de la tabla de historial los crea Flyway, no V1
 		List<String> indices = consultarLista("""
 				SELECT name FROM sqlite_master
 				WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'flyway_%'
 				ORDER BY name
 				""");
-		assertThat(indices).hasSize(13);
+		assertThat(indices).hasSize(14);
 		assertThat(indices).contains("ix_cliente_nombre_norm");
+		assertThat(indices).contains("ix_item_autorizado_pendiente");
 		assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")).isEqualTo(2);
 	}
 

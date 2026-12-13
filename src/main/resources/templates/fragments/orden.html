@@ -25,6 +25,7 @@
             <th scope="col">Descripción</th>
             <th scope="col">Peso / cantidad</th>
             <th scope="col">Subtotal</th>
+            <th scope="col">Acciones</th>
         </tr>
         </thead>
         <tbody>
@@ -56,6 +57,13 @@
                     ? formato.kilogramos(fila.pesoGramos)
                     : (fila.cantidad != null and fila.cantidad > 0 ? '× ' + fila.cantidad : '—')}">—</td>
             <td th:text="${subtotales == null ? '—' : formato.pesos(subtotales[iter.index].centavos())}">$0.00</td>
+            <td class="acciones">
+                <!-- Quita la fila y repinta la zona con el total
+                     recalculado por el servidor (HTMX, sin JS propio). -->
+                <button type="button" class="secundario"
+                        th:attr="hx-post=@{/ordenes/quitar-linea(quitar=${iter.index})}, hx-include='#form-orden'"
+                        hx-target="#zona-lineas" hx-swap="outerHTML">Quitar</button>
+            </td>
         </tr>
         </tbody>
     </table>

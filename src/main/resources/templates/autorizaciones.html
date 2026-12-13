@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Costura por autorizar')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Costura por autorizar</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+
+    <section class="tarjeta">
+        <p class="texto-secundario">
+            Mientras una costura esté aquí, la orden no puede pasar a proceso.
+            Autorizar solo firma la línea; el monto no cambia.
+        </p>
+        <p class="vacio" th:if="${#lists.isEmpty(pendientes)}">
+            No hay líneas de costura pendientes de autorización.
+        </p>
+        <table class="tabla" th:unless="${#lists.isEmpty(pendientes)}">
+            <caption class="oculto">Líneas de costura pendientes</caption>
+            <thead>
+            <tr>
+                <th scope="col">Folio</th>
+                <th scope="col">Cliente</th>
+                <th scope="col">Descripción</th>
+                <th scope="col">Monto</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Acciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="fila : ${pendientes}">
+                <td>
+                    <a th:href="@{/ordenes/{f}(f=${fila.folio()})}"
+                       th:text="${fila.folio()}">LAV-2026-000001</a>
+                </td>
+                <td>
+                    <span th:text="${fila.clienteNombre()}">Nombre del cliente</span>
+                    <span class="texto-secundario"
+                          th:text="| · ${fila.clienteTelefono()}|">· 000 000 0000</span>
+                </td>
+                <td th:text="${fila.descripcion()}">Descripción</td>
+                <td th:text="${formato.pesos(fila.monto().centavos())}">$150.00</td>
+                <td th:text="${#temporals.format(fila.fecha().atZone(zona), 'dd/MM/yyyy')}">08/12/2026</td>
+                <td class="acciones">
+                    <form class="formulario-en-linea"
+                          th:action="@{/autorizaciones/{folio}/{linea}/autorizar(folio=${fila.folio()}, linea=${fila.linea()})}"
+                          method="post">
+                        <button type="submit" class="primario">Autorizar</button>
+                    </form>
+                    <details class="confirmacion">
+                        <summary>Rechazar</summary>
+                        <p>¿Está seguro de que desea rechazar esta costura?</p>
+                        <form th:action="@{/autorizaciones/{folio}/{linea}/rechazar(folio=${fila.folio()}, linea=${fila.linea()})}"
+                              method="post">
+                            <div class="campo">
+                                <label th:for="|motivo-${fila.folio()}-${fila.linea()}|">Motivo</label>
+                                <textarea th:id="|motivo-${fila.folio()}-${fila.linea()}|" name="motivo"
+                                          rows="2" maxlength="300" required
+                                          placeholder="Por qué se rechaza"></textarea>
+                            </div>
+                            <button type="submit" class="peligro">Rechazar</button>
+                        </form>
+                    </details>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+</main>
+
+</body>
+</html>

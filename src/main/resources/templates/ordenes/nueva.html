@@ -38,7 +38,9 @@
     <form id="form-orden" class="formulario" th:action="@{/ordenes/nueva}" method="post">
 
         <section class="tarjeta">
-            <h2 th:if="${cliente != null}">Cliente elegido</h2>
+            <!-- Siempre visible: el alta rápida rellena el bloque por OOB y el
+                 encabezado no debe depender de una recarga del servidor. -->
+            <h2>Cliente elegido</h2>
             <!-- Siempre presente: el alta rápida reemplaza este bloque con un
                  OOB y ahí vive el oculto clienteId que viaja con la nota. -->
             <div id="cliente-seleccionado" aria-live="polite">

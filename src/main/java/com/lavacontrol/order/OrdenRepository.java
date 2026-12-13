@@ -1,5 +1,7 @@
 package com.lavacontrol.order;
 
+import com.lavacontrol.shared.Dinero;
+
 import java.util.List;
 import java.util.Optional;
 
@@ -54,5 +56,34 @@ public interface OrdenRepository {
 	List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
 			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
 			int limite);
+
+	/**
+	 * Líneas pendientes de autorización de costura (spec §10): las de
+	 * servicios con {@code requiere_autorizacion}, de órdenes todavía en
+	 * {@code RECIBIDA} y con {@code autorizado_por IS NULL}, con su folio y
+	 * cliente resueltos, de más antigua a más reciente y como máximo
+	 * {@code limite} filas.
+	 */
+	List<LineaPendiente> pendientesDeAutorizacion(int limite);
+
+	/**
+	 * Borra todos los ítems de una orden: la edición de líneas los reemplaza
+	 * completos en la misma transacción.
+	 */
+	void borrarItems(long ordenId);
+
+	/**
+	 * Firma una línea pendiente como autorizada. Devuelve las filas afectadas;
+	 * 0 significa que ya no estaba pendiente (alguien la autorizó primero).
+	 */
+	int autorizarLinea(long itemId, long usuarioId);
+
+	/**
+	 * Actualiza totales, marca de tiempo y versión con <strong>bloqueo
+	 * optimista</strong>: solo si la versión leída sigue vigente. Devuelve las
+	 * filas afectadas (0 = conflicto).
+	 */
+	int actualizarTotales(long ordenId, Dinero subtotal, Dinero iva, Dinero total, Dinero saldo,
+			long actualizadoAt, int versionEsperada);
 
 }

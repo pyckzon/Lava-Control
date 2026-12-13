@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Editar orden')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1 th:text="|Editar orden ${folio}|">Editar orden LAV-2026-000001</h1>
+
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <!--
+      Misma zona de líneas que la captura, precargada desde el snapshot
+      persistido: ocultos lineas[i].*, alta y quitar por HTMX, y el total
+      recalculado por el servidor. Solo guarda si la orden sigue en RECIBIDA.
+    -->
+    <form id="form-orden" class="formulario"
+          th:action="@{/ordenes/{folio}/editar(folio=${folio})}" method="post">
+        <section class="tarjeta">
+            <h2>Líneas</h2>
+            <p class="ayuda">
+                Los cambios se guardan solo si la orden sigue en Recibida. Al
+                guardar, el total se vuelve a calcular en el servidor.
+            </p>
+            <div th:replace="~{fragments/orden :: zonaLineas}"></div>
+        </section>
+
+        <button type="submit" class="primario" id="guardar">Guardar cambios</button>
+        <a class="secundario" th:href="@{/ordenes/{folio}(folio=${folio})}">Volver al detalle</a>
+    </form>
+</main>
+
+</body>
+</html>

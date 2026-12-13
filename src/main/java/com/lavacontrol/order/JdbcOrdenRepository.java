@@ -216,6 +216,70 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.list();
 	}
 
+	@Override
+	public List<LineaPendiente> pendientesDeAutorizacion(int limite) {
+		// Solo órdenes en RECIBIDA: fuera de ese estado la cola no opera
+		// (spec §10) y una orden cancelada no debe exhibir costuras por
+		// autorizar. Más antiguas primero y con tope, sin paginación.
+		return jdbc.sql("""
+				SELECT o.folio, i.linea, c.nombre AS cliente_nombre,
+				       c.telefono AS cliente_telefono, i.descripcion,
+				       i.precio_unitario_centavos AS monto, o.creado_at
+				FROM orden_item i
+				JOIN orden o ON o.id = i.orden_id
+				JOIN cliente c ON c.id = o.cliente_id
+				JOIN servicio s ON s.id = i.servicio_id
+				WHERE i.autorizado_por IS NULL AND s.requiere_autorizacion = 1
+				  AND o.estado = 'RECIBIDA'
+				ORDER BY o.creado_at ASC, o.id ASC, i.linea ASC
+				LIMIT :limite
+				""")
+			.param("limite", limite)
+			.query((rs, fila) -> new LineaPendiente(rs.getString("folio"), rs.getInt("linea"),
+					rs.getString("cliente_nombre"), rs.getString("cliente_telefono"),
+					rs.getString("descripcion"), new Dinero(rs.getLong("monto")),
+					Instant.ofEpochMilli(rs.getLong("creado_at"))))
+			.list();
+	}
+
+	@Override
+	public void borrarItems(long ordenId) {
+		jdbc.sql("DELETE FROM orden_item WHERE orden_id = :ordenId")
+			.param("ordenId", ordenId)
+			.update();
+	}
+
+	@Override
+	public int autorizarLinea(long itemId, long usuarioId) {
+		return jdbc.sql("""
+				UPDATE orden_item SET autorizado_por = :usuario
+				WHERE id = :id AND autorizado_por IS NULL
+				""")
+			.param("id", itemId)
+			.param("usuario", usuarioId)
+			.update();
+	}
+
+	@Override
+	public int actualizarTotales(long ordenId, Dinero subtotal, Dinero iva, Dinero total,
+			Dinero saldo, long actualizadoAt, int versionEsperada) {
+		return jdbc.sql("""
+				UPDATE orden
+				SET subtotal_centavos = :subtotal, iva_centavos = :iva,
+				    total_centavos = :total, saldo_centavos = :saldo,
+				    actualizado_at = :ahora, version = version + 1
+				WHERE id = :id AND version = :version
+				""")
+			.param("id", ordenId)
+			.param("subtotal", subtotal.centavos())
+			.param("iva", iva.centavos())
+			.param("total", total.centavos())
+			.param("saldo", saldo.centavos())
+			.param("ahora", actualizadoAt)
+			.param("version", versionEsperada)
+			.update();
+	}
+
 	private List<OrdenItem> itemsDe(long ordenId) {
 		return jdbc.sql("""
 				SELECT %s FROM orden_item WHERE orden_id = :ordenId ORDER BY linea

@@ -138,9 +138,7 @@ public class OrdenService {
 	 */
 	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas) {
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
-		List<LineaResuelta> resueltas = resolver(lineas);
-		return CalculadoraOrden.calcular(
-				resueltas.stream().map(LineaResuelta::calculable).toList());
+		return calcular(resolver(lineas));
 	}
 
 	private static EstadoOrden parsearEstado(String estado) {
@@ -184,12 +182,10 @@ public class OrdenService {
 		// Resolución del snapshot del catálogo (cargado una sola vez e
 		// indexado por id) + validación de la línea como dato a persistir;
 		// todo antes de tocar la secuencia del folio. Es la misma resolución
-		// que usa la vista previa de la captura.
+		// que usa la vista previa de la captura y la edición.
 		List<LineaResuelta> resueltas = resolver(lineas);
-		List<LineaOrden> calculables = resueltas.stream().map(LineaResuelta::calculable).toList();
-
 		// El servidor calcula: aquí es donde viven las reglas de §7.1.
-		OrdenCalculada calculada = CalculadoraOrden.calcular(calculables);
+		OrdenCalculada calculada = calcular(resueltas);
 
 		Instant ahora = reloj.ahora();
 		int anio = LocalDate.ofInstant(ahora, ZonaNegocio.ZONA).getYear();
@@ -202,19 +198,8 @@ public class OrdenService {
 				actor.id(), 0, textoONulo(notas), List.of());
 		long ordenId = ordenes.insertar(orden);
 
-		for (int i = 0; i < resueltas.size(); i++) {
-			LineaResuelta resuelta = resueltas.get(i);
-			LineaCalculada calculadaLinea = calculada.lineas().get(i);
-			ordenes.insertarItem(new OrdenItem(0, ordenId, i + 1,
-					resuelta.solicitada().servicioId(), resuelta.solicitada().varianteId(),
-					recortar(resuelta.solicitada().descripcion()),
-					resuelta.solicitada().cantidad(),
-					new Peso(resuelta.solicitada().pesoGramos()),
-					calculadaLinea.pesoFacturable(), resuelta.solicitada().cargas(),
-					precioUnitario(resuelta), resuelta.calculable().multiplicador(),
-					calculadaLinea.subtotal(), calculadaLinea.iva(),
-					autorizadoPor(resuelta.servicio(), actor),
-					textoONulo(resuelta.solicitada().observaciones())));
+		for (OrdenItem item : aItems(ordenId, resueltas, calculada, actor, Map.of())) {
+			ordenes.insertarItem(item);
 		}
 
 		auditoria.registrar(ENTIDAD, folio, "ORDEN_CREADA", actor.id(), null, mapaOrden(orden));
@@ -267,6 +252,167 @@ public class OrdenService {
 		return ordenes.porFolio(limpio).orElseThrow();
 	}
 
+	/**
+	 * Edita las líneas de una orden (spec §14): solo operador o administrador
+	 * y solo mientras esté en {@code RECIBIDA}; en cualquier otro estado se
+	 * rechaza como regla (422). Usa la misma resolución y el mismo cálculo que
+	 * el alta —incluida la regla de venta y el cliente activo—, reemplaza los
+	 * ítems completos en la misma transacción y actualiza totales con bloqueo
+	 * optimista. Folio, cliente y estado no cambian.
+	 *
+	 * <p>Las líneas cuyo servicio requiere autorización vuelven a quedar con
+	 * {@code autorizado_por = NULL} y las demás se firman con el actor
+	 * (ADR-051): una nota corregida se vuelve a pasar por la cola (§10).</p>
+	 *
+	 * @return la orden ya actualizada
+	 * @throws ConflictoException si la versión cambió entre leer y escribir
+	 *                            (HTTP 409)
+	 */
+	@Transactional
+	public Orden editar(String folio, List<LineaSolicitada> lineas, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "editar órdenes");
+		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
+		Orden orden = ordenes.porFolio(recortar(folio))
+			.orElseThrow(() -> new NoEncontradoException("Orden no encontrada."));
+		if (orden.estado() != EstadoOrden.RECIBIDA) {
+			throw new ReglaNegocioException("Solo se editan órdenes en estado RECIBIDA: la orden "
+					+ orden.folio() + " está en " + orden.estado().name() + ".");
+		}
+		if (!clientes.porId(orden.clienteId()).activo()) {
+			throw new ReglaNegocioException(
+					"El cliente está desactivado: la orden no se puede editar.");
+		}
+
+		List<LineaResuelta> resueltas = resolver(lineas);
+		OrdenCalculada calculada = calcular(resueltas);
+
+		// Procedencia de las firmas: con la versión previa, las líneas que no
+		// cambian conservan su autorizado_por (ADR-051).
+		Map<Integer, OrdenItem> previos = new LinkedHashMap<>();
+		for (OrdenItem previo : orden.items()) {
+			previos.put(previo.linea(), previo);
+		}
+		Map<String, Object> antes = mapaEdicion(orden.subtotal(), orden.iva(), orden.total(),
+				orden.saldo(), orden.items());
+
+		// Los ítems se reemplazan completos; si algo falla después, todo se
+		// revoca en la misma transacción (los ítems viejos vuelven).
+		ordenes.borrarItems(orden.id());
+		List<OrdenItem> nuevos = aItems(orden.id(), resueltas, calculada, actor, previos);
+		for (OrdenItem item : nuevos) {
+			ordenes.insertarItem(item);
+		}
+
+		int filas = ordenes.actualizarTotales(orden.id(), calculada.subtotal(),
+				calculada.iva(), calculada.total(), calculada.total(),
+				reloj.ahora().toEpochMilli(), orden.version());
+		if (filas != 1) {
+			throw new ConflictoException(
+					"La orden cambió mientras se actualizaba: vuelva a intentarlo.");
+		}
+
+		Map<String, Object> despues = mapaEdicion(calculada.subtotal(), calculada.iva(),
+				calculada.total(), calculada.total(), nuevos);
+		auditoria.registrar(ENTIDAD, orden.folio(), "ORDEN_EDITADA", actor.id(), antes, despues);
+
+		return ordenes.porFolio(orden.folio()).orElseThrow();
+	}
+
+	// --------------------------------------- cola de autorizaciones (§10)
+
+	/** Filas máximas de la cola: lista sin paginación, más antiguas primero. */
+	private static final int LIMITE_PENDIENTES = 100;
+
+	/**
+	 * Líneas de costura pendientes de autorización, de más antigua a más
+	 * reciente (spec §10, UX §5.6), de órdenes todavía en {@code RECIBIDA} y
+	 * con tope de {@value #LIMITE_PENDIENTES}. Solo administrador: la cola
+	 * también está protegida por el filtro de {@code SecurityConfig}.
+	 */
+	public List<LineaPendiente> pendientesDeAutorizacion(Usuario actor) {
+		exigirAdministrador(actor, "ver la cola de autorizaciones");
+		return ordenes.pendientesDeAutorizacion(LIMITE_PENDIENTES);
+	}
+
+	/**
+	 * Autoriza una línea de costura (spec §10): solo administrador y solo en
+	 * una orden {@code RECIBIDA}. Se identifica por folio y número de línea
+	 * —nunca se expone el id interno—; firma la línea con el actor y el monto
+	 * no cambia, constancia que deja {@code COSTURA_AUTORIZADA}.
+	 */
+	@Transactional
+	public void autorizarCostura(String folio, int linea, Usuario actor) {
+		exigirAdministrador(actor, "autorizar costuras");
+		Orden orden = ordenPorFolio(folio);
+		OrdenItem item = itemPendiente(orden, linea);
+		exigirColaOperable(orden);
+
+		int filas = ordenes.autorizarLinea(item.id(), actor.id());
+		if (filas != 1) {
+			throw new ConflictoException(
+					"La línea cambió mientras se actualizaba: vuelva a intentarlo.");
+		}
+		auditoria.registrar(ENTIDAD, orden.folio(), "COSTURA_AUTORIZADA", actor.id(),
+				mapaCostura(item), mapaCostura(item));
+	}
+
+	/**
+	 * Rechaza una línea de costura (spec §10): solo administrador, motivo
+	 * obligatorio y orden {@code RECIBIDA}. La línea <strong>no</strong> se
+	 * borra ni se firma: sigue pendiente hasta que la operadora la corrija
+	 * editando la orden; el motivo vive en {@code COSTURA_RECHAZADA} (en esta
+	 * fase no hay columna para él).
+	 */
+	@Transactional
+	public void rechazarCostura(String folio, int linea, String motivo, Usuario actor) {
+		exigirAdministrador(actor, "rechazar costuras");
+		Orden orden = ordenPorFolio(folio);
+		OrdenItem item = itemPendiente(orden, linea);
+		exigirColaOperable(orden);
+		String limpio = recortar(motivo);
+		if (limpio.isEmpty()) {
+			throw new ReglaNegocioException("El rechazo requiere un motivo.");
+		}
+
+		Map<String, Object> despues = new LinkedHashMap<>(mapaCostura(item));
+		despues.put("motivo", limpio);
+		auditoria.registrar(ENTIDAD, orden.folio(), "COSTURA_RECHAZADA", actor.id(),
+				mapaCostura(item), despues);
+	}
+
+	private Orden ordenPorFolio(String folio) {
+		return ordenes.porFolio(recortar(folio))
+			.orElseThrow(() -> new NoEncontradoException("Orden no encontrada."));
+	}
+
+	/** La línea por su número dentro de la orden, todavía pendiente. */
+	private static OrdenItem itemPendiente(Orden orden, int linea) {
+		OrdenItem item = orden.items().stream()
+			.filter(candidata -> candidata.linea() == linea)
+			.findFirst()
+			.orElseThrow(() -> new NoEncontradoException("Línea no encontrada."));
+		if (item.autorizadoPor() != null) {
+			throw new ReglaNegocioException("La línea ya no está pendiente de autorización.");
+		}
+		return item;
+	}
+
+	/** La cola solo opera antes de que la orden salga de RECIBIDA (§10). */
+	private static void exigirColaOperable(Orden orden) {
+		if (orden.estado() != EstadoOrden.RECIBIDA) {
+			throw new ReglaNegocioException(
+					"La cola de autorizaciones solo opera sobre órdenes en RECIBIDA: la orden "
+							+ orden.folio() + " está en " + orden.estado().name() + ".");
+		}
+	}
+
+	private static void exigirAdministrador(Usuario actor, String accion) {
+		Objects.requireNonNull(actor, "el actor no puede ser nulo");
+		if (actor.rol() != Rol.ADMINISTRADOR) {
+			throw new AccesoDenegadoException("Solo el administrador puede " + accion + ".");
+		}
+	}
+
 	// ------------------------------------------------------------ validación
 
 	/**
@@ -309,6 +455,58 @@ public class OrdenService {
 							new Peso(solicitada.pesoGramos()), solicitada.montoCentavos())));
 		}
 		return resueltas;
+	}
+
+	/** El cálculo puro de las líneas ya resueltas (spec §7.1). */
+	private static OrdenCalculada calcular(List<LineaResuelta> resueltas) {
+		return CalculadoraOrden.calcular(
+				resueltas.stream().map(LineaResuelta::calculable).toList());
+	}
+
+	/**
+	 * Los ítems listos para insertar: snapshot de la línea, subtotal e IVA
+	 * calculados y firma de autorización. Es el mismo camino para el alta —
+	 * sin versión previa ({@code previos} vacío)— y para la edición.
+	 */
+	private static List<OrdenItem> aItems(long ordenId, List<LineaResuelta> resueltas,
+			OrdenCalculada calculada, Usuario actor, Map<Integer, OrdenItem> previos) {
+		List<OrdenItem> items = new ArrayList<>(resueltas.size());
+		for (int i = 0; i < resueltas.size(); i++) {
+			LineaResuelta resuelta = resueltas.get(i);
+			LineaCalculada calculadaLinea = calculada.lineas().get(i);
+			items.add(new OrdenItem(0, ordenId, i + 1,
+					resuelta.solicitada().servicioId(), resuelta.solicitada().varianteId(),
+					recortar(resuelta.solicitada().descripcion()),
+					resuelta.solicitada().cantidad(),
+					new Peso(resuelta.solicitada().pesoGramos()),
+					calculadaLinea.pesoFacturable(), resuelta.solicitada().cargas(),
+					precioUnitario(resuelta), resuelta.calculable().multiplicador(),
+					calculadaLinea.subtotal(), calculadaLinea.iva(),
+					autorizadoPor(resuelta, previos.get(i + 1), actor),
+					textoONulo(resuelta.solicitada().observaciones())));
+		}
+		return items;
+	}
+
+	/**
+	 * Firma de autorización de la línea (ADR-051 y procedencia, subcorte 3B):
+	 * las líneas que requieren autorización <strong>siempre</strong> vuelven a
+	 * {@code NULL} —vuelven a la cola—; las demás conservan su
+	 * {@code autorizado_por} original cuando la línea coincide en posición,
+	 * servicio y variante con la versión previa, y las nuevas se firman con
+	 * quien crea o edita.
+	 */
+	private static Long autorizadoPor(LineaResuelta resuelta, OrdenItem previo,
+			Usuario actor) {
+		if (resuelta.servicio().requiereAutorizacion()) {
+			return null;
+		}
+		if (previo != null
+				&& previo.servicioId() == resuelta.solicitada().servicioId()
+				&& Objects.equals(previo.varianteId(), resuelta.solicitada().varianteId())) {
+			return previo.autorizadoPor();
+		}
+		return actor.id();
 	}
 
 	/**
@@ -360,16 +558,6 @@ public class OrdenService {
 		return new Dinero(resuelta.calculable().variante().precioCentavos());
 	}
 
-	/**
-	 * {@code autorizado_por} (spec §10 y ADR-051): solo las líneas cuyo
-	 * servicio requiere autorización quedan en {@code NULL}; las demás quedan
-	 * firmadas por el actor que creó la orden. Así la guarda de
-	 * {@code EN_PROCESO} no depende de cambios futuros del catálogo.
-	 */
-	private static Long autorizadoPor(Servicio servicio, Usuario actor) {
-		return servicio.requiereAutorizacion() ? null : actor.id();
-	}
-
 	private static Map<String, Object> mapaOrden(Orden orden) {
 		Map<String, Object> datos = new LinkedHashMap<>();
 		datos.put("folio", orden.folio());
@@ -379,6 +567,44 @@ public class OrdenService {
 		datos.put("iva_centavos", orden.iva().centavos());
 		datos.put("total_centavos", orden.total().centavos());
 		datos.put("saldo_centavos", orden.saldo().centavos());
+		return datos;
+	}
+
+	/**
+	 * Antes/después de {@code ORDEN_EDITADA} (spec §13): los totales y un
+	 * resumen por línea —posición, servicio, variante, cantidad, peso, monto
+	 * persistido, subtotal y firma— para poder comparar qué cambió.
+	 */
+	private static Map<String, Object> mapaEdicion(Dinero subtotal, Dinero iva, Dinero total,
+			Dinero saldo, List<OrdenItem> items) {
+		Map<String, Object> datos = new LinkedHashMap<>();
+		datos.put("subtotal_centavos", subtotal.centavos());
+		datos.put("iva_centavos", iva.centavos());
+		datos.put("total_centavos", total.centavos());
+		datos.put("saldo_centavos", saldo.centavos());
+		List<Map<String, Object>> lineas = new ArrayList<>(items.size());
+		for (OrdenItem item : items) {
+			Map<String, Object> linea = new LinkedHashMap<>();
+			linea.put("linea", item.linea());
+			linea.put("servicio_id", item.servicioId());
+			linea.put("variante_id", item.varianteId());
+			linea.put("cantidad", item.cantidad());
+			linea.put("peso_gramos", item.peso().gramos());
+			linea.put("monto_centavos", item.precioUnitario().centavos());
+			linea.put("subtotal_centavos", item.subtotal().centavos());
+			linea.put("autorizado_por", item.autorizadoPor());
+			lineas.add(linea);
+		}
+		datos.put("lineas", lineas);
+		return datos;
+	}
+
+	/** El resumen de la línea de costura para antes/después (spec §10). */
+	private static Map<String, Object> mapaCostura(OrdenItem item) {
+		Map<String, Object> datos = new LinkedHashMap<>();
+		datos.put("linea", item.linea());
+		datos.put("descripcion", item.descripcion());
+		datos.put("monto_centavos", item.precioUnitario().centavos());
 		return datos;
 	}
 

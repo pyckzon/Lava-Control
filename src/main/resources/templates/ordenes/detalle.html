@@ -78,6 +78,13 @@
                     th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a EN_PROCESO</button>
         </form>
 
+        <!-- Enlace de edición solo mientras la orden esté en RECIBIDA (§14). -->
+        <p>
+            <a class="secundario"
+               th:if="${orden.estado().name() == 'RECIBIDA'}"
+               th:href="@{/ordenes/{folio}/editar(folio=${orden.folio()})}">Editar líneas</a>
+        </p>
+
         <form class="formulario-en-linea"
               th:if="${orden.estado().name() == 'EN_PROCESO' and !costuraPendiente}"
               th:action="@{/ordenes/{folio}/lista(folio=${orden.folio()})}" method="post">
