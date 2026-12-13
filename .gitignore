@@ -43,6 +43,10 @@ out/
 lava-control.db*
 tickets/
 logs/
+# Referencias locales con datos reales (fotos de notas): nunca commitear
+/nota*.jpg
+/nota*.jpeg
+/nota*.png
 jpackage-input/
 # Binarios de empaquetado: WinSW se obtiene una vez y se deja aquí, sin commitear
 packaging/winsw/*.exe
