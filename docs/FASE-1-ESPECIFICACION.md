@@ -54,8 +54,11 @@ Reglas de dependencia (ArchUnit):
 - `shared` no depende de ningún otro módulo de negocio.
 - `audit` depende solo de `shared`.
 - `customer` y `catalog` dependen de `shared` y `audit`.
-- `ticket` depende de `shared`; **no** depende de `order` (recibe un
-  `TicketDoc` ya construido).
+- `ticket` depende de `shared` y `audit` —ADR-053; `audit` solo depende de
+  `shared`, así que no hay ciclo—; **no** depende de `order` (recibe un
+  `TicketDoc` ya construido y pide el folio por `TicketDocuments`,
+  implementado en `order`). Estas reglas las verifica `ArquitecturaModulosTest`
+  con ArchUnit.
 - `order` depende de `shared`, `audit`, `customer`, `catalog`, `ticket` e
   `identity` (solo para el actor).
 - `identity` depende de `shared` y `audit`.
