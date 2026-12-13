@@ -11,6 +11,7 @@
 - Windows 11, una sola PC, sin internet durante la operación.
 - Carpeta con la app-image de `jpackage` y el servicio WinSW 2.14.2.
 - Usuario estándar para operar; Administrador solo para instalar el servicio.
+- Rollo térmico de **80 mm** (48 columnas); el papel se cambia sin reiniciar el servicio.
 
 ### Layout esperado
 

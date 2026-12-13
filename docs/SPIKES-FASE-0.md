@@ -28,7 +28,7 @@ Decisión asociada: ADR-031 (loopback).
 
 ---
 
-## 2. Impresión térmica 58 mm — investigado, pendiente impresora física
+## 2. Impresión térmica 80 mm — investigado, pendiente impresora física
 
 ### Librerías
 
@@ -66,15 +66,18 @@ TicketDoc (modelo neutral)
 
 ### Riesgos abiertos
 
-- Ancho real: Font A ≈ 32 columnas, Font B ≈ 42. Confirmar con el modelo.
-- Charset: fijar `CP850_Multilingual`; evitar `€`, `•` y comillas curvas.
+- Ancho fijado por ADR-050: 80 mm, **48 columnas** Font A (64 en Font B).
+  Falta confirmar el modelo concreto.
+- Charset: fijar `CP858_Euro` (tabla 19), con CP850 de respaldo; evitar
+  comillas curvas, guion largo, elipsis y viñetas.
 - `PrinterOutputStream` imprime en otro hilo y por defecto **solo registra**
   las excepciones: configurar `setUncaughtException` y usar la cola
   `ticket_impresion.estado` (ADR-006) con un solo intento en vuelo.
 - Reimpresión auditada; nunca reintento ciego (evita duplicados).
 
-**Pendiente:** probar con la impresora física del dueño (modelo aún no
-definido) y fijar el ancho/charset definitivos.
+**Pendiente:** probar con la impresora física del dueño (modelo por confirmar)
+y validar el driver y la tabla CP858. El ancho ya está decidido: 80 mm y 48
+columnas (ADR-050).
 
 ---
 

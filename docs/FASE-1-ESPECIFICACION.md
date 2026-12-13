@@ -701,7 +701,15 @@ Reglas:
 
 ### 11.2 Formato
 
-- 58 mm, **32 caracteres** por línea, monoespaciado.
+- **80 mm, 48 caracteres** por línea (Font A, 12×24; 72 mm imprimibles),
+  monoespaciado. El ancho y las columnas son configuración (`lava.print`), no
+  constantes del código: las 32 columnas eran el supuesto de 58 mm y ya no
+  aplican (ADR-050). Font B (64 columnas) existe pero no se usa por defecto.
+- Ancho de las líneas de servicio: descripción hasta 29 caracteres, cantidad
+  8 a la derecha, importe 9 a la derecha, separados por un espacio; las líneas
+  sin cantidad dejan 38 para la descripción. La copia `CANASTA` imprime el
+  folio a doble ancho y doble alto (24 columnas efectivas) para leerlo a
+  distancia.
 - Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Calle Ejemplo #000`,
   teléfono `000 000 0000`, lema `"Nosotros lo hacemos por ti"`.
 - Importes alineados a la derecha; descripciones truncadas con `...` (tres
@@ -735,9 +743,17 @@ lava:
   print:
     mode: ${LAVA_PRINT_MODE:pdf}          # pdf | escpos | fake
     output-dir: ${LAVA_TICKET_OUTPUT_DIR:./tickets}
+    paper-width-mm: ${LAVA_PAPER_WIDTH_MM:80}
+    columns: ${LAVA_TICKET_COLUMNS:48}    # Font A a 80 mm; 64 = Font B
 ```
 
-- PDF: un archivo por copia, `LAV-2026-000001-CLIENTE.pdf`, en `output-dir`.
+- `columns` gobierna el truncado y la alineación: el renderizador no debe
+  asumir 32 ni 48 en el código. Con `48` (valor por defecto) la descripción
+  admite 29 caracteres y el importe se alinea a la derecha; con `64` se
+  recalcula el ancho disponible.
+- PDF: un archivo por copia, `LAV-2026-000001-CLIENTE.pdf`, en `output-dir`;
+  página de 80 mm de ancho y alto variable, con la misma retícula de 48
+  columnas que la impresora, para que la vista previa coincida con el papel.
 - El adaptador falso captura los documentos en memoria para pruebas.
 
 ### 11.4 Cola e idempotencia
@@ -1025,7 +1041,8 @@ cuando la impresora esté validada.
 
 - El adaptador falso recibe exactamente tres documentos por orden.
 - PDF: se generan tres archivos con el folio y la copia en el nombre.
-- Golden de texto: 32 columnas, acentos y ñ correctos.
+- Golden de texto: 48 columnas, acentos y ñ correctos; una descripción que
+  excede el ancho se trunca con `...` sin desalinear el importe.
 - Fallo de impresora → `FALLIDO`, sin duplicar; reimpresión auditada.
 - Fila `EN_PROCESO` huérfana (proceso muerto) se recupera como `FALLIDO` al
   arrancar y ofrece reimpresión; nunca queda marcada como impresa sin papel.

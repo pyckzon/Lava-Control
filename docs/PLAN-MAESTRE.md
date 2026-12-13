@@ -30,7 +30,7 @@
 | Sueldos | **Sueldo semanal solo para Operadora 1 y Operadora 2**; la planchadora solo cobra planchado por pieza |
 | Moneda | MXN |
 | Impuestos | IVA 16% incluido en precios; ticket simple, sin CFDI; facturación ocasional desde la app del SAT |
-| Impresora | Térmica 58 mm **USB** (ESC/POS); modelo por definir |
+| Impresora | Térmica **80 mm** (ESC/POS, 48 columnas); modelo por confirmar (Epson TM-T20IVL-002 en evaluación) |
 | Promoción | Miércoles: $18/kg en lavado de ropa, solo con pago total anticipado en efectivo o transferencia |
 | Domicilio | Calculado por distancia (km de Google Maps); factor 4, 8 km/l, $24/l y **35% de mantenimiento**; sin zonas; **mínimo de cobro $30** |
 | Tarjetas | Se registran gastos con **tarjeta de crédito/débito** y **pagos a la tarjeta**; la utilidad neta se calcula aparte del flujo de efectivo |
@@ -70,7 +70,7 @@ Incluido:
 - Catálogo de servicios, variantes y precios administrable, con historial de cambios.
 - Promoción de miércoles y calculadora de domicilio por kilómetros.
 - Captura de orden con cálculo automático.
-- Ticket térmico de 58 mm, tres copias.
+- Ticket térmico de 80 mm, tres copias.
 - Pagos de clientes: efectivo, tarjeta y transferencia; anticipo y saldo.
 - Entrega de órdenes.
 - Pagos a proveedores con recibo firmado cuando son en efectivo.
@@ -410,7 +410,11 @@ Reglas:
 
 ### 5.8 Tickets e impresión
 
-- Formato térmico 58 mm, aproximadamente 32 caracteres por línea. El modelo de impresora aún no está definido; el diseño debe ser configurable y probarse con la impresora real en Fase 0.
+- Formato térmico **80 mm, 48 caracteres por línea** (Font A, 12×24, 72 mm
+  imprimibles; ADR-050). El ancho y las columnas viven en configuración, no en
+  el código: las 32 columnas eran el supuesto de 58 mm y ya no aplican. Font B
+  (64 columnas) existe pero no se usa por defecto. El modelo de impresora sigue
+  por confirmar; el diseño debe probarse con la impresora real.
 - Encabezado fijo:
   - **Limpio & Liso Lavandería**
   - Calle Ejemplo #000
@@ -426,7 +430,7 @@ Reglas:
 - La reimpresión se marca "REIMPRESIÓN N.º X" y se audita; **no genera nuevo cobro ni nueva orden**.
 - No hay confirmación física fiable por USB: se considera impreso cuando el trabajo fue aceptado por la cola; el personal verifica el papel. La contingencia es reimprimir.
 - El folio es único y aparece en las tres copias. El número de orden es la clave de búsqueda y entrega.
-- **Recibo de pago a proveedor (efectivo):** mismo formato de 58 mm, con encabezado, fecha, beneficiario, concepto, monto en número y letra, y espacio para **nombre y firma del proveedor**. Se imprime al registrar el gasto y se conserva como comprobante.
+- **Recibo de pago a proveedor (efectivo):** mismo formato de 80 mm, con encabezado, fecha, beneficiario, concepto, monto en número y letra, y espacio para **nombre y firma del proveedor**. Se imprime al registrar el gasto y se conserva como comprobante.
 
 ### 5.9 Folios y numeración
 
@@ -835,6 +839,7 @@ Plan por fases:
 | ADR-047 | El cliente lo pueden crear y editar Operador y Administrador, **también en línea desde la captura de la orden**, con persistencia inmediata y aviso si el teléfono ya existe | Aprobada; ver especificación §5.5 y §14 | En el mostrador, salir de la nota para dar de alta un cliente hace perder la captura; un cliente sin órdenes es inofensivo y un teléfono compartido no debe bloquear la venta |
 | ADR-048 | Las columnas de búsqueda derivadas (`nombre_normalizado`) las calcula **siempre la aplicación**; una migración **Java** (`V6`) las recalcula una vez, porque `lower()` de SQLite no quita acentos. La búsqueda compara con `instr()` (literal), no con `LIKE`, para que `%` y `_` no actúen como comodines | Aprobada; ver especificación §5.5 | El backfill de `V5` con `lower()` dejaba "María" como "maría" y la búsqueda sin acentos no la encontraba; un `LIKE` sin escapar convertía un `%` tecleado en el mostrador en un listado arbitrario de clientes |
 | ADR-049 | Planchado se cobra por **tramos de unidades** (1–12), no por pieza suelta: Normal = 1 unidad y Grande = 2; la tabla puede ser **no monótona** (10 = $120, 11 = $135, 12 = $120). El tramo se calcula por **orden** sobre las unidades del servicio. La pieza extra-grande pasa a un servicio aparte, **Planchado especial** ($60 al cliente / $30 interno), que **no** cuenta para el tramo. La comisión es lineal por unidad ($5) y no se prorratea con el descuento | Aprobada; ver especificación §5.6 y §7.1 | El dueño cobra por volumen —media docena y docena más baratas— pero paga el planchado lineal por pieza; separar el especial evita que una prenda difícil se mezcle con el descuento por cantidad |
+| ADR-050 | El ticket térmico pasa a **80 mm y 48 columnas** (Font A, 12×24, 72 mm imprimibles); el ancho y las columnas viven en configuración y el renderizador trunca según ese valor. Se conservan CP858, el truncado con `...` y las tres copias; el esquema no cambia | Aprobada por el dueño el 2026-12-12; ver especificación §11.2 | La impresora que se evalúa (Epson TM-T20IVL) es de 80 mm; el ticket de 58 mm con 32 columnas quedaba apretado en el mostrador y el ancho mayor permite descripciones completas y el folio grande de la copia de canasta. El modelo y la interfaz siguen por confirmar |
 
 ### 7.3 Estructura de paquetes
 
@@ -867,7 +872,7 @@ Cada módulo: `domain` (modelo/reglas), `application` (casos de uso), `infrastru
         │ localhost
 [Spring Boot + Thymeleaf] ── [SQLite WAL] ── [backups/ + disco externo]
         │
-        ├── [Cola de impresión] ── [Impresora 58 mm USB]
+        ├── [Cola de impresión] ── [Impresora 80 mm USB]
         └── [Tarea programada] ── [VACUUM INTO] ── [respaldo local]
 
 Fase posterior (no v1):
@@ -995,7 +1000,7 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 | Integridad | Transacciones ACID; folios únicos; auditoría append-only; reversos |
 | Seguridad | RBAC; hash de contraseñas; CSRF; sesión ≤ 30 min; sin secretos en repo; respaldos cifrados |
 | Auditabilidad | 100% de movimientos de dinero y estados con actor, hora y antes/después |
-| Usabilidad | Flujos en español; teclado; ticket 58 mm legible |
+| Usabilidad | Flujos en español; teclado; ticket 80 mm legible |
 | Mantenibilidad | Módulos con dependencias verificadas por ArchUnit; cobertura ≥ 80% en dominio/dinero |
 | Portabilidad | Windows 11 principal; Java multi-plataforma; sin dependencia de Docker |
 
@@ -1014,7 +1019,7 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 - [x] Actualizar los agentes (`developer`, `researcher`, `devops`) al stack real (SQLite/JDBC, sin JPA/PostgreSQL/Kafka; Windows offline, sin Docker).
 - [x] Actualizar `AGENTS.md` y `README.md` con comandos reales.
 - [x] Restringir el servidor a `127.0.0.1` (ADR-031).
-- [ ] Spike de impresora 58 mm, **impresora PDF simulada** y spike de respaldo/restauración.
+- [ ] Spike de impresora 80 mm, **impresora PDF simulada** y spike de respaldo/restauración.
 - [ ] Spike de instalación **offline** como servicio de Windows, sin internet.
 - [x] Definir migraciones y esquema inicial vacío.
 
@@ -1159,7 +1164,7 @@ Windows 11 exige oficialmente TPM 2.0, Secure Boot y CPU de 8.ª generación o s
 | Pérdida de datos por fallo de SSD/corte de luz | Crítica | Respaldo diario, WAL + `synchronous=FULL`, UPS, recaptura, restauración probada |
 | Permisos excesivos o cuentas compartidas | Crítica | RBAC, cuentas individuales, autorizaciones, sesión con timeout |
 | Backup nunca restaurado | Alta | Prueba mensual, hash, integrity check, estado visible |
-| Impresora 58 mm sin confirmación física | Alta | Cola reintentable, reimpresión marcada, contingencia, prueba con modelo real |
+| Impresora 80 mm sin confirmación física | Alta | Cola reintentable, reimpresión marcada, contingencia, prueba con modelo real |
 | Comisión pagada dos veces o mal repartida | Alta | Regla fija, suma de piezas = cantidad de la línea, lote auditado, autorización |
 | Cancelación sin aprobación o devolución mal cuadrada | Alta | Flujo de aprobación del administrador, motivo obligatorio, reverso auditado |
 | Ropa no reclamada | Media | Se guarda 1 mes y luego se dona; registrar fecha y destino al cancelar |
@@ -1279,7 +1284,7 @@ Después de la aprobación:
 | Domicilio | Costo variable según distancia | Zonas de domicilio, ADR-014 (sustituido el 2026-12-06 por calculadora por km) |
 | Secado | Se cobra por kilo | Servicio `POR_KG` |
 | Ticket | Limpio & Liso Lavandería, Calle Ejemplo #000, Tel. 000 000 0000, "Nosotros lo hacemos por ti" | Encabezado del ticket |
-| Impresora | Modelo aún no definido | Spike en Fase 0; formato 58 mm genérico |
+| Impresora | Modelo por confirmar (Epson TM-T20IVL-002 en evaluación); ancho fijado en 80 mm y 48 columnas | Spike de driver y papel; ADR-050 |
 | IVA / CFDI | IVA incluido, sin CFDI; facturación ocasional desde la app del SAT | Sin módulo fiscal |
 
 **2026-12-06**

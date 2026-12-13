@@ -31,7 +31,7 @@
 | **Administrador** | Dueño o encargado | Oficina/mostrador, configura el negocio | Catálogo, precios, usuarios, autorización de costura, auditoría, soporte | Ninguna restricción de negocio, pero no borra movimientos financieros |
 | **Soporte** | Técnico ocasional | Diagnóstico de PC, impresora, respaldo | Versión, estado de base, estado de impresora, logs sin PII | Precios, pagos, saldos, comisiones, datos de clientes, dinero |
 
-**Restricciones del entorno:** una sola PC Windows 11, sin internet, impresora térmica 58 mm USB, navegador en localhost, posible corte de luz. La interfaz debe ser operable sin ratón y recuperable tras apagón.
+**Restricciones del entorno:** una sola PC Windows 11, sin internet, impresora térmica 80 mm USB (48 columnas), navegador en localhost, posible corte de luz. La interfaz debe ser operable sin ratón y recuperable tras apagón.
 
 ---
 
@@ -381,9 +381,9 @@ capturadas no se pierden. El alta queda auditada con el usuario que la hizo.
 - "El folio aparece en las tres copias del ticket: cliente, control interno y canasta."
 - "Cada cambio de precio queda registrado con el valor anterior y el nuevo."
 
-### Leyendas del ticket (58 mm, 32 columnas)
+### Leyendas del ticket (80 mm, 48 columnas)
 - Encabezado: nombre del negocio, dirección, teléfono, lema.
-- Copia CLIENTE: folio, fecha, cliente, servicios con precio, subtotal, total, IVA incluido, leyenda para recoger.
+- Copia CLIENTE: folio, fecha, cliente, servicios con precio, total, IVA incluido, leyenda para recoger.
 - Copia CONTROL: lo mismo + operador, hora, estado, notas internas y detalle de planchado.
 - Copia CANASTA: folio grande, cliente, servicios sin precios, observaciones de lavado, fecha estimada, casilla de entrega.
 - Nunca aparece en el ticket: ID interno de base, usuario de sistema, contraseña, costo del negocio, margen, comisión, CFDI, código de barras ni logo.
@@ -437,7 +437,7 @@ capturadas no se pierden. El alta queda auditada con el usuario que la hizo.
 
 ---
 
-## 10. Ticket de 58 mm (32 columnas)
+## 10. Ticket de 80 mm (48 columnas)
 
 ### Jerarquía visual por línea
 ```
@@ -446,17 +446,17 @@ Lavanderia
 Calle Ejemplo #000
 Tel. 000 000 0000
 Nosotros lo hacemos por ti
---------------------------------
+------------------------------------------------
 FOLIO: LAV-2026-000001
 Fecha: 08/12/2026 09:12
 Cliente: Maria Lopez Garcia
---------------------------------
-1 Lavado de ropa     6.2 kg   $124.00
-2 Planchado normal   x 2        $30.00
---------------------------------
-IVA incluido 16%: $17.10 (info)
-TOTAL .................... $154.00
---------------------------------
+------------------------------------------------
+1 Lavado de ropa                6.2 kg   $124.00
+2 Planchado normal              2 pzas    $30.00
+------------------------------------------------
+IVA incluido 16%: $21.24 (informativo)
+TOTAL                                    $154.00
+------------------------------------------------
 Gracias por preferirnos.
 Recoja su ropa presentando este ticket.
 ```
@@ -464,7 +464,7 @@ Recoja su ropa presentando este ticket.
 ### Qué se destaca en cada copia
 | Copia | Qué destaca |
 |---|---|
-| **CLIENTE** | Precios, subtotal, total, folio grande, leyenda de recolección. Es la que se entrega al cliente. |
+| **CLIENTE** | Precios, total, folio grande, leyenda de recolección. Es la que se entrega al cliente. |
 | **CONTROL** | Todo lo del cliente + operador, hora, estado, notas internas, detalle de planchado (piezas normal/grande/extra-grande) para control de comisión futura. |
 | **CANASTA** | Folio muy grande, cliente, servicios **sin precios**, observaciones de lavado, fecha estimada, casilla de marca de entrega. Va con la ropa. |
 
@@ -497,12 +497,12 @@ ID interno de base, timestamps de auditoría, hash, nombres de tablas, costos de
 2. **Folio como único identificador visible** al usuario; ningún ID interno, timestamp ni nombre de tabla se expone en pantalla ni ticket.
 3. **Confirmaciones solo para acciones destructivas** (cancelar, desactivar usuario, rechazar costura); guardar y cambiar de estado no requieren confirmación.
 4. **Teclado primero con atajos F3/F10/F12/Esc** y foco visible en todo el ciclo, dado el uso con guantes y sin ratón confiable.
-5. **Ticket 58 mm con tres copias diferenciadas** (cliente con precios, control con detalle interno, canasta sin precios), nunca con costo de negocio ni comisión.
+5. **Ticket 80 mm (48 columnas) con tres copias diferenciadas** (cliente con precios, control con detalle interno, canasta sin precios), nunca con costo de negocio ni comisión.
 
 **Ambigüedades que debe resolver el Architect:**
 
 - En Fase 1 las columnas `anticipo_centavos`, `saldo_centavos`, `ahorro_promocion_centavos` y `domicilio_centavos` existen con valor 0. **¿Se muestran en pantalla como "solo lectura informativa" ($0.00) o se ocultan hasta Fase 2?** Mostrarlas podría confundir; ocultarlas deja la UI vacía de campos que el copy deck menciona.
 - **Estado ENTREGADA:** la guarda `saldo = 0` la hace inalcanzable hasta Fase 2. **¿Se muestra el botón deshabilitado en el detalle o se omite por completo en Fase 1?**
 - **Costura sin autorizar:** **¿qué acciones permite el operador sobre la orden mientras exista una línea sin autorizar?** Puede guardar en RECIBIDA, pero ¿puede editar otras líneas, imprimir vista previa o buscar cliente?
-- **Modelo de impresora 58 mm:** pendiente (Fase 0 spike). El diseño ASCII asume 32 columnas y CP850/WinAnsi; **¿se necesita ajustar el ancho o el juego de caracteres una vez definida la impresora?**
+- **Modelo de impresora:** resuelto el ancho (**80 mm, 48 columnas**, ADR-050); el modelo y la interfaz siguen por confirmar. El diseño ASCII asume 48 columnas y CP858, y el ancho es configuración, no una constante.
 - **Último administrador:** no se puede desactivar ni cambiar de rol. **¿qué se muestra en pantalla de usuarios cuando solo queda un admin y se intenta desactivarlo?** (Mensaje de permiso denegado con explicación.)
