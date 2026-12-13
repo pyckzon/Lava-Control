@@ -8,13 +8,15 @@ import java.util.List;
 /**
  * Formulario de la tabla de tramos de un servicio (ADR-049). Es una clase con
  * setters (no un {@code record}) para que Spring repinte lo capturado cuando
- * hay errores de validación; los precios viajan como texto y los valida
- * {@link TramoService}, que es quien los guarda.
+ * hay errores de validación: los precios llegan <strong>en pesos</strong> tal
+ * como los escribió el administrador y los convierte a centavos
+ * {@link CapturaPesos} antes de que los valide y los guarde
+ * {@link TramoService}.
  */
 public class FormularioTramos {
 
 	private Long servicioId;
-	/** Precios en centavos, en orden de la tabla (índice 0 = tramo de 1 unidad). */
+	/** Precios en pesos, en orden de la tabla (índice 0 = tramo de 1 unidad). */
 	private List<String> precios = new ArrayList<>();
 
 	/**

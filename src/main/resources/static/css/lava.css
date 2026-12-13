@@ -437,6 +437,75 @@ button:disabled {
     gap: 6px;
     padding: 2px 0;
 }
+/* `hidden` manda sobre cualquier display de clase: sin esto, un formulario
+   con clase en línea ignoraría el atributo y seguiría visible. */
+[hidden] {
+    display: none !important;
+}
+/* --- Captura del catálogo (reporte UX) --- */
+.servicio {
+    border-top: 1px solid var(--borde);
+    padding-top: 0.75rem;
+    margin-top: 0.75rem;
+}
+.servicio:first-of-type {
+    border-top: 0;
+    padding-top: 0;
+    margin-top: 0;
+}
+.servicio h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+.fila-variante {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+    border-top: 1px dashed var(--borde);
+    padding-top: 0.5rem;
+    margin-top: 0.5rem;
+}
+.fila-variante form,
+.agregar-precio form {
+    margin-bottom: 0;
+}
+.fila-captura {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+}
+.agregar-precio {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-start;
+    margin-top: 0.75rem;
+}
+/* Acciones que no borran nada: sin el rojo de «confirmación». */
+.detalles {
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+    padding: 0.35rem 0.6rem;
+    background: var(--superficie);
+}
+.detalles summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-weight: 600;
+}
+.detalles form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-bottom: 0.5rem;
+}
 .resultados-cliente {
     max-height: 260px;
     overflow-y: auto;

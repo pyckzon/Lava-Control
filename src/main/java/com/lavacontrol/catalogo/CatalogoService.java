@@ -37,8 +37,30 @@ public class CatalogoService {
 
 	static final int LIMITE_NOMBRE = 60;
 	static final int LIMITE_NOMBRE_VARIANTE = 60;
-	static final long PRECIO_MAXIMO = 100_000L;
+	/** Tope de precio y comisión, en centavos (spec §5.4). */
+	public static final long PRECIO_MAXIMO = 100_000L;
 	static final int LIMITE_CODIGO = 40;
+
+	/**
+	 * Mensajes de rango, en centavos, construidos una sola vez desde
+	 * {@link #PRECIO_MAXIMO}. Los reexpresa en pesos la capa web
+	 * ({@code CapturaPesos}), que es quien los pinta: aquí nadie habla de la
+	 * unidad con la que captura el usuario (revisión L2).
+	 */
+	public static final String RANGO_PRECIO = "El precio debe estar entre 0 y "
+			+ PRECIO_MAXIMO + " centavos.";
+
+	/** Igual que {@link #RANGO_PRECIO}, para la comisión a la empleada. */
+	public static final String RANGO_COMISION = "La comisión debe estar entre 0 y "
+			+ PRECIO_MAXIMO + " centavos.";
+
+	/**
+	 * Motivo por el que un servicio sin precio no se activa, en minúscula y
+	 * sin punto: la capa web lo encadena detrás del nombre del servicio
+	 * («No se puede activar "X": agregue un precio antes.») y aquí se
+	 * publica como frase completa (revisión L6).
+	 */
+	public static final String MOTIVO_SIN_PRECIO = "agregue un precio antes";
 
 	/** Intentos de inserto del servicio ante una colisión de código. */
 	static final int MAX_INTENTOS = 3;
@@ -201,9 +223,10 @@ public class CatalogoService {
 			throw new ValidacionException(Map.of("tipo", actual.tipo().motivoNoDisponible()));
 		}
 		if (!actual.cobrable()) {
-			throw new ValidacionException(Map.of("precio",
-					"No se puede activar: el servicio no tiene ninguna variante activa "
-							+ "ni ningún tramo con precio mayor que cero."));
+			// Mensaje en lenguaje del dueño (reporte UX); la regla es la misma.
+			// La constante es la misma que encadena la capa web detrás del
+			// nombre del servicio (revisión L6).
+			throw new ValidacionException(Map.of("precio", frase(MOTIVO_SIN_PRECIO)));
 		}
 		if (actual.activo()) {
 			return;
@@ -364,10 +387,10 @@ public class CatalogoService {
 		}
 
 		Long precioValido = enteroRango(precio, "variantePrecio", 0, PRECIO_MAXIMO,
-				"El precio debe estar entre 0 y " + PRECIO_MAXIMO + " centavos.", errores);
+				RANGO_PRECIO, errores);
 		if (comision != null && !comision.isBlank()) {
 			Long comisionValida = enteroRango(comision, "varianteComision", 0, PRECIO_MAXIMO,
-					"La comisión debe estar entre 0 y " + PRECIO_MAXIMO + " centavos.", errores);
+					RANGO_COMISION, errores);
 			if (comisionValida != null && precioValido != null
 					&& comisionValida > precioValido) {
 				errores.put("varianteComision", "La comisión no puede superar el precio.");
@@ -443,6 +466,11 @@ public class CatalogoService {
 
 	/** Un candidato de código: la base derivada, su valor actual y su sufijo. */
 	private record CandidatoCodigo(String base, String valor, int sufijo) {
+	}
+
+	/** El motivo de activación como frase: mayúscula inicial y punto final. */
+	private static String frase(String motivo) {
+		return Character.toUpperCase(motivo.charAt(0)) + motivo.substring(1) + ".";
 	}
 
 	private static TipoCalculo tipoDe(String valor) {

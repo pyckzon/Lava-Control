@@ -1,19 +1,25 @@
 package com.lavacontrol.catalogo.web;
 
-import com.lavacontrol.catalogo.AltaServicio;
-
 /**
  * Formulario de alta de un servicio en {@code /catalogo}. Es una clase con
  * setters (no un {@code record}) para que Spring repinte lo capturado cuando
- * hay errores de validación. Los números viajan como texto: quien los valida es
- * {@link com.lavacontrol.catalogo.CatalogoService}.
+ * hay errores de validación.
+ *
+ * <p>Los números viajan <strong>como los escribe el administrador</strong>:
+ * pesos y kilos. Quien los convierte a centavos y gramos es el controlador,
+ * con {@link CapturaPesos}; quien los valida es
+ * {@link com.lavacontrol.catalogo.CatalogoService}. Los nombres de campo no
+ * mencionan la unidad interna: eso es asunto del dominio, no de la pantalla
+ * (reporte UX).</p>
  */
 public class FormularioCatalogo {
 
 	private String nombre;
 	private String tipo;
-	private String minimoGramos = "0";
-	private String minimoCentavos = "0";
+	/** Kilos capturados ({@code 5} o {@code 4.750}). */
+	private String pesoMinimo = "0";
+	/** Pesos capturados ({@code 75} o {@code 75.00}). */
+	private String montoMinimo = "0";
 	private String varianteNombre;
 	private String variantePrecio;
 	private String varianteComision;
@@ -24,14 +30,9 @@ public class FormularioCatalogo {
 	/**
 	 * ¿Lo que falló fue el alta de una variante nueva? {@code varianteId} no
 	 * basta para saberlo: un alta fallida tampoco tiene identificador y, sin
-	 * esta marca, la tarjeta «Corregir» pintaría el formulario del servicio.
+	 * esta marca, la tarjeta «Revisar» pintaría el formulario del servicio.
 	 */
 	private boolean varianteNueva;
-
-	public AltaServicio aAlta() {
-		return new AltaServicio(this.nombre, this.tipo, this.minimoGramos, this.minimoCentavos,
-				this.varianteNombre, this.variantePrecio, this.varianteComision);
-	}
 
 	/** ¿El formulario corrige una variante ya existente? */
 	public boolean isVarianteExistente() {
@@ -79,20 +80,20 @@ public class FormularioCatalogo {
 		this.tipo = tipo;
 	}
 
-	public String getMinimoGramos() {
-		return this.minimoGramos;
+	public String getPesoMinimo() {
+		return this.pesoMinimo;
 	}
 
-	public void setMinimoGramos(String minimoGramos) {
-		this.minimoGramos = minimoGramos;
+	public void setPesoMinimo(String pesoMinimo) {
+		this.pesoMinimo = pesoMinimo;
 	}
 
-	public String getMinimoCentavos() {
-		return this.minimoCentavos;
+	public String getMontoMinimo() {
+		return this.montoMinimo;
 	}
 
-	public void setMinimoCentavos(String minimoCentavos) {
-		this.minimoCentavos = minimoCentavos;
+	public void setMontoMinimo(String montoMinimo) {
+		this.montoMinimo = montoMinimo;
 	}
 
 	public String getVarianteNombre() {

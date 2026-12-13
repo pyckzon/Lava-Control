@@ -41,7 +41,11 @@ public class TramoService {
 	private static final String OBLIGATORIO = "Este campo es obligatorio.";
 	private static final String NO_NUMERICO = "Debe ser un número entero.";
 	private static final String SIN_MONTO = "El precio debe ser mayor que cero.";
-	private static final String TABLA_INCOMPLETA =
+	/**
+	 * La tabla no cierra. Es público porque la capa web lo reexpresa en pesos
+	 * al pintarlo: una sola frase en todo el sistema (revisión L2).
+	 */
+	public static final String TABLA_INCOMPLETA =
 			"La tabla debe tener exactamente los 12 tramos, del 1 al 12, seguidos "
 					+ "y sin huecos ni solapes.";
 

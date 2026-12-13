@@ -21,6 +21,7 @@ import com.lavacontrol.shared.Dinero;
 import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
+import com.lavacontrol.shared.web.Captura;
 import com.lavacontrol.shared.web.Formato;
 import com.lavacontrol.ticket.ColaImpresion;
 import com.lavacontrol.ticket.EstadoTrabajo;
@@ -528,31 +529,26 @@ public class OrdenController {
 		}
 	}
 
-	/** Monto en pesos como texto → centavos; vacío = 0, que lo rechaza el dominio. */
+	/**
+	 * Monto en pesos como texto → centavos; vacío = 0, que lo rechaza el
+	 * dominio. La lectura es la misma que en el catálogo
+	 * ({@link com.lavacontrol.shared.web.Captura}): {@code $} opcional, comas
+	 * de miles y hasta 2 decimales (revisión L3); el texto de error sigue
+	 * siendo el de esta pantalla.
+	 */
 	private static long centavos(String texto) {
-		String limpio = texto == null ? "" : texto.trim();
-		if (limpio.isEmpty()) {
+		Captura.Resultado capturado = Captura.aCentavos(texto);
+		if (capturado.sinDato()) {
 			return 0;
 		}
-		BigDecimal pesos;
-		try {
-			pesos = new BigDecimal(limpio);
-		}
-		catch (NumberFormatException ex) {
-			throw new ReglaNegocioException("El monto debe ser un número.");
-		}
-		if (pesos.signum() < 0) {
-			throw new ReglaNegocioException("El monto no puede ser negativo.");
-		}
-		if (pesos.stripTrailingZeros().scale() > 2) {
-			throw new ReglaNegocioException("El monto admite como máximo 2 decimales.");
-		}
-		try {
-			return pesos.movePointRight(2).longValueExact();
-		}
-		catch (ArithmeticException ex) {
-			throw new ReglaNegocioException("El monto está fuera de rango.");
-		}
+		return switch (capturado.fallo()) {
+			case NO_NUMERICO -> throw new ReglaNegocioException("El monto debe ser un número.");
+			case DECIMALES -> throw new ReglaNegocioException(
+					"El monto admite como máximo 2 decimales.");
+			case NEGATIVO -> throw new ReglaNegocioException("El monto no puede ser negativo.");
+			case RANGO -> throw new ReglaNegocioException("El monto está fuera de rango.");
+			default -> capturado.valor();
+		};
 	}
 
 	/** Número entero como texto; vacío = 0, que lo rechaza el dominio. */

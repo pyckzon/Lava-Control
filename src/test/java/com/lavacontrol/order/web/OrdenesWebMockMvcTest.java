@@ -844,6 +844,60 @@ class OrdenesWebMockMvcTest {
 	}
 
 	@Test
+	@Order(23)
+	void elMontoDeCosturaAceptaElMismoFormatoQueElCatalogo() throws Exception {
+		Servicio costura = servicio("COSTURA");
+
+		// Misma gramática que en el catálogo (revisión L3): $ opcional y
+		// comas de miles, leídos por shared.web.Captura.
+		mockMvc.perform(post("/ordenes/nueva/lineas")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("servicioId", String.valueOf(costura.id()))
+				.param("monto", "$1,050.50")
+				.param("descripcion", "Ajuste"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("$1,050.50")));
+
+		mockMvc.perform(post("/ordenes/nueva/lineas")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("servicioId", String.valueOf(costura.id()))
+				.param("monto", "20.00")
+				.param("descripcion", "Ajuste"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("$20.00")));
+
+		// Los textos de error siguen siendo los de esta pantalla (L3).
+		mockMvc.perform(post("/ordenes/nueva/lineas")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("servicioId", String.valueOf(costura.id()))
+				.param("monto", "-5")
+				.param("descripcion", "Ajuste"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("El monto no puede ser negativo.")));
+
+		mockMvc.perform(post("/ordenes/nueva/lineas")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("servicioId", String.valueOf(costura.id()))
+				.param("monto", "abc")
+				.param("descripcion", "Ajuste"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("El monto debe ser un número.")));
+
+		mockMvc.perform(post("/ordenes/nueva/lineas")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("servicioId", String.valueOf(costura.id()))
+				.param("monto", "20.005")
+				.param("descripcion", "Ajuste"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("El monto admite como máximo 2 decimales.")));
+	}
+
+	@Test
 	@Order(99)
 	void laListaMuestraComoMaximoCincuentaOrdenes() throws Exception {
 		for (int i = 0; i < 51; i++) {
