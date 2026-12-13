@@ -40,10 +40,22 @@ class ExcepcionesDominioTest {
 	}
 
 	@Test
+	void accesoDenegadoException_conservaMensajeYCausa() {
+		Exception causa = new Exception("detalle");
+
+		AccesoDenegadoException ex = new AccesoDenegadoException("rol no autorizado", causa);
+
+		assertThat(ex).isInstanceOf(RuntimeException.class);
+		assertThat(ex).hasMessage("rol no autorizado");
+		assertThat(ex).hasCause(causa);
+	}
+
+	@Test
 	void excepciones_admitenSoloMensaje() {
 		assertThat(new ReglaNegocioException("mensaje")).hasMessage("mensaje");
 		assertThat(new NoEncontradoException("mensaje")).hasMessage("mensaje");
 		assertThat(new ConflictoException("mensaje")).hasMessage("mensaje");
+		assertThat(new AccesoDenegadoException("mensaje")).hasMessage("mensaje");
 	}
 
 }

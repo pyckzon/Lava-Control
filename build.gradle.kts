@@ -65,7 +65,9 @@ tasks.jacocoTestCoverageVerification {
 			element = "CLASS"
 			includes = listOf("com.lavacontrol.shared.*",
 					"com.lavacontrol.catalogo.CalculadoraTramo",
-					"com.lavacontrol.order.CalculadoraOrden")
+					"com.lavacontrol.order.CalculadoraOrden",
+					"com.lavacontrol.order.OrdenService",
+					"com.lavacontrol.order.JdbcOrdenRepository")
 			limit {
 				counter = "LINE"
 				minimum = "0.90".toBigDecimal()
@@ -80,6 +82,16 @@ tasks.jacocoTestCoverageVerification {
 			limit {
 				counter = "BRANCH"
 				minimum = "0.80".toBigDecimal()
+			}
+		}
+		rule {
+			// Órdenes (subcorte 2): servicio y repositorio con ≥90% de ramas.
+			element = "CLASS"
+			includes = listOf("com.lavacontrol.order.OrdenService",
+					"com.lavacontrol.order.JdbcOrdenRepository")
+			limit {
+				counter = "BRANCH"
+				minimum = "0.90".toBigDecimal()
 			}
 		}
 	}

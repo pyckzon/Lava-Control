@@ -60,6 +60,10 @@ public class SecurityConfig {
 				.hasRole("ADMINISTRADOR")
 				.requestMatchers(HttpMethod.POST, "/ordenes/*/reproceso")
 				.hasRole("ADMINISTRADOR")
+				// Soporte no ve órdenes (spec §12); el servicio además
+				// revalida el rol (ADR-041, defensa en profundidad).
+				.requestMatchers("/ordenes", "/ordenes/**")
+				.hasAnyRole("OPERADOR", "ADMINISTRADOR")
 				.anyRequest()
 				.authenticated())
 			.formLogin(formulario -> formulario

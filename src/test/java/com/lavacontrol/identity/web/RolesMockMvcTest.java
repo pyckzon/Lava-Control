@@ -219,4 +219,23 @@ class RolesMockMvcTest {
 			.hasValueSatisfying(u -> assertThat(u.passwordHash()).isEqualTo(hashOriginal));
 	}
 
+	// -------------------------------------------------------- órdenes (§12)
+
+	@Test
+	@Order(11)
+	void soporteNoPuedeVerLasOrdenes() throws Exception {
+		mockMvc.perform(get("/ordenes").with(user("soporte.uno").roles("SOPORTE")))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(get("/ordenes/LAV-2026-000001").with(user("soporte.uno").roles("SOPORTE")))
+			.andExpect(status().isForbidden());
+	}
+
+	@Test
+	@Order(12)
+	void operadorSiPuedeEntrarALasOrdenes() throws Exception {
+		// Sin controlador todavía: la seguridad lo deja pasar y responde 404.
+		mockMvc.perform(get("/ordenes").with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isNotFound());
+	}
+
 }
