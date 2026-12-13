@@ -509,7 +509,11 @@ CREATE TABLE negocio (
 1. `GET /setup`: si `SELECT COUNT(*) FROM usuario` es 0, muestra un formulario
    con dos bloques: **datos del negocio** (`nombreNegocio`, `direccion`,
    `telefono`, `lema`) y **primer administrador** (`nombre`, `username`,
-   `password`, `confirmacion`). Si ya hay usuarios, responde **404**.
+   `password`, `confirmacion`). El `username` se **precarga con `admin`**
+   (sugerencia editable, no una cuenta existente) y la pantalla advierte que
+   **no existe ninguna cuenta** hasta completar el formulario: no hay
+   usuario semilla ni contraseña por defecto (ADR-035 y ADR-054). Si ya hay
+   usuarios, responde **404**.
 2. `POST /setup`: valida ambos bloques y, en una sola transacción, inserta la
    fila `negocio` (id = 1) y crea el `ADMINISTRADOR`, registra `SETUP_ADMIN` y
    redirige a `/login?setup=ok`. Si un bloque es inválido, no se escribe nada:
@@ -517,8 +521,11 @@ CREATE TABLE negocio (
 3. `nombre`, `direccion` y `telefono` son obligatorios (recortados); `lema` es
    opcional. El teléfono admite dígitos, espacios, `+`, `-` y paréntesis, entre
    7 y 20 caracteres. `username` (3–32, `[a-z0-9._-]`), nombre de la persona y
-   contraseña (mínimo 12 caracteres, distinta del username, confirmación) siguen
-   la política de credenciales única.
+   confirmación coincidente siguen la política de credenciales única. La
+   contraseña pide **8 caracteres mínimo** para el Administrador y **5** para
+   Operador y Soporte (ADR-054), siempre distinta del username; sin reglas de
+   símbolos ni de mayúsculas. El setup siempre valida contra el mínimo del
+   Administrador.
 4. Si dos peticiones simultáneas intentan crear el primer usuario, la que pierde
    la carrera dentro de la transacción recibe **409** y no crea nada. Una vez
    confirmado el primer usuario, cualquier `GET` o `POST` posterior a `/setup`
@@ -808,10 +815,36 @@ lava:
 | `/autorizaciones/**` (incluye autorizar y rechazar costura) | **Administrador** |
 | `POST /ordenes/{folio}/cancelar` | **Administrador** |
 | `POST /ordenes/{folio}/reproceso` | **Administrador** |
+| `/` (Panel) | **Operador, Administrador** (Soporte recibe 403; ADR-054) |
 | `/**` | autenticado |
+
+Matriz pantalla × rol (ADR-054). Es la fuente de verdad del menú: el enlace
+«Panel» se oculta a Soporte y el logotipo lo lleva a `/soporte`.
+
+| Pantalla | Operador | Administrador | Soporte |
+|---|---|---|---|
+| `/` Panel del día | ✅ | ✅ | — (403) |
+| `/clientes`, `/clientes/{id}` | ✅ | ✅ | — (403) |
+| `/ordenes/**` (lista, detalle, nueva, editar) | ✅ | ✅ | — (403) |
+| `/catalogo` | — (403) | ✅ | — (403) |
+| `/usuarios` | — (403) | ✅ | — (403) |
+| `/autorizaciones` | — (403) | ✅ | — (403) |
+| `/negocio` | — (403) | ✅ | — (403) |
+| `/auditoria` | — (403) | ✅ | — (403) |
+| `/soporte` | — (403) | ✅ | ✅ |
+
+Tras iniciar sesión, Soporte aterriza en `/soporte`; Operador y Administrador
+en `/` (o en la ruta que intentaron abrir). La pantalla de soporte no muestra
+PII: versión, estado de la base y configuración de la impresora.
 
 Reglas obligatorias:
 
+- El `/` del Panel se autoriza **explícitamente** con
+  `hasAnyRole("OPERADOR", "ADMINISTRADOR")` antes de `anyRequest()`: Soporte
+  recibe 403 y nunca ve el Panel (ADR-054). El resto de matchers no cambia.
+- La contraseña se valida contra el **rol destino**: mínimo 8 para
+  Administrador y 5 para Operador y Soporte, distinta del username, con
+  confirmación coincidente y sin reglas de símbolos (§6, ADR-054).
 - La protección de `/autorizaciones/**` y de las acciones de cancelación y
   reproceso se declara **explícitamente** en `SecurityFilterChain`; no puede
   depender de la regla `/**`. Además, el servicio de órdenes vuelve a validar
@@ -872,7 +905,7 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 |---|---|---|
 | `/setup` | Datos del negocio y alta del primer administrador (una sola vez) | público |
 | `/login` | Acceso | público |
-| `/` | Panel del día: órdenes de hoy, pendientes por estado, accesos rápidos | autenticado |
+| `/` | Panel del día: órdenes de hoy, pendientes por estado, accesos rápidos | Operador, Admin |
 | `/clientes` | Lista, búsqueda por nombre/teléfono, alta y edición | Operador, Admin |
 | `/clientes/{id}` | Ficha, historial de órdenes | Operador, Admin |
 | `/ordenes/nueva` | Captura: cliente (buscar o crear en línea), líneas, peso, cargas, vista previa del total | Operador, Admin |
