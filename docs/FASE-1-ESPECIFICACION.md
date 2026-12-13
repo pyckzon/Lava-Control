@@ -293,8 +293,10 @@ Notas:
   `PRAGMA` dentro de la migración: Flyway ejecuta cada migración en una
   transacción y el pragma sería un no-op.
 - `orden.turno_id` queda sin FK hasta que exista `turno_caja` en Fase 2.
-- `orden_item.autorizado_por` solo aplica a `PRECIO_VARIABLE`; en los demás
-  tipos queda `NULL`.
+- `orden_item.autorizado_por` queda `NULL` solo en las líneas cuyo servicio
+  requiere autorización (costura); las demás se firman con el usuario que
+  creó la orden, para que la guarda de `EN_PROCESO` no dependa de cambios
+  futuros del catálogo (ADR-051).
 - `orden_item.peso_facturable_gramos` guarda el peso usado en el cálculo
   (por ejemplo 5000 cuando el cliente trae 3 kg de lavado).
 - Los `CHECK` de dinero y peso son la última red; la validación principal
@@ -440,6 +442,8 @@ nombre y precio.
 - **Edición:** cada cambio deja `CLIENTE_EDITADO` con antes/después.
 - **Baja:** desactivar es **solo del administrador**; el cliente desaparece de la
   búsqueda pero sus órdenes lo siguen mostrando. No se borra nunca.
+- **Cliente inactivo:** no acepta órdenes nuevas: el alta sobre un cliente
+  desactivado se rechaza; sus órdenes existentes siguen visibles.
 
 ### 5.6 Planchado por tramos (ADR-049)
 
