@@ -63,7 +63,8 @@ tasks.jacocoTestCoverageVerification {
 		}
 		rule {
 			element = "CLASS"
-			includes = listOf("com.lavacontrol.shared.*")
+			includes = listOf("com.lavacontrol.shared.*",
+					"com.lavacontrol.catalogo.CalculadoraTramo")
 			limit {
 				counter = "LINE"
 				minimum = "0.90".toBigDecimal()

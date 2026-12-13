@@ -16,12 +16,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,6 +60,12 @@ class IntegracionCatalogoTest {
 	@Autowired
 	private CatalogoService catalogo;
 
+	@Autowired
+	private TramoService tramosServicio;
+
+	@Autowired
+	private JdbcClient jdbc;
+
 	/**
 	 * Espía sobre el repositorio real: sirve para simular la carrera que el
 	 * alta tolera (otra sesión toma el código entre la comprobación y el
@@ -64,6 +73,10 @@ class IntegracionCatalogoTest {
 	 */
 	@MockitoSpyBean
 	private JdbcCatalogoRepository repositorio;
+
+	/** Espía del repositorio de tramos para forzar un fallo a mitad de escritura. */
+	@MockitoSpyBean
+	private JdbcTramoRepository tramoRepositorio;
 
 	@Autowired
 	private UsuarioRepository usuarios;
@@ -207,6 +220,195 @@ class IntegracionCatalogoTest {
 		assertThat(auditoria.contar("SERVICIO", "SERVICIO_CREADO", null, null, null))
 			.isEqualTo(antes + 1);
 		assertThat(cadena.verificarCadena()).isEmpty();
+	}
+
+	@Test
+	@Order(7)
+	void elPlanchadoTraeSuTablaDeTramosYSeVendeAunqueSusVariantesNoTenganPrecio() {
+		Servicio planchado = porCodigo("PLANCHADO");
+
+		assertThat(planchado.tramos()).hasSize(12);
+		assertThat(planchado.tramos()).extracting(Tramo::desde)
+			.containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+		assertThat(planchado.tramos()).extracting(Tramo::precioTotalCentavos)
+			.containsExactly(1500L, 3000L, 4500L, 6000L, 7500L, 7000L,
+					8500L, 10000L, 11500L, 12000L, 13500L, 12000L);
+		assertThat(planchado.tramos()).allSatisfy(t -> {
+			assertThat(t.desde()).isEqualTo(t.hasta());
+			assertThat(t.activo()).isTrue();
+		});
+
+		// Normal y Grande solo cuentan unidades; su precio propio es cero.
+		assertThat(planchado.variantes()).filteredOn(v -> v.nombre().equals("Normal"))
+			.singleElement()
+			.satisfies(v -> {
+				assertThat(v.precioCentavos()).isZero();
+				assertThat(v.unidadesTramo()).isOne();
+			});
+		assertThat(planchado.variantes()).filteredOn(v -> v.nombre().equals("Grande"))
+			.singleElement()
+			.satisfies(v -> {
+				assertThat(v.precioCentavos()).isZero();
+				// Una prenda Grande cuenta como dos unidades del tramo.
+				assertThat(v.unidadesTramo()).isEqualTo(2);
+			});
+
+		assertThat(planchado.cobrable()).isTrue();
+		assertThat(planchado.estado()).isEqualTo("Activo");
+		assertThat(catalogo.vendibles()).extracting(Servicio::codigo)
+			.contains("PLANCHADO", "PLANCHADO_ESPECIAL");
+
+		// El especial es un servicio aparte: no tiene tramos.
+		assertThat(porCodigo("PLANCHADO_ESPECIAL").tramos()).isEmpty();
+	}
+
+	@Test
+	@Order(8)
+	void guardarLaTablaDeTramosPersisteYDejaLaCadenaDeAuditoriaIntegra() {
+		Servicio planchado = porCodigo("PLANCHADO");
+		long antes = auditoria.contar("SERVICIO", "SERVICIO_TRAMOS_ACTUALIZADOS", null, null, null);
+		List<String> precios = preciosV7();
+		precios.set(0, "1600");
+
+		tramosServicio.guardar(planchado.id(), precios, administrador());
+
+		assertThat(catalogo.porId(planchado.id()).orElseThrow().tramos())
+			.filteredOn(t -> t.desde() == 1)
+			.singleElement()
+			.satisfies(t -> assertThat(t.precioTotalCentavos()).isEqualTo(1600));
+		assertThat(auditoria.contar("SERVICIO", "SERVICIO_TRAMOS_ACTUALIZADOS", null, null, null))
+			.isEqualTo(antes + 1);
+		assertThat(cadena.verificarCadena()).isEmpty();
+
+		// Se restituye la tabla de la spec para no alterar el resto de pruebas.
+		precios.set(0, "1500");
+		tramosServicio.guardar(planchado.id(), precios, administrador());
+	}
+
+	@Test
+	@Order(9)
+	void unaTablaIncompletaNoEscribeNadaNiRompeLaCadena() {
+		Servicio planchado = porCodigo("PLANCHADO");
+		List<String> incompleta = new ArrayList<>(preciosV7());
+		incompleta.remove(11);
+
+		assertThatThrownBy(() -> tramosServicio.guardar(planchado.id(), incompleta,
+				administrador()))
+			.isInstanceOf(ValidacionException.class)
+			.satisfies(e -> assertThat(((ValidacionException) e).errores())
+				.containsKey("tramos"));
+
+		assertThat(catalogo.porId(planchado.id()).orElseThrow().tramos()).hasSize(12);
+		assertThat(cadena.verificarCadena()).isEmpty();
+	}
+
+	@Test
+	@Order(10)
+	void guardarLosTramosInsertaElQueFaltaYDesactivaElQueSobra() {
+		long id = porCodigo("PLANCHADO").id();
+
+		// Tabla desviada a mano: falta el tramo de 5 y sobra uno de 13.
+		jdbc.sql("DELETE FROM servicio_tramo WHERE servicio_id = :servicio AND desde = 5")
+			.param("servicio", id)
+			.update();
+		long sobrante = jdbc.sql("""
+				INSERT INTO servicio_tramo
+					(servicio_id, desde, hasta, precio_total_centavos, activo, orden)
+				VALUES (:servicio, 13, 13, 9999, 1, 13)
+				RETURNING id
+				""")
+			.param("servicio", id)
+			.query(Long.class)
+			.single();
+
+		tramosServicio.guardar(id, preciosV7(), administrador());
+
+		List<Tramo> tabla = catalogo.porId(id).orElseThrow().tramos();
+		assertThat(tabla).filteredOn(t -> t.desde() == 5).singleElement()
+			.satisfies(t -> {
+				assertThat(t.activo()).isTrue();
+				assertThat(t.precioTotalCentavos()).isEqualTo(7500);
+			});
+		// Lo que queda fuera de la tabla no se borra: se desactiva.
+		assertThat(tabla).filteredOn(t -> t.desde() == 13).singleElement()
+			.satisfies(t -> {
+				assertThat(t.activo()).isFalse();
+				assertThat(t.precioTotalCentavos()).isEqualTo(9999);
+			});
+		assertThat(cadena.verificarCadena()).isEmpty();
+
+		// Se retira la fila que el propio guardado dejó inactiva.
+		jdbc.sql("DELETE FROM servicio_tramo WHERE id = :id")
+			.param("id", sobrante)
+			.update();
+	}
+
+	@Test
+	@Order(11)
+	void guardarNormalizaUnTramoViejoConRangoMultiUnidad() {
+		long id = porCodigo("PLANCHADO").id();
+		// Fila manipulada: cubre toda la tabla. Sin normalizar, su precio se
+		// aplicaría a todas las unidades al calcular la orden.
+		jdbc.sql("""
+				UPDATE servicio_tramo SET hasta = 12
+				WHERE servicio_id = :servicio AND desde = 1
+				""")
+			.param("servicio", id)
+			.update();
+
+		tramosServicio.guardar(id, preciosV7(), administrador());
+
+		List<Tramo> tabla = catalogo.porId(id).orElseThrow().tramos();
+		assertThat(tabla).hasSize(12);
+		assertThat(tabla).allSatisfy(t -> {
+			assertThat(t.desde()).isEqualTo(t.hasta());
+			assertThat(t.orden()).isEqualTo(t.desde());
+		});
+		assertThat(CalculadoraTramo.subtotal(5, tabla.stream().filter(Tramo::activo).toList()))
+			.isEqualTo(7500);
+	}
+
+	@Test
+	@Order(12)
+	void siFallaAEscribirLaTablaNoQuedaNadaNiEventoNuevo() {
+		long id = porCodigo("PLANCHADO").id();
+		long eventos = auditoria.contar("SERVICIO", "SERVICIO_TRAMOS_ACTUALIZADOS", null, null,
+				null);
+		List<String> precios = preciosV7();
+		precios.set(0, "1600");
+		precios.set(2, "5000");
+
+		// La primera actualización (tramo 1) se aplica de verdad; la segunda
+		// (tramo 3) revienta. La transacción debe deshacer también la primera.
+		doCallRealMethod()
+			.doThrow(new IllegalStateException("fallo simulado"))
+			.when(tramoRepositorio)
+			.actualizar(anyLong(), anyInt(), anyInt(), anyLong(), anyInt());
+
+		assertThatThrownBy(() -> tramosServicio.guardar(id, precios, administrador()))
+			.isInstanceOf(IllegalStateException.class);
+
+		List<Tramo> tabla = catalogo.porId(id).orElseThrow().tramos();
+		assertThat(tabla).filteredOn(t -> t.desde() == 1).singleElement()
+			.satisfies(t -> assertThat(t.precioTotalCentavos()).isEqualTo(1500));
+		assertThat(tabla).filteredOn(t -> t.desde() == 3).singleElement()
+			.satisfies(t -> assertThat(t.precioTotalCentavos()).isEqualTo(4500));
+		assertThat(auditoria.contar("SERVICIO", "SERVICIO_TRAMOS_ACTUALIZADOS", null, null,
+				null)).isEqualTo(eventos);
+		assertThat(cadena.verificarCadena()).isEmpty();
+	}
+
+	private Servicio porCodigo(String codigo) {
+		return catalogo.todos().stream()
+			.filter(s -> s.codigo().equals(codigo))
+			.findFirst()
+			.orElseThrow();
+	}
+
+	/** La tabla de la spec §5.6, como texto capturado por el formulario. */
+	private static List<String> preciosV7() {
+		return new ArrayList<>(List.of("1500", "3000", "4500", "6000", "7500", "7000",
+				"8500", "10000", "11500", "12000", "13500", "12000"));
 	}
 
 	private com.lavacontrol.identity.Usuario administrador() {

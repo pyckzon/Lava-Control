@@ -340,6 +340,62 @@
             </tbody>
         </table>
     </section>
+
+    <!--
+      Tramos por cantidad (ADR-049): la tabla de precios del planchado, de 1
+      a 12 unidades. Solo se muestra al servicio que la tiene; el precio se
+      captura en centavos y la tabla entera se guarda de una vez: si algo no
+      cierra, no se escribe nada. Al repintar con errores manda lo capturado
+      (`tramos`) y la columna «Vigente» sigue mostrando lo guardado.
+    -->
+    <section class="tarjeta" th:each="s : ${servicios}"
+             th:unless="${#lists.isEmpty(s.tramos())}">
+        <h2>Tramos por cantidad — <span th:text="${s.nombre}">Planchado</span></h2>
+        <p class="texto-secundario">
+            Precio total de la orden según sus unidades. En centavos: $15.00 se
+            captura como 1500. La tabla no necesita ser creciente: 11 unidades
+            cuestan más que la docena de 12.
+        </p>
+        <p class="error-campo" th:if="${errores.containsKey('tramos')}"
+           th:text="${errores['tramos']}">Error</p>
+
+        <form class="formulario" th:action="@{/catalogo/{id}/tramos(id=${s.id})}" method="post">
+            <table class="tabla">
+                <caption class="oculto"
+                         th:text="|Tramos por cantidad de ${s.nombre}|">Tramos</caption>
+                <thead>
+                <tr>
+                    <th scope="col">Unidades</th>
+                    <th scope="col">Precio (centavos)</th>
+                    <th scope="col">Vigente</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="t, stat : ${s.tablaTramos()}">
+                    <td th:text="${t.desde()}">1</td>
+                    <td>
+                        <div class="campo">
+                            <label class="oculto" th:for="|tramo-${s.id}-${stat.index}|"
+                                   th:text="|Precio de ${t.desde()} unidades|">Precio</label>
+                            <input type="number" th:id="|tramo-${s.id}-${stat.index}|"
+                                   th:name="|precios[${stat.index}]|" min="1" step="1" required
+                                   th:value="${tramos != null and tramos.servicioId == s.id
+                                           ? tramos.precios[stat.index]
+                                           : (t.id() == 0 ? '' : t.precioTotalCentavos())}"
+                                   th:classappend="${errores.containsKey('precios[' + stat.index + ']')} ? 'con-error'"
+                                   th:aria-invalid="${errores.containsKey('precios[' + stat.index + ']')} ? 'true' : null">
+                            <p class="error-campo"
+                               th:if="${errores.containsKey('precios[' + stat.index + ']')}"
+                               th:text="${errores['precios[' + stat.index + ']']}">Error</p>
+                        </div>
+                    </td>
+                    <td th:text="${t.activo() ? formato.pesos(t.precioTotalCentavos()) : '—'}">$15.00</td>
+                </tr>
+                </tbody>
+            </table>
+            <button type="submit" class="primario">Guardar tramos</button>
+        </form>
+    </section>
 </main>
 
 </body>

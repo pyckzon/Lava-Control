@@ -73,7 +73,11 @@ public class CatalogoService {
 		return repositorio.porId(id);
 	}
 
-	/** La regla de venta, expuesta para que otras pantallas la consulten. */
+	/**
+	 * La regla de venta, expuesta para que otras pantallas la consulten: activo
+	 * y cobrable, ya sea por precio de variante, por tipo variable o por tramos
+	 * vigentes (ADR-049).
+	 */
 	public boolean esVendible(Servicio servicio) {
 		Objects.requireNonNull(servicio, "el servicio no puede ser nulo");
 		return servicio.vendible();
@@ -180,7 +184,7 @@ public class CatalogoService {
 		repositorio.actualizarServicio(id, limpio, gramos, centavos);
 		Servicio despues = new Servicio(actual.id(), actual.codigo(), limpio, actual.tipo(),
 				gramos, centavos, actual.requiereAutorizacion(), actual.permitePromocion(),
-				actual.activo(), actual.orden(), actual.variantes());
+				actual.activo(), actual.orden(), actual.variantes(), actual.tramos());
 		auditoria.registrar(ENTIDAD_SERVICIO, String.valueOf(id), "SERVICIO_EDITADO", actor.id(),
 				mapa(actual), mapa(despues));
 	}
@@ -199,7 +203,7 @@ public class CatalogoService {
 		if (!actual.cobrable()) {
 			throw new ValidacionException(Map.of("precio",
 					"No se puede activar: el servicio no tiene ninguna variante activa "
-							+ "con precio mayor que cero."));
+							+ "ni ningún tramo con precio mayor que cero."));
 		}
 		if (actual.activo()) {
 			return;
@@ -275,7 +279,8 @@ public class CatalogoService {
 		boolean cambioPrecio = precio != actual.precioCentavos();
 
 		VarianteServicio despues = new VarianteServicio(actual.id(), actual.servicioId(), limpio,
-				precio, comision, actual.esGrande(), actual.esExtraGrande(), actual.activo());
+				precio, comision, actual.esGrande(), actual.esExtraGrande(), actual.activo(),
+				actual.unidadesTramo());
 		repositorio.actualizarVariante(id, limpio, precio, comision);
 		auditoria.registrar(ENTIDAD_VARIANTE, String.valueOf(id),
 				cambioPrecio ? "PRECIO_CAMBIADO" : "VARIANTE_EDITADA", actor.id(),
@@ -303,7 +308,7 @@ public class CatalogoService {
 		repositorio.actualizarActivoVariante(id, activo);
 		VarianteServicio despues = new VarianteServicio(actual.id(), actual.servicioId(),
 				actual.nombre(), actual.precioCentavos(), actual.precioComisionCentavos(),
-				actual.esGrande(), actual.esExtraGrande(), activo);
+				actual.esGrande(), actual.esExtraGrande(), activo, actual.unidadesTramo());
 		auditoria.registrar(ENTIDAD_VARIANTE, String.valueOf(id), "VARIANTE_EDITADA", actor.id(),
 				mapa(actual), mapa(despues));
 	}
@@ -531,6 +536,7 @@ public class CatalogoService {
 		datos.put("precio_centavos", variante.precioCentavos());
 		datos.put("precio_comision_centavos", variante.precioComisionCentavos());
 		datos.put("activo", variante.activo());
+		datos.put("unidades_tramo", variante.unidadesTramo());
 		return datos;
 	}
 
@@ -550,7 +556,7 @@ public class CatalogoService {
 		return new Servicio(servicio.id(), servicio.codigo(), servicio.nombre(), servicio.tipo(),
 				servicio.minimoGramos(), servicio.minimoCentavos(),
 				servicio.requiereAutorizacion(), servicio.permitePromocion(), activo,
-				servicio.orden(), servicio.variantes());
+				servicio.orden(), servicio.variantes(), servicio.tramos());
 	}
 
 }

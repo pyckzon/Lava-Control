@@ -35,7 +35,7 @@ class MigracionFase1Test {
 
 	private static final List<String> TABLAS_FASE1 = List.of(
 			"usuario", "empleado", "cliente", "servicio", "servicio_variante",
-			"promocion", "secuencia_folio", "orden", "orden_item",
+			"servicio_tramo", "promocion", "secuencia_folio", "orden", "orden_item",
 			"ticket_impresion", "evento_auditoria", "negocio");
 
 	@TempDir
@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaLasSeisVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasSieteVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,7 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7");
 	}
 
 	@Test
@@ -181,12 +181,12 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void esquema_creaLasDoceTablasDeFase1() throws SQLException {
+	void esquema_creaLasTreceTablasDeFase1() throws SQLException {
 		assertThat(contar("""
 				SELECT COUNT(*) FROM sqlite_master
 				WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
 				  AND name <> 'flyway_schema_history'
-				""")).isEqualTo(12);
+				""")).isEqualTo(13);
 
 		for (String tabla : TABLAS_FASE1) {
 			assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '"
@@ -237,8 +237,9 @@ class MigracionFase1Test {
 
 	@Test
 	void catalogo_inicialInsertaServiciosVariantesEmpleadasYPromocion() throws SQLException {
-		assertThat(contar("SELECT COUNT(*) FROM servicio")).isEqualTo(14);
-		assertThat(contar("SELECT COUNT(*) FROM servicio_variante")).isEqualTo(21);
+		// 14 de V2/V4 + PLANCHADO_ESPECIAL de V7; 21 + la variante Único.
+		assertThat(contar("SELECT COUNT(*) FROM servicio")).isEqualTo(15);
+		assertThat(contar("SELECT COUNT(*) FROM servicio_variante")).isEqualTo(22);
 		assertThat(contar("SELECT COUNT(*) FROM empleado")).isEqualTo(3);
 		assertThat(contar("SELECT COUNT(*) FROM promocion")).isOne();
 	}
@@ -277,9 +278,13 @@ class MigracionFase1Test {
 			"ALMOHADA, Grande, 8000",
 			"TAPETE, Único, 6000",
 			"MOCHILA, Único, 9000",
-			"PLANCHADO, Normal, 1500",
-			"PLANCHADO, Grande, 3000",
-			"PLANCHADO, Extra-grande, 6000"
+			// V7 (ADR-049): el planchado se cobra por tramos; sus variantes
+			// solo cuentan unidades y su precio propio es cero. Extra-grande
+			// sigue costando 6000 pero desactivada, porque nada se borra.
+			"PLANCHADO, Normal, 0",
+			"PLANCHADO, Grande, 0",
+			"PLANCHADO, Extra-grande, 6000",
+			"PLANCHADO_ESPECIAL, Único, 6000"
 	})
 	void precios_todasLasVariantesCoincidenConLaLista(String codigo, String variante, int esperado)
 			throws SQLException {
@@ -372,6 +377,100 @@ class MigracionFase1Test {
 				+ "AND p.requiere_pago_anticipado = 1 "
 				+ "AND p.vigente_desde = '2026-01-01' AND p.vigente_hasta IS NULL "
 				+ "AND p.activo = 1")).isOne();
+	}
+
+	// ----------------------------------------------------- V7: planchado
+
+	@Test
+	void planchado_v7CreaLosDoceTramosDeLaSpec() throws SQLException {
+		assertThat(consultarLista("""
+				SELECT desde || '=' || precio_total_centavos FROM servicio_tramo t
+				JOIN servicio s ON s.id = t.servicio_id
+				WHERE s.codigo = 'PLANCHADO' ORDER BY t.desde
+				""")).containsExactly(
+				"1=1500", "2=3000", "3=4500", "4=6000", "5=7500", "6=7000",
+				"7=8500", "8=10000", "9=11500", "10=12000", "11=13500", "12=12000");
+		// Cada tramo cubre exactamente su cantidad (desde = hasta) y está activo.
+		assertThat(contar("""
+				SELECT COUNT(*) FROM servicio_tramo t
+				JOIN servicio s ON s.id = t.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND t.desde <> t.hasta
+				""")).isZero();
+		assertThat(contar("""
+				SELECT COUNT(*) FROM servicio_tramo t
+				JOIN servicio s ON s.id = t.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND t.activo = 0
+				""")).isZero();
+	}
+
+	@Test
+	void planchado_v7LaTablaDeTramosRechazaPrecioCeroYDuplicados() {
+		// El CHECK del DDL y el UNIQUE (servicio_id, desde) defienden la tabla
+		// aunque alguien escriba fuera del servicio que valida la aplicación.
+		assertThatThrownBy(() -> ejecutar("""
+				INSERT INTO servicio_tramo (servicio_id, desde, hasta, precio_total_centavos)
+				VALUES ((SELECT id FROM servicio WHERE codigo = 'PLANCHADO'), 13, 13, 0)
+				"""))
+			.isInstanceOf(SQLException.class);
+
+		assertThatThrownBy(() -> ejecutar("""
+				INSERT INTO servicio_tramo (servicio_id, desde, hasta, precio_total_centavos)
+				VALUES ((SELECT id FROM servicio WHERE codigo = 'PLANCHADO'), 1, 1, 1500)
+				"""))
+			.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void planchado_v7LasVariantesSoloCuentanUnidades() throws SQLException {
+		assertThat(consultarInt("""
+				SELECT v.unidades_tramo FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Normal'
+				""")).isOne();
+		assertThat(consultarInt("""
+				SELECT v.unidades_tramo FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Grande'
+				""")).isEqualTo(2);
+		// Su precio propio queda en cero: el precio lo pone la tabla de tramos.
+		assertThat(precioVariante("PLANCHADO", "Normal")).isZero();
+		assertThat(precioVariante("PLANCHADO", "Grande")).isZero();
+		// La columna no admite valores no positivos.
+		assertThatThrownBy(() -> ejecutar("""
+				UPDATE servicio_variante SET unidades_tramo = 0
+				WHERE nombre = 'Normal'
+					AND servicio_id = (SELECT id FROM servicio WHERE codigo = 'PLANCHADO')
+				"""))
+			.isInstanceOf(SQLException.class);
+	}
+
+	@Test
+	void planchado_v7DesactivaExtraGrandeSinBorrarla() throws SQLException {
+		// ADR-046: nada se borra. La pieza pasa a PLANCHADO_ESPECIAL.
+		assertThat(contar("SELECT COUNT(*) FROM servicio_variante v "
+				+ "JOIN servicio s ON s.id = v.servicio_id "
+				+ "WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Extra-grande'")).isOne();
+		assertThat(consultarInt("""
+				SELECT v.activo FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'PLANCHADO' AND v.nombre = 'Extra-grande'
+				""")).isZero();
+		assertThat(precioVariante("PLANCHADO", "Extra-grande")).isEqualTo(6000);
+	}
+
+	@Test
+	void planchado_v7CreaElServicioEspecialAparte() throws SQLException {
+		assertThat(consultarInt("""
+				SELECT COUNT(*) FROM servicio
+				WHERE codigo = 'PLANCHADO_ESPECIAL' AND nombre = 'Planchado especial'
+				  AND tipo_calculo = 'POR_PIEZA' AND activo = 1 AND orden = 15
+				""")).isOne();
+		assertThat(precioVariante("PLANCHADO_ESPECIAL", "Único")).isEqualTo(6000);
+		assertThat(comisionVariante("PLANCHADO_ESPECIAL", "Único")).isEqualTo(3000);
+		// El especial no tiene tramos: no cuenta para el descuento por cantidad.
+		assertThat(contar("SELECT COUNT(*) FROM servicio_tramo t "
+				+ "JOIN servicio s ON s.id = t.servicio_id "
+				+ "WHERE s.codigo = 'PLANCHADO_ESPECIAL'")).isZero();
 	}
 
 	// ------------------------------------------------------- integridad

@@ -16,8 +16,11 @@ import java.util.Optional;
 
 /**
  * Repositorio JDBC del catálogo: SQL explícito con {@link JdbcClient}, sin ORM.
- * Las lecturas traen servicios y variantes en dos consultas y las agrupan en
- * memoria: el catálogo es pequeño y así se evita un recorrido por servicio.
+ * Las lecturas traen servicios, variantes y tramos en consultas separadas y los
+ * agrupan en memoria: el catálogo es pequeño y así se evita un recorrido por
+ * servicio. Los tramos viajan con el servicio, también los que están de baja:
+ * la pantalla los muestra para poder reactivarlos y la regla de venta filtra
+ * por {@code activo} (ADR-049).
  */
 @Repository
 public class JdbcCatalogoRepository implements CatalogoRepository {
@@ -28,7 +31,7 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 
 	private static final String COLUMNAS_VARIANTE = """
 			id, servicio_id, nombre, precio_centavos, precio_comision_centavos,
-			es_grande, es_extra_grande, activo""";
+			es_grande, es_extra_grande, activo, unidades_tramo""";
 
 	private static final RowMapper<Servicio> MAPEADOR_SERVICIO = (rs, fila) -> new Servicio(
 			rs.getLong("id"),
@@ -51,7 +54,8 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 			comisionONula(rs),
 			rs.getInt("es_grande") == 1,
 			rs.getInt("es_extra_grande") == 1,
-			rs.getInt("activo") == 1);
+			rs.getInt("activo") == 1,
+			rs.getInt("unidades_tramo"));
 
 	/** La comisión es nullable: {@code null} significa "sin comisión". */
 	private static Long comisionONula(ResultSet rs) throws SQLException {
@@ -60,9 +64,11 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 	}
 
 	private final JdbcClient jdbc;
+	private final TramoRepository tramos;
 
-	public JdbcCatalogoRepository(JdbcClient jdbc) {
+	public JdbcCatalogoRepository(JdbcClient jdbc, TramoRepository tramos) {
 		this.jdbc = jdbc;
+		this.tramos = tramos;
 	}
 
 	@Override
@@ -79,6 +85,8 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 				.add(variante);
 		}
 
+		Map<Long, List<Tramo>> tramosPorServicio = agruparTramos(tramos.listarTodos());
+
 		List<Servicio> servicios = jdbc.sql("""
 				SELECT %s FROM servicio ORDER BY orden, id
 				""".formatted(COLUMNAS_SERVICIO))
@@ -91,11 +99,16 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 					servicio.tipo(), servicio.minimoGramos(), servicio.minimoCentavos(),
 					servicio.requiereAutorizacion(), servicio.permitePromocion(),
 					servicio.activo(), servicio.orden(),
-					porServicio.getOrDefault(servicio.id(), List.of())));
+					porServicio.getOrDefault(servicio.id(), List.of()),
+					tramosPorServicio.getOrDefault(servicio.id(), List.of())));
 		}
 		return List.copyOf(completos);
 	}
 
+	/**
+	 * El servicio con sus variantes y su <strong>tabla completa</strong> de
+	 * tramos (también los inactivos): quien edita debe ver todo lo que hay.
+	 */
 	@Override
 	public Optional<Servicio> porId(long id) {
 		return jdbc.sql("""
@@ -107,7 +120,8 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 			.map(servicio -> new Servicio(servicio.id(), servicio.codigo(), servicio.nombre(),
 					servicio.tipo(), servicio.minimoGramos(), servicio.minimoCentavos(),
 					servicio.requiereAutorizacion(), servicio.permitePromocion(),
-					servicio.activo(), servicio.orden(), variantesDe(servicio.id())));
+					servicio.activo(), servicio.orden(), variantesDe(servicio.id()),
+					tramos.listarPorServicio(servicio.id())));
 	}
 
 	@Override
@@ -249,6 +263,16 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 			.param("servicio", servicioId)
 			.query(MAPEADOR_VARIANTE)
 			.list();
+	}
+
+	/** Los tramos agrupados por servicio, en el orden de la tabla. */
+	private static Map<Long, List<Tramo>> agruparTramos(List<Tramo> tramos) {
+		Map<Long, List<Tramo>> porServicio = new LinkedHashMap<>();
+		for (Tramo tramo : tramos) {
+			porServicio.computeIfAbsent(tramo.servicioId(), clave -> new ArrayList<>())
+				.add(tramo);
+		}
+		return porServicio;
 	}
 
 	/**

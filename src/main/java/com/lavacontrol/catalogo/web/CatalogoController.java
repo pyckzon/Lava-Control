@@ -1,6 +1,7 @@
 package com.lavacontrol.catalogo.web;
 
 import com.lavacontrol.catalogo.CatalogoService;
+import com.lavacontrol.catalogo.TramoService;
 import com.lavacontrol.catalogo.TipoCalculo;
 import com.lavacontrol.identity.Usuario;
 import com.lavacontrol.identity.UsuarioRepository;
@@ -35,13 +36,17 @@ public class CatalogoController {
 			"servicio", "Servicio creado.",
 			"editado", "Servicio actualizado.",
 			"variante", "Variante guardada.",
-			"estado", "Estado actualizado.");
+			"estado", "Estado actualizado.",
+			"tramos", "Tramos guardados.");
 
 	private final CatalogoService servicio;
+	private final TramoService tramos;
 	private final UsuarioRepository usuarios;
 
-	public CatalogoController(CatalogoService servicio, UsuarioRepository usuarios) {
+	public CatalogoController(CatalogoService servicio, TramoService tramos,
+			UsuarioRepository usuarios) {
 		this.servicio = servicio;
+		this.tramos = tramos;
 		this.usuarios = usuarios;
 	}
 
@@ -171,6 +176,27 @@ public class CatalogoController {
 		return "redirect:/catalogo?aviso=estado";
 	}
 
+	/**
+	 * Guardado de la tabla de tramos de un servicio (ADR-049). Solo el
+	 * administrador: la ruta está en la matriz de {@code SecurityConfig} y
+	 * {@link TramoService} vuelve a exigir el rol. Si la tabla no cierra no se
+	 * escribe nada y se repinta con lo capturado.
+	 */
+	@PostMapping("/{id}/tramos")
+	public String guardarTramos(@PathVariable long id,
+			@ModelAttribute("tramos") FormularioTramos form,
+			Authentication autenticacion, Model modelo) {
+		try {
+			tramos.guardar(id, form.getPrecios(), actor(autenticacion));
+		}
+		catch (ValidacionException e) {
+			pintar(modelo, new FormularioCatalogo(), null, e.errores(), null,
+					FormularioTramos.capturado(id, form.getPrecios()));
+			return "catalogo";
+		}
+		return "redirect:/catalogo?aviso=tramos";
+	}
+
 	/** El formulario de edición repintado con lo que el administrador envió. */
 	private static FormularioCatalogo formularioEditado(long servicioId, String nombre,
 			String minimoGramos, String minimoCentavos) {
@@ -209,12 +235,20 @@ public class CatalogoController {
 
 	private void pintar(Model modelo, FormularioCatalogo form, FormularioCatalogo edicion,
 			Map<String, String> errores, String aviso) {
+		pintar(modelo, form, edicion, errores, aviso, null);
+	}
+
+	private void pintar(Model modelo, FormularioCatalogo form, FormularioCatalogo edicion,
+			Map<String, String> errores, String aviso, FormularioTramos tramos) {
 		modelo.addAttribute("servicios", servicio.todos());
 		modelo.addAttribute("tipos", TipoCalculo.values());
 		modelo.addAttribute("form", form);
 		modelo.addAttribute("edicion", edicion);
 		modelo.addAttribute("errores", errores);
 		modelo.addAttribute("aviso", aviso);
+		// Con tramos capturados, la tarjeta repinta esos valores en vez de los
+		// de la base; sin captura (nulo) manda lo guardado.
+		modelo.addAttribute("tramos", tramos);
 	}
 
 	private Usuario actor(Authentication autenticacion) {
