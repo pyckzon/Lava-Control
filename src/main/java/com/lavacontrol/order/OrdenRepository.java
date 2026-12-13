@@ -1,5 +1,6 @@
 package com.lavacontrol.order;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -40,5 +41,18 @@ public interface OrdenRepository {
 
 	/** Si existe alguna línea con {@code autorizado_por IS NULL} (spec §10). */
 	boolean lineasPendientesDeAutorizacion(long ordenId);
+
+	/**
+	 * Órdenes que coinciden con la búsqueda, de más reciente a más antigua,
+	 * con su cliente y su aviso de costura pendiente ya resueltos en la misma
+	 * consulta. Todos los criterios son opcionales (vacío o {@code null} =
+	 * sin filtro): folio exacto, texto de cliente —nombre y teléfono
+	 * normalizados, comparación literal con {@code instr()}, igual que la
+	 * búsqueda de clientes—, estado y rango de creación en milisegundos UTC.
+	 * Se limita a {@code limite} filas (la pantalla usa 50).
+	 */
+	List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
+			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
+			int limite);
 
 }

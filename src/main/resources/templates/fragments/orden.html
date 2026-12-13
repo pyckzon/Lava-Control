@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<!--
+  Zona de líneas de la captura: se repinta completa tras cada línea agregada
+  (el swap es outerHTML sobre #zona-lineas). Los fragmentos no declaran
+  parámetros: leen form, servicios, servicio, subtotales, total, iva y
+  errorLinea del contexto, que el controlador siempre deja puestos. Los
+  totales los calcula el servidor; aquí solo se muestran.
+-->
+<div th:fragment="zonaLineas" id="zona-lineas">
+    <div class="resumen-error" role="alert" th:if="${errorLinea != null}">
+        <p th:text="${errorLinea}">Error</p>
+    </div>
+
+    <p class="vacio" th:if="${#lists.isEmpty(form.lineas)}">
+        Aún no hay líneas. Elija un servicio y agregue la primera.
+    </p>
+    <table class="tabla" th:unless="${#lists.isEmpty(form.lineas)}">
+        <caption class="oculto">Líneas de la nota</caption>
+        <thead>
+        <tr>
+            <th scope="col">#</th>
+            <th scope="col">Descripción</th>
+            <th scope="col">Peso / cantidad</th>
+            <th scope="col">Subtotal</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="fila, iter : ${form.lineas}">
+            <!--
+              Ocultos con el índice de la fila: «Agregar línea» los repinta en
+              la respuesta y «Guardar» los reenvía, así la nota completa llega
+              al servidor aunque la página se haya construido por partes.
+            -->
+            <td>
+                <span th:text="${iter.count}">1</span>
+                <input type="hidden" th:name="|lineas[${iter.index}].servicioId|"
+                       th:value="${fila.servicioId}">
+                <input type="hidden" th:name="|lineas[${iter.index}].varianteId|"
+                       th:value="${fila.varianteId != null ? fila.varianteId : ''}">
+                <input type="hidden" th:name="|lineas[${iter.index}].cantidad|"
+                       th:value="${fila.cantidad != null ? fila.cantidad : ''}">
+                <input type="hidden" th:name="|lineas[${iter.index}].pesoGramos|"
+                       th:value="${fila.pesoGramos != null ? fila.pesoGramos : ''}">
+                <input type="hidden" th:name="|lineas[${iter.index}].cargas|"
+                       th:value="${fila.cargas != null ? fila.cargas : ''}">
+                <input type="hidden" th:name="|lineas[${iter.index}].montoCentavos|"
+                       th:value="${fila.montoCentavos != null ? fila.montoCentavos : ''}">
+                <input type="hidden" th:name="|lineas[${iter.index}].descripcion|"
+                       th:value="${fila.descripcion != null ? fila.descripcion : ''}">
+            </td>
+            <td th:text="${fila.descripcion}">Descripción</td>
+            <td th:text="${fila.pesoGramos != null and fila.pesoGramos > 0
+                    ? formato.kilogramos(fila.pesoGramos)
+                    : (fila.cantidad != null and fila.cantidad > 0 ? '× ' + fila.cantidad : '—')}">—</td>
+            <td th:text="${subtotales == null ? '—' : formato.pesos(subtotales[iter.index].centavos())}">$0.00</td>
+        </tr>
+        </tbody>
+    </table>
+
+    <h2>Agregar línea</h2>
+    <div class="campo">
+        <label for="servicioId">Servicio</label>
+        <!-- Sin required: el navegador no debe bloquear el guardado de la
+             nota; quién valida la línea nueva es el dominio, no JS. -->
+        <select id="servicioId" name="servicioId"
+                th:attr="hx-get=@{/ordenes/nueva/campos}, hx-include='#servicioId'"
+                hx-trigger="change" hx-target="#campos-linea" hx-swap="outerHTML">
+            <option value="">— Elija un servicio —</option>
+            <option th:each="s : ${servicios}" th:value="${s.id}" th:text="${s.nombre}"
+                    th:selected="${form.servicioId != null and form.servicioId == s.id}">Servicio</option>
+        </select>
+    </div>
+    <div th:replace="~{fragments/orden :: camposLinea}"></div>
+    <button type="button" class="primario" id="agregar-linea"
+            th:attr="hx-post=@{/ordenes/nueva/lineas}, hx-include='#form-orden'"
+            hx-target="#zona-lineas" hx-swap="outerHTML">Agregar línea</button>
+
+    <div id="resumen" class="tarjeta">
+        <h2>Resumen</h2>
+        <p><strong>Total</strong>
+            <span th:text="${total == null ? '—' : formato.pesos(total.centavos())}">$0.00</span></p>
+        <p class="texto-secundario">IVA incluido 16%:
+            <span th:text="${iva == null ? '—' : formato.pesos(iva.centavos())}">$0.00</span>
+            (informativo)</p>
+    </div>
+</div>
+
+<!--
+  Campos de la línea según el tipo de servicio, cargados con HTMX al elegir
+  el servicio (swap outerHTML sobre #campos-linea) y también al repintar la
+  captura tras un 422, conservando lo capturado.
+-->
+<div th:fragment="camposLinea" id="campos-linea">
+    <div th:if="${servicio != null}">
+        <div class="campo" th:unless="${#lists.isEmpty(servicio.variantes())}">
+            <label for="varianteId">Variante</label>
+            <!-- Sin required: como los demás campos de la línea, manda el
+                 dominio al agregar y al guardar. -->
+            <select id="varianteId" name="varianteId">
+                <option th:each="v : ${servicio.variantes()}" th:value="${v.id}"
+                        th:text="${v.nombre}"
+                        th:selected="${form.varianteId != null and form.varianteId == v.id}">Variante</option>
+            </select>
+        </div>
+
+        <!-- Por kilo: peso en kg con el mínimo visible y cargas (solo lavado y secado). -->
+        <div class="campo" th:if="${servicio.tipo().name() == 'POR_KG'}">
+            <label for="peso">Peso (kg)</label>
+            <input type="number" id="peso" name="peso" min="0" step="0.001"
+                   inputmode="decimal" th:value="${form.peso}">
+            <p class="ayuda" th:if="${servicio.minimoGramos() > 0}"
+               th:text="|Mínimo ${formato.kilogramos(servicio.minimoGramos())} para este servicio.|">Mínimo 5 kg</p>
+            <p class="ayuda" th:if="${servicio.minimoCentavos() > 0}"
+               th:text="|Mínimo de cobro ${formato.pesos(servicio.minimoCentavos())}.|">Mínimo de cobro $75.00</p>
+            <p class="ayuda">El peso facturable es el mayor entre el peso real y el mínimo del servicio.</p>
+        </div>
+        <div class="campo" th:if="${servicio.tipo().name() == 'POR_KG'}">
+            <label for="cargas">Cargas</label>
+            <input type="number" id="cargas" name="cargas" min="1" step="1"
+                   th:value="${form.cargas != null ? form.cargas : '1'}">
+        </div>
+
+        <!-- Por tamaño o pieza: cantidad. -->
+        <div class="campo"
+             th:if="${servicio.tipo().name() == 'POR_TAMANO' or servicio.tipo().name() == 'POR_PIEZA' or servicio.tipo().name() == 'POR_PIEZA_GRANDE'}">
+            <label for="cantidad">Cantidad</label>
+            <input type="number" id="cantidad" name="cantidad" min="1" step="1"
+                   th:value="${form.cantidad != null ? form.cantidad : '1'}">
+        </div>
+
+        <!-- Precio variable: monto capturado y descripción (quedan pendientes de autorizar). -->
+        <div th:if="${servicio.tipo().name() == 'PRECIO_VARIABLE'}">
+            <div class="campo">
+                <label for="monto">Monto</label>
+                <input type="number" id="monto" name="monto" min="0" step="0.01"
+                       inputmode="decimal" th:value="${form.monto}">
+                <p class="ayuda">En pesos. La línea queda pendiente de autorización del administrador.</p>
+            </div>
+            <div class="campo">
+                <label for="descripcion">Descripción</label>
+                <input type="text" id="descripcion" name="descripcion" maxlength="120"
+                       th:value="${form.descripcion}">
+            </div>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

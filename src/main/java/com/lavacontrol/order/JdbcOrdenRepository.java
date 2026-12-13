@@ -24,21 +24,34 @@ import java.util.Optional;
 @Repository
 public class JdbcOrdenRepository implements OrdenRepository {
 
-	private static final String COLUMNAS_ORDEN = """
-			id, folio, cliente_id, estado, creado_at, actualizado_at,
-			fecha_entrega_estimada, subtotal_centavos, ahorro_promocion_centavos,
-			domicilio_centavos, iva_centavos, total_centavos, anticipo_centavos,
-			saldo_centavos, creado_por, version, notas""";
-
 	private static final String COLUMNAS_ITEM = """
 			id, orden_id, linea, servicio_id, variante_id, descripcion, cantidad,
 			peso_gramos, peso_facturable_gramos, cargas, precio_unitario_centavos,
 			multiplicador, subtotal_centavos, iva_centavos, autorizado_por,
 			observaciones""";
 
+	/** Columnas de {@code orden}, en el orden del mapeo. */
+	private static final List<String> COLUMNAS_ORDEN = List.of(
+			"id", "folio", "cliente_id", "estado", "creado_at", "actualizado_at",
+			"fecha_entrega_estimada", "subtotal_centavos", "ahorro_promocion_centavos",
+			"domicilio_centavos", "iva_centavos", "total_centavos", "anticipo_centavos",
+			"saldo_centavos", "creado_por", "version", "notas");
+
 	private static final RowMapper<Orden> MAPEADOR_ORDEN = JdbcOrdenRepository::mapearOrden;
 
 	private static final RowMapper<OrdenItem> MAPEADOR_ITEM = JdbcOrdenRepository::mapearItem;
+
+	/** Las columnas de {@code orden} con el prefijo indicado (`` o nada). */
+	private static String columnasOrden(String prefijo) {
+		StringBuilder texto = new StringBuilder();
+		for (String columna : COLUMNAS_ORDEN) {
+			if (texto.length() > 0) {
+				texto.append(", ");
+			}
+			texto.append(prefijo).append(columna);
+		}
+		return texto.toString();
+	}
 
 	private final JdbcClient jdbc;
 
@@ -128,7 +141,7 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	public Optional<Orden> porFolio(String folio) {
 		return jdbc.sql("""
 				SELECT %s FROM orden WHERE folio = :folio
-				""".formatted(COLUMNAS_ORDEN))
+				""".formatted(columnasOrden("")))
 			.param("folio", folio)
 			.query(MAPEADOR_ORDEN)
 			.optional()
@@ -160,6 +173,47 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.query(Integer.class)
 			.single();
 		return existe == 1;
+	}
+
+	@Override
+	public List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
+			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
+			int limite) {
+		// Una sola consulta trae la orden, el cliente y el aviso de costura
+		// pendiente: sin una lectura por fila. El texto de cliente se compara
+		// contra las columnas normalizadas con instr() (literal), como la
+		// búsqueda de clientes (ADR-048): un % o _ tecleado no actúa como
+		// comodín.
+		return jdbc.sql("""
+				SELECT %s, c.nombre AS cliente_nombre, c.telefono AS cliente_telefono,
+				       EXISTS(SELECT 1 FROM orden_item i
+				              WHERE i.orden_id = o.id AND i.autorizado_por IS NULL)
+				       AS costura_pendiente
+				FROM orden o
+				JOIN cliente c ON c.id = o.cliente_id
+				WHERE (:folio = '' OR o.folio = :folio)
+				  AND (:estado = '' OR o.estado = :estado)
+				  AND (:desde IS NULL OR o.creado_at >= :desde)
+				  AND (:hasta IS NULL OR o.creado_at < :hasta)
+				  AND (
+				       (:nombre = '' AND :digitos = '')
+				    OR (:nombre <> '' AND instr(c.nombre_normalizado, :nombre) > 0)
+				    OR (:digitos <> '' AND instr(c.telefono_normalizado, :digitos) > 0)
+				  )
+				ORDER BY o.creado_at DESC, o.id DESC
+				LIMIT :limite
+				""".formatted(columnasOrden("o.")))
+			.param("folio", folio)
+			.param("estado", estado == null ? "" : estado.name())
+			.param("desde", creadoDesde)
+			.param("hasta", creadoHasta)
+			.param("nombre", nombreNormalizado)
+			.param("digitos", digitosTelefono)
+			.param("limite", limite)
+			.query((rs, fila) -> new OrdenEnLista(mapearOrden(rs, fila),
+					rs.getString("cliente_nombre"), rs.getString("cliente_telefono"),
+					rs.getInt("costura_pendiente") == 1))
+			.list();
 	}
 
 	private List<OrdenItem> itemsDe(long ordenId) {

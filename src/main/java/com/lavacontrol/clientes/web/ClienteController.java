@@ -24,11 +24,12 @@ import java.util.Map;
  * Administrador; Soporte queda fuera por la matriz de {@code SecurityConfig} y
  * el servicio vuelve a comprobarlo.
  *
- * <p>Los endpoints {@code /clientes/buscar}, {@code /clientes/{id}/seleccion} y
- * {@code /clientes/rapido} devuelven fragmentos para que la captura de la orden
- * busque y dé de alta al cliente <strong>sin salir de la nota</strong>. La
- * pantalla de órdenes solo tiene que incluir
- * {@code fragments/cliente :: buscador} y {@code :: rapido}.</p>
+ * <p>Los endpoints {@code /clientes/buscar}, {@code /clientes/{id}/seleccion},
+ * {@code GET /clientes/rapido} y {@code POST /clientes/rapido} devuelven
+ * fragmentos para que la captura de la orden busque, muestre y dé de alta al
+ * cliente <strong>sin salir de la nota</strong>: la pantalla de órdenes
+ * incluye {@code fragments/cliente :: buscador} y {@code :: seleccionado}, y
+ * abre el alta rápida con HTMX.</p>
  */
 @Controller
 @RequestMapping("/clientes")
@@ -146,6 +147,17 @@ public class ClienteController {
 	public String seleccionar(@PathVariable long id, Model modelo) {
 		modelo.addAttribute("cliente", servicio.porId(id));
 		return "fragments/cliente :: seleccionado";
+	}
+
+	/**
+	 * Alta rápida dentro de la nota: devuelve el formulario vacío para que la
+	 * pantalla de órdenes lo abra con HTMX sin recargar (ADR-047).
+	 */
+	@GetMapping("/rapido")
+	public String rapido(Model modelo) {
+		modelo.addAttribute("form", new FormularioCliente());
+		modelo.addAttribute("errores", Map.of());
+		return "fragments/cliente :: rapido";
 	}
 
 	/**

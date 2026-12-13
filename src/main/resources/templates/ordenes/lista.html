@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Órdenes')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Órdenes</h1>
+
+    <p class="aviso aviso-info" role="alert" th:if="${fechaInvalida}">
+        Alguna fecha no es válida. Use el formato aaaa-mm-dd.
+    </p>
+
+    <section class="tarjeta">
+        <h2>Buscar</h2>
+        <form class="formulario formulario-en-linea" th:action="@{/ordenes}" method="get">
+            <div class="campo">
+                <label for="folio">Folio</label>
+                <input type="search" id="folio" name="folio" autocomplete="off"
+                       th:value="${folio}" placeholder="LAV-2026-000001">
+            </div>
+            <div class="campo">
+                <label for="q">Cliente o teléfono</label>
+                <input type="search" id="q" name="q" autocomplete="off"
+                       th:value="${consulta}" placeholder="Nombre o teléfono">
+            </div>
+            <div class="campo">
+                <label for="estado">Estado</label>
+                <select id="estado" name="estado">
+                    <option value="">Todos</option>
+                    <option th:each="e : ${estados}" th:value="${e.name()}"
+                            th:text="${e.etiqueta()}"
+                            th:selected="${estado == e.name()}">Recibida</option>
+                </select>
+            </div>
+            <div class="campo">
+                <label for="fecha">Fecha</label>
+                <input type="date" id="fecha" name="fecha" th:value="${fecha}">
+            </div>
+            <button type="submit" class="primario">Buscar</button>
+            <a class="secundario" th:href="@{/ordenes}"
+               th:if="${!#strings.isEmpty(folio) or !#strings.isEmpty(consulta)
+                       or !#strings.isEmpty(estado) or !#strings.isEmpty(fecha)}">Ver todas</a>
+        </form>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Resultados</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(resultados)}">
+            No se encontraron órdenes con ese criterio.
+        </p>
+        <table class="tabla" th:unless="${#lists.isEmpty(resultados)}">
+            <caption class="oculto">Órdenes que coinciden con la búsqueda</caption>
+            <thead>
+            <tr>
+                <th scope="col">Folio</th>
+                <th scope="col">Cliente</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Total</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="fila : ${resultados}">
+                <td>
+                    <a th:href="@{/ordenes/{f}(f=${fila.orden().folio()})}"
+                       th:text="${fila.orden().folio()}">LAV-2026-000001</a>
+                </td>
+                <td>
+                    <span th:text="${fila.clienteNombre()}">Nombre del cliente</span>
+                    <span class="texto-secundario"
+                          th:text="| · ${fila.clienteTelefono()}|">· 000 000 0000</span>
+                </td>
+                <td>
+                    <span class="insignia"
+                          th:classappend="${fila.orden().estado().name() == 'CANCELADA' ? 'insignia-inactivo' : (fila.orden().estado().name() == 'LISTA' or fila.orden().estado().name() == 'ENTREGADA') ? 'insignia-activo' : ''}"
+                          th:text="${fila.orden().estado().etiqueta()}">Recibida</span>
+                    <p class="aviso aviso-info" th:if="${fila.costuraPendiente()}"
+                       role="status">Costura pendiente de autorización del administrador</p>
+                </td>
+                <td th:text="${#temporals.format(fila.orden().creadoAt().atZone(zona), 'dd/MM/yyyy')}">08/12/2026</td>
+                <td th:text="${formato.pesos(fila.orden().total().centavos())}">$0.00</td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="ayuda" th:unless="${#lists.isEmpty(resultados)}">
+            Se muestran las órdenes más recientes primero.
+        </p>
+    </section>
+</main>
+
+</body>
+</html>

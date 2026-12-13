@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Detalle de orden')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1 th:text="|Orden ${orden.folio()}|">Orden LAV-2026-000001</h1>
+
+    <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+
+    <section class="tarjeta">
+        <h2>Datos</h2>
+        <p th:if="${cliente != null}">
+            <strong>Cliente:</strong>
+            <span th:text="${cliente.nombre()}">Nombre</span>
+            <span class="texto-secundario" th:text="| · ${cliente.telefono()}|">· 000 000 0000</span>
+        </p>
+        <p>
+            <strong>Estado:</strong>
+            <span class="insignia"
+                  th:classappend="${orden.estado().name() == 'CANCELADA' ? 'insignia-inactivo' : (orden.estado().name() == 'LISTA' or orden.estado().name() == 'ENTREGADA') ? 'insignia-activo' : ''}"
+                  th:text="${orden.estado().etiqueta()}">Recibida</span>
+        </p>
+        <p>
+            <strong>Fecha:</strong>
+            <span th:text="${#temporals.format(orden.creadoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</span>
+        </p>
+        <p class="aviso aviso-info" role="status" th:if="${costuraPendiente}">
+            Esta orden tiene costura pendiente de autorización. No se puede pasar
+            a proceso hasta que el administrador la autorice.
+        </p>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Líneas</h2>
+        <table class="tabla">
+            <caption class="oculto">Líneas de la orden con su snapshot</caption>
+            <thead>
+            <tr>
+                <th scope="col">#</th>
+                <th scope="col">Descripción</th>
+                <th scope="col">Peso / cantidad</th>
+                <th scope="col">Precio</th>
+                <th scope="col">Subtotal</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${orden.items()}">
+                <td th:text="${item.linea()}">1</td>
+                <td th:text="${item.descripcion()}">Descripción</td>
+                <td th:text="${item.pesoFacturable().gramos() > 0
+                        ? formato.kilogramos(item.pesoFacturable().gramos())
+                        : '× ' + item.cantidad()}">× 1</td>
+                <td th:text="${item.precioUnitario().centavos() > 0
+                        ? formato.pesos(item.precioUnitario().centavos()) : '—'}">$20.00</td>
+                <td th:text="${formato.pesos(item.subtotal().centavos())}">$124.00</td>
+            </tr>
+            </tbody>
+        </table>
+        <p><strong>Total</strong>
+            <span th:text="${formato.pesos(orden.total().centavos())}">$124.00</span></p>
+        <p class="texto-secundario">IVA incluido 16%:
+            <span th:text="${formato.pesos(orden.iva().centavos())}">$17.10</span>
+            (informativo)</p>
+    </section>
+
+    <!-- Acciones de §9: una sola primaria por pantalla; ENTREGADA se omite
+         en Fase 1 (§14.2) porque no se puede entregar con saldo. -->
+    <section class="tarjeta" th:unless="${orden.estado().esTerminal()}">
+        <h2>Acciones</h2>
+
+        <form class="formulario-en-linea"
+              th:if="${orden.estado().name() == 'RECIBIDA' and !costuraPendiente}"
+              th:action="@{/ordenes/{folio}/procesar(folio=${orden.folio()})}" method="post">
+            <button type="submit" class="primario"
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a EN_PROCESO</button>
+        </form>
+
+        <form class="formulario-en-linea"
+              th:if="${orden.estado().name() == 'EN_PROCESO' and !costuraPendiente}"
+              th:action="@{/ordenes/{folio}/lista(folio=${orden.folio()})}" method="post">
+            <button type="submit" class="primario"
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a LISTA</button>
+        </form>
+
+        <form class="formulario-en-linea"
+              th:if="${esAdmin and orden.estado().name() == 'LISTA'}"
+              th:action="@{/ordenes/{folio}/reproceso(folio=${orden.folio()})}" method="post">
+            <button type="submit" class="secundario"
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Volver a EN_PROCESO</button>
+            <span class="ayuda">Reproceso: solo el administrador.</span>
+        </form>
+
+        <p class="aviso aviso-info" role="status"
+           th:if="${!esAdmin and !orden.estado().esTerminal()}">
+            Solo el administrador puede cancelar esta orden.
+        </p>
+
+        <details class="confirmacion" th:if="${esAdmin}">
+            <summary>Cancelar orden</summary>
+            <p>¿Está seguro de que desea cancelar esta orden? Esta acción no se puede deshacer.</p>
+            <form th:action="@{/ordenes/{folio}/cancelar(folio=${orden.folio()})}" method="post">
+                <div class="campo">
+                    <label for="motivo">Motivo</label>
+                    <textarea id="motivo" name="motivo" rows="2" maxlength="300"
+                              placeholder="Por qué se cancela" required></textarea>
+                </div>
+                <button type="submit" class="peligro">Cancelar orden</button>
+            </form>
+        </details>
+    </section>
+
+    <p class="aviso aviso-info" role="status" th:if="${orden.estado().name() == 'CANCELADA'}">
+        Esta orden fue cancelada. Sus líneas se conservan para el historial.
+    </p>
+
+    <p>
+        <a class="secundario" th:href="@{/ordenes}"
+           th:attr="autofocus=${hayAccion ? null : 'autofocus'}">Volver a la lista</a>
+    </p>
+</main>
+
+</body>
+</html>

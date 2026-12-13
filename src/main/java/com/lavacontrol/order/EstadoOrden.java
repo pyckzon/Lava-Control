@@ -31,6 +31,17 @@ public enum EstadoOrden {
 		return this == ENTREGADA || this == CANCELADA;
 	}
 
+	/** Nombre para mostrar en pantallas, en español (spec §14). */
+	public String etiqueta() {
+		return switch (this) {
+			case RECIBIDA -> "Recibida";
+			case EN_PROCESO -> "En proceso";
+			case LISTA -> "Lista";
+			case ENTREGADA -> "Entregada";
+			case CANCELADA -> "Cancelada";
+		};
+	}
+
 	/**
 	 * Exige que la transición sea legal (spec §9): primero la tabla de
 	 * transiciones, luego el rol y al final las guardas.

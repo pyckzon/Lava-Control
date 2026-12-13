@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Nueva orden')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido">
+    <h1>Nueva orden</h1>
+
+    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+
+    <!--
+      El buscador vive en SU propia forma, fuera de #form-orden: al pulsar
+      Enter el navegador enviaría la forma que contiene el campo, y si el
+      campo estuviera en la nota, Enter guardaría la orden mientras se
+      busca al cliente. Aquí Enter dispara la búsqueda por HTMX. El flujo no
+      cambia: buscar → crear o elegir → líneas → guardar; el foco inicial
+      sigue en el buscador (autofocus) y F3 vuelve a él.
+    -->
+    <form id="form-buscar-cliente" class="formulario"
+          th:attr="hx-get=@{/clientes/buscar}"
+          hx-target="#resultados-cliente" hx-swap="innerHTML">
+        <section class="tarjeta">
+            <h2>Cliente</h2>
+            <div th:replace="~{fragments/cliente :: buscador}"></div>
+            <button type="button" class="secundario"
+                    th:attr="hx-get=@{/clientes/rapido}"
+                    hx-target="#alta-rapida" hx-swap="innerHTML">Crear cliente nuevo</button>
+        </section>
+    </form>
+
+    <!--
+      Una sola página (UX §4): el cliente elegido, las líneas y el total
+      visibles a la vez. Los totales no viajan en el formulario: los calcula
+      el servidor en cada vista previa y al guardar.
+    -->
+    <form id="form-orden" class="formulario" th:action="@{/ordenes/nueva}" method="post">
+
+        <section class="tarjeta">
+            <h2 th:if="${cliente != null}">Cliente elegido</h2>
+            <!-- Siempre presente: el alta rápida reemplaza este bloque con un
+                 OOB y ahí vive el oculto clienteId que viaja con la nota. -->
+            <div id="cliente-seleccionado" aria-live="polite">
+                <th:block th:if="${cliente != null}">
+                    <div th:replace="~{fragments/cliente :: seleccionado(${cliente})}"></div>
+                </th:block>
+                <p class="ayuda" th:if="${cliente == null}">
+                    Elija un cliente arriba o créelo aquí mismo, sin salir de la nota.
+                </p>
+            </div>
+            <p class="error-campo" th:if="${errores.containsKey('clienteId')}"
+               th:text="${errores['clienteId']}">Error</p>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Líneas</h2>
+            <div th:replace="~{fragments/orden :: zonaLineas}"></div>
+        </section>
+
+        <button type="submit" class="primario" id="guardar">Guardar orden</button>
+        <a class="secundario" th:href="@{/ordenes}">Volver</a>
+    </form>
+
+    <!-- Fuera de ambas formas: el alta rápida de cliente trae su propio
+         <form> y no puede anidarse (ADR-047). -->
+    <div id="alta-rapida" aria-live="polite"></div>
+</main>
+
+</body>
+</html>

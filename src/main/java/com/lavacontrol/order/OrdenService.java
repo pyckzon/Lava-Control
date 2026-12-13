@@ -12,6 +12,7 @@ import com.lavacontrol.identity.Usuario;
 import com.lavacontrol.shared.AccesoDenegadoException;
 import com.lavacontrol.shared.ConflictoException;
 import com.lavacontrol.shared.Dinero;
+import com.lavacontrol.shared.LavaBusinessProperties;
 import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
@@ -60,19 +61,26 @@ public class OrdenService {
 	/** Formato {@code LAV-AAAA-000001} (spec §8). */
 	private static final String PREFIJO_FOLIO = "LAV";
 
+	/** Filas máximas de la pantalla de búsqueda: lista sin paginación (§14). */
+	private static final int LIMITE_BUSQUEDA = 50;
+
 	private final OrdenRepository ordenes;
 	private final CatalogoService catalogo;
 	private final ClienteService clientes;
 	private final AuditoriaService auditoria;
 	private final Reloj reloj;
+	private final LavaBusinessProperties configuracion;
 
 	public OrdenService(OrdenRepository ordenes, CatalogoService catalogo,
-			ClienteService clientes, AuditoriaService auditoria, Reloj reloj) {
+			ClienteService clientes, AuditoriaService auditoria, Reloj reloj,
+			LavaBusinessProperties configuracion) {
 		this.ordenes = Objects.requireNonNull(ordenes, "el repositorio no puede ser nulo");
 		this.catalogo = Objects.requireNonNull(catalogo, "el catálogo no puede ser nulo");
 		this.clientes = Objects.requireNonNull(clientes, "el servicio de clientes no puede ser nulo");
 		this.auditoria = Objects.requireNonNull(auditoria, "el servicio de auditoría no puede ser nulo");
 		this.reloj = Objects.requireNonNull(reloj, "el reloj no puede ser nulo");
+		this.configuracion = Objects.requireNonNull(configuracion,
+				"la configuración no puede ser nula");
 	}
 
 	// ------------------------------------------------------------- lecturas
@@ -85,6 +93,67 @@ public class OrdenService {
 		exigirOperadorOAdministrador(actor, "consultar órdenes");
 		return ordenes.porFolio(recortar(folio))
 			.orElseThrow(() -> new NoEncontradoException("Orden no encontrada."));
+	}
+
+	/**
+	 * Búsqueda para la pantalla de Órdenes (spec §14): folio exacto, texto de
+	 * cliente o teléfono —normalizado y literal, igual que la búsqueda de
+	 * clientes (ADR-048)—, estado y fecha de creación, todos opcionales. Más
+	 * recientes primero, hasta {@value #LIMITE_BUSQUEDA} resultados, con el
+	 * cliente y el aviso de costura pendiente de cada uno ya resueltos (spec
+	 * §10). Solo operador y administrador.
+	 */
+	public List<OrdenEnLista> buscar(String folio, String consulta, String estado,
+			LocalDate fecha, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "buscar órdenes");
+		String limpio = recortar(consulta);
+		EstadoOrden estadoBuscado = parsearEstado(estado);
+		Long creadoDesde = null;
+		Long creadoHasta = null;
+		if (fecha != null) {
+			// El filtro es por día de negocio: se convierte a los límites en
+			// milisegundos UTC con LA MISMA zona que usan las pantallas para
+			// mostrar las fechas (LavaBusinessProperties.zona()), nunca la del
+			// sistema.
+			creadoDesde = fecha.atStartOfDay(configuracion.zona()).toInstant().toEpochMilli();
+			creadoHasta = fecha.plusDays(1).atStartOfDay(configuracion.zona()).toInstant()
+				.toEpochMilli();
+		}
+		return ordenes.buscar(recortar(folio), ClienteService.normalizarNombre(limpio),
+				ClienteService.soloDigitos(limpio), estadoBuscado, creadoDesde, creadoHasta,
+				LIMITE_BUSQUEDA);
+	}
+
+	/** Si la orden tiene líneas de costura pendientes de autorización (§10). */
+	public boolean costuraPendiente(Orden orden) {
+		return ordenes.lineasPendientesDeAutorizacion(orden.id());
+	}
+
+	/**
+	 * Vista previa de la captura (spec §7): resuelve el snapshot del catálogo
+	 * y las reglas de las líneas con <strong>exactamente</strong> la misma
+	 * resolución que hará {@link #crear}, y calcula con
+	 * {@link CalculadoraOrden} sin escribir nada. Así lo agregado en pantalla
+	 * siempre puede guardarse.
+	 */
+	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas) {
+		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
+		List<LineaResuelta> resueltas = resolver(lineas);
+		return CalculadoraOrden.calcular(
+				resueltas.stream().map(LineaResuelta::calculable).toList());
+	}
+
+	private static EstadoOrden parsearEstado(String estado) {
+		String limpio = recortar(estado);
+		if (limpio.isEmpty()) {
+			return null;
+		}
+		try {
+			return EstadoOrden.valueOf(limpio);
+		}
+		catch (IllegalArgumentException ex) {
+			throw new ReglaNegocioException("Estado de orden no reconocido: " + limpio + ".");
+		}
 	}
 
 	// ----------------------------------------------------------- escrituras
@@ -114,21 +183,10 @@ public class OrdenService {
 
 		// Resolución del snapshot del catálogo (cargado una sola vez e
 		// indexado por id) + validación de la línea como dato a persistir;
-		// todo antes de tocar la secuencia del folio.
-		IndiceCatalogo indice = IndiceCatalogo.de(catalogo.todos());
-		List<LineaResuelta> resueltas = new ArrayList<>(lineas.size());
-		List<LineaOrden> calculables = new ArrayList<>(lineas.size());
-		for (int i = 0; i < lineas.size(); i++) {
-			LineaSolicitada solicitada = Objects.requireNonNull(lineas.get(i),
-					"la orden no puede contener líneas nulas");
-			validarLineaPersistida(solicitada, i + 1);
-			Servicio servicio = indice.servicio(solicitada.servicioId());
-			VarianteServicio variante = indice.variante(solicitada.varianteId());
-			LineaOrden calculable = new LineaOrden(servicio, variante, solicitada.cantidad(),
-					new Peso(solicitada.pesoGramos()), solicitada.montoCentavos());
-			calculables.add(calculable);
-			resueltas.add(new LineaResuelta(solicitada, servicio, calculable));
-		}
+		// todo antes de tocar la secuencia del folio. Es la misma resolución
+		// que usa la vista previa de la captura.
+		List<LineaResuelta> resueltas = resolver(lineas);
+		List<LineaOrden> calculables = resueltas.stream().map(LineaResuelta::calculable).toList();
 
 		// El servidor calcula: aquí es donde viven las reglas de §7.1.
 		OrdenCalculada calculada = CalculadoraOrden.calcular(calculables);
@@ -225,12 +283,47 @@ public class OrdenService {
 	}
 
 	/**
+	 * Resuelve el snapshot del catálogo para las líneas: carga el catálogo una
+	 * sola vez, lo indexa por id, valida la línea como dato a persistir y la
+	 * regla de venta (ADR-046). Es el camino único de resolución de
+	 * {@link #crear} y {@link #previsualizar}, para que la vista previa no
+	 * pueda diferir del guardado.
+	 */
+	private List<LineaResuelta> resolver(List<LineaSolicitada> lineas) {
+		IndiceCatalogo indice = IndiceCatalogo.de(catalogo.todos());
+		List<LineaResuelta> resueltas = new ArrayList<>(lineas.size());
+		for (int i = 0; i < lineas.size(); i++) {
+			LineaSolicitada solicitada = Objects.requireNonNull(lineas.get(i),
+					"la orden no puede contener líneas nulas");
+			validarLineaPersistida(solicitada, i + 1);
+			Servicio servicio = indice.servicio(solicitada.servicioId());
+			// Un borrador o un servicio inactivo no se cobra aunque el
+			// navegador lo mande.
+			if (!servicio.vendible()) {
+				throw new ReglaNegocioException("El servicio \"" + servicio.nombre()
+						+ "\" no está disponible para vender.");
+			}
+			VarianteServicio variante = indice.variante(solicitada.varianteId());
+			resueltas.add(new LineaResuelta(solicitada, servicio,
+					new LineaOrden(servicio, variante, solicitada.cantidad(),
+							new Peso(solicitada.pesoGramos()), solicitada.montoCentavos())));
+		}
+		return resueltas;
+	}
+
+	/**
 	 * Reglas de la línea como dato a persistir (spec §4: los {@code CHECK} de
 	 * la base son la última red, la validación principal es del dominio). El
 	 * resto de las reglas —cantidad, peso en piezas, monto de costura,
 	 * precios— las aplica {@link CalculadoraOrden}.
 	 */
 	private static void validarLineaPersistida(LineaSolicitada linea, int posicion) {
+		// Una línea sin servicio no es recurso inexistente: es una línea
+		// malformada y se rechaza como regla (422), nunca como 404.
+		if (linea.servicioId() <= 0) {
+			throw new ReglaNegocioException(
+					"La línea " + posicion + " debe indicar un servicio.");
+		}
 		if (linea.pesoGramos() < 0) {
 			throw new ReglaNegocioException(
 					"El peso de la línea " + posicion + " no puede ser negativo.");

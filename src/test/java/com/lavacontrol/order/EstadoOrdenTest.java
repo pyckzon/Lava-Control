@@ -184,4 +184,13 @@ class EstadoOrdenTest {
 		assertThat(EstadoOrden.LISTA.esTerminal()).isFalse();
 	}
 
+	@Test
+	void lasEtiquetasDeEstadoEstanEnEspanol() {
+		assertThat(EstadoOrden.RECIBIDA.etiqueta()).isEqualTo("Recibida");
+		assertThat(EstadoOrden.EN_PROCESO.etiqueta()).isEqualTo("En proceso");
+		assertThat(EstadoOrden.LISTA.etiqueta()).isEqualTo("Lista");
+		assertThat(EstadoOrden.ENTREGADA.etiqueta()).isEqualTo("Entregada");
+		assertThat(EstadoOrden.CANCELADA.etiqueta()).isEqualTo("Cancelada");
+	}
+
 }

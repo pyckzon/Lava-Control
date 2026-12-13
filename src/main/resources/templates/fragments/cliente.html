@@ -49,19 +49,13 @@
 </div>
 
 <!--
-  Bloque completo de cliente para la captura de la orden: buscador, cliente
-  seleccionado y alta rápida. La pantalla de órdenes solo incluye este bloque;
-  no necesita saber nada más de los clientes.
+  Bloque de cliente para la captura de la orden: buscador + selección +
+  alta rápida. La pantalla de órdenes incluye los fragmentos por separado
+  (el buscador va en su propia forma), pero esta es la composición completa.
 -->
-<div th:fragment="bloqueCliente">
-    <div th:replace="~{fragments/cliente :: buscador}"></div>
-    <div id="cliente-seleccionado" aria-live="polite"></div>
-    <div id="alta-rapida" aria-live="polite"></div>
-</div>
-
 <div th:fragment="buscador" class="campo">
     <label for="buscar-cliente">Cliente</label>
-    <input type="search" id="buscar-cliente" name="q" autocomplete="off"
+    <input type="search" id="buscar-cliente" name="q" autocomplete="off" autofocus
            placeholder="Buscar por nombre o teléfono"
            th:attr="hx-get=@{/clientes/buscar}"
            hx-trigger="keyup changed delay:300ms, search"
@@ -96,8 +90,9 @@
     </div>
 </th:block>
 
-<!-- Alta rápida dentro de la nota. -->
-<div th:fragment="rapido(form, errores)" id="alta-rapida">
+<!-- Alta rápida dentro de la nota. Va SIN id: el contenedor #alta-rapida es
+     el único con ese id y el swap es innerHTML, para no duplicarlo. -->
+<div th:fragment="rapido(form, errores)">
     <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
     <form class="formulario" th:action="@{/clientes/rapido}"
           th:attr="hx-post=@{/clientes/rapido}"
@@ -134,7 +129,8 @@
     </form>
 </div>
 
-<div th:fragment="rapidoCoincidencias(form, coincidencias)" id="alta-rapida">
+<!-- Igual que `rapido`: sin id, el contenedor es el único #alta-rapida. -->
+<div th:fragment="rapidoCoincidencias(form, coincidencias)">
     <div class="aviso aviso-info" role="alert">
         <p><strong>Ese teléfono ya está registrado.</strong> Puede usar uno de estos
             clientes o crear uno nuevo de todos modos.</p>

@@ -233,9 +233,10 @@ class RolesMockMvcTest {
 	@Test
 	@Order(12)
 	void operadorSiPuedeEntrarALasOrdenes() throws Exception {
-		// Sin controlador todavía: la seguridad lo deja pasar y responde 404.
+		// La seguridad lo deja pasar: hoy responde la pantalla de lista.
 		mockMvc.perform(get("/ordenes").with(user("operadora.uno").roles("OPERADOR")))
-			.andExpect(status().isNotFound());
+			.andExpect(status().isOk())
+			.andExpect(view().name("ordenes/lista"));
 	}
 
 }
