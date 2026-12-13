@@ -30,8 +30,15 @@ dependencies {
 
 	runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
 
+	// Impresión de tickets (spec §14.1): versiones fijadas por el Architect.
+	implementation("org.apache.pdfbox:pdfbox:3.0.7")
+	implementation("com.github.anastaciocintra:escpos-coffee:4.1.0")
+
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
 	testImplementation("org.springframework.security:spring-security-test")
+	// Reglas de arquitectura de §2 (Apache-2.0); versión verificada en Maven
+	// Central: 1.5.1 es la última release.
+	testImplementation("com.tngtech.archunit:archunit:1.5.1")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

@@ -18,8 +18,14 @@ import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
 import com.lavacontrol.shared.Reloj;
 import com.lavacontrol.shared.ZonaNegocio;
+import com.lavacontrol.ticket.ColaImpresion;
+import com.lavacontrol.ticket.TicketCopy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -58,6 +64,8 @@ public class OrdenService {
 
 	static final String ENTIDAD = "ORDEN";
 
+	private static final Logger BITACORA = LoggerFactory.getLogger(OrdenService.class);
+
 	/** Formato {@code LAV-AAAA-000001} (spec §8). */
 	private static final String PREFIJO_FOLIO = "LAV";
 
@@ -70,10 +78,13 @@ public class OrdenService {
 	private final AuditoriaService auditoria;
 	private final Reloj reloj;
 	private final LavaBusinessProperties configuracion;
+	private final ColaImpresion tickets;
+	private final TransactionTemplate transaccion;
 
 	public OrdenService(OrdenRepository ordenes, CatalogoService catalogo,
 			ClienteService clientes, AuditoriaService auditoria, Reloj reloj,
-			LavaBusinessProperties configuracion) {
+			LavaBusinessProperties configuracion, ColaImpresion tickets,
+			PlatformTransactionManager gestor) {
 		this.ordenes = Objects.requireNonNull(ordenes, "el repositorio no puede ser nulo");
 		this.catalogo = Objects.requireNonNull(catalogo, "el catálogo no puede ser nulo");
 		this.clientes = Objects.requireNonNull(clientes, "el servicio de clientes no puede ser nulo");
@@ -81,6 +92,13 @@ public class OrdenService {
 		this.reloj = Objects.requireNonNull(reloj, "el reloj no puede ser nulo");
 		this.configuracion = Objects.requireNonNull(configuracion,
 				"la configuración no puede ser nula");
+		this.tickets = Objects.requireNonNull(tickets, "la cola de tickets no puede ser nula");
+		Objects.requireNonNull(gestor, "el gestor de transacciones no puede ser nulo");
+		// Transacción explícita (no @Transactional) en los flujos que encolan
+		// tickets: la cola se procesa DESPUÉS del commit, y un hook de
+		// transacción no puede abrir una transacción nueva sin incurrir en el
+		// candado de la única conexión del pool (spec §11.4).
+		this.transaccion = new TransactionTemplate(gestor);
 	}
 
 	// ------------------------------------------------------------- lecturas
@@ -164,12 +182,26 @@ public class OrdenService {
 	 * sale del {@link Reloj} en {@link ZonaNegocio#ZONA} y el UPSERT de
 	 * {@code secuencia_folio} asigna el número; el {@code UNIQUE} de
 	 * {@code orden.folio} es la garantía final y ningún folio cancelado se
-	 * reutiliza porque la secuencia no retrocede.</p>
+	 * reutiliza porque la secuencia no retrocede. La transacción es
+	 * explícita ({@link TransactionTemplate}) para poder encolar los tickets
+	 * dentro de ella y procesarlos <strong>después</strong> del commit
+	 * (spec §11.4); por lo mismo este método <strong>no</strong> debe
+	 * invocarse con otra transacción abierta, o la cola se procesaría antes
+	 * de confirmar.</p>
 	 *
 	 * @return el folio asignado, por ejemplo {@code LAV-2026-000001}
 	 */
-	@Transactional
 	public String crear(long clienteId, List<LineaSolicitada> lineas,
+			LocalDate fechaEntregaEstimada, String notas, Usuario actor) {
+		String folio = transaccion.execute(
+				s -> altaDeOrden(clienteId, lineas, fechaEntregaEstimada, notas, actor));
+		// La orden ya quedó confirmada: la cola se drena después del commit.
+		procesarTickets();
+		return folio;
+	}
+
+	/** El cuerpo transaccional del alta: aquí todo se revierte junto (§8). */
+	private String altaDeOrden(long clienteId, List<LineaSolicitada> lineas,
 			LocalDate fechaEntregaEstimada, String notas, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "capturar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
@@ -203,6 +235,13 @@ public class OrdenService {
 		}
 
 		auditoria.registrar(ENTIDAD, folio, "ORDEN_CREADA", actor.id(), null, mapaOrden(orden));
+
+		// §11.4: sin costura pendiente se encolan las tres copias en ESTA
+		// misma transacción; con costura, no se imprime un precio que todavía
+		// puede cambiar y se encola al autorizar la última línea.
+		if (resueltas.stream().noneMatch(resuelta -> resuelta.servicio().requiereAutorizacion())) {
+			tickets.encolar(ordenId, actor.id());
+		}
 		return folio;
 	}
 
@@ -264,12 +303,29 @@ public class OrdenService {
 	 * {@code autorizado_por = NULL} y las demás se firman con el actor
 	 * (ADR-051): una nota corregida se vuelve a pasar por la cola (§10).</p>
 	 *
+	 * <p><strong>Tickets (§11.4):</strong> al terminar, si ya no quedan
+	 * líneas pendientes de autorización, se encolan las tres copias dentro
+	 * de la misma transacción —idempotente: {@code ux_ticket_original} no
+	 * deja duplicar originales— y se procesan después del commit, igual que
+	 * en el alta y en la autorización. Un ticket ya impreso no se reemplaza:
+	 * la vía para reflejar cambios es la reimpresión. La transacción es
+	 * explícita ({@link TransactionTemplate}) y este método <strong>no</strong>
+	 * debe invocarse con otra transacción abierta, o la cola se procesaría
+	 * antes de confirmar.</p>
+	 *
 	 * @return la orden ya actualizada
 	 * @throws ConflictoException si la versión cambió entre leer y escribir
 	 *                            (HTTP 409)
 	 */
-	@Transactional
 	public Orden editar(String folio, List<LineaSolicitada> lineas, Usuario actor) {
+		Orden editada = transaccion.execute(s -> editarDeOrden(folio, lineas, actor));
+		// La edición ya quedó confirmada: la cola se drena después del commit.
+		procesarTickets();
+		return editada;
+	}
+
+	/** El cuerpo transaccional de la edición: aquí todo se revierte junto. */
+	private Orden editarDeOrden(String folio, List<LineaSolicitada> lineas, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "editar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
 		Orden orden = ordenes.porFolio(recortar(folio))
@@ -315,6 +371,14 @@ public class OrdenService {
 				calculada.total(), calculada.total(), nuevos);
 		auditoria.registrar(ENTIDAD, orden.folio(), "ORDEN_EDITADA", actor.id(), antes, despues);
 
+		// §11.4 (H-1): si al terminar no quedan líneas pendientes de
+		// autorización, la orden ya puede imprimir sus tres copias. Es
+		// idempotente: si los originales ya existían, el índice no deja
+		// duplicarlos.
+		if (!ordenes.lineasPendientesDeAutorizacion(orden.id())) {
+			tickets.encolar(orden.id(), actor.id());
+		}
+
 		return ordenes.porFolio(orden.folio()).orElseThrow();
 	}
 
@@ -338,10 +402,23 @@ public class OrdenService {
 	 * Autoriza una línea de costura (spec §10): solo administrador y solo en
 	 * una orden {@code RECIBIDA}. Se identifica por folio y número de línea
 	 * —nunca se expone el id interno—; firma la línea con el actor y el monto
-	 * no cambia, constancia que deja {@code COSTURA_AUTORIZADA}.
+	 * no cambia, constancia que deja {@code COSTURA_AUTORIZADA}. Si al firmar
+	 * queda sin pendientes, se encolan las tres copias en la misma
+	 * transacción (§11.4) y se procesan después del commit; la transacción es
+	 * explícita ({@link TransactionTemplate}) y este método <strong>no</strong>
+	 * debe invocarse con otra transacción abierta, o la cola se procesaría
+	 * antes de confirmar.
 	 */
-	@Transactional
 	public void autorizarCostura(String folio, int linea, Usuario actor) {
+		transaccion.execute(s -> {
+			autorizarLineaDeCostura(folio, linea, actor);
+			return null;
+		});
+		procesarTickets();
+	}
+
+	/** El cuerpo transaccional de la autorización (§10 y §11.4). */
+	private void autorizarLineaDeCostura(String folio, int linea, Usuario actor) {
 		exigirAdministrador(actor, "autorizar costuras");
 		Orden orden = ordenPorFolio(folio);
 		OrdenItem item = itemPendiente(orden, linea);
@@ -354,6 +431,43 @@ public class OrdenService {
 		}
 		auditoria.registrar(ENTIDAD, orden.folio(), "COSTURA_AUTORIZADA", actor.id(),
 				mapaCostura(item), mapaCostura(item));
+
+		// Última línea firmada: la orden ya puede imprimir. Si todavía queda
+		// un pendiente, no se encola nada (§11.4).
+		if (!ordenes.lineasPendientesDeAutorizacion(orden.id())) {
+			tickets.encolar(orden.id(), actor.id());
+		}
+	}
+
+	/**
+	 * Reimpresión de una copia (spec §11.4 y plan §5.8): operador o
+	 * administrador —Soporte queda fuera por el matcher de {@code
+	 * /ordenes/**}—; crea un trabajo nuevo referenciado al último de esa
+	 * copia, nunca toca los originales, audita {@code TICKET_REIMPRESO} y
+	 * procesa después del commit. Sin copia elegible la regla responde 422
+	 * con el motivo.
+	 */
+	public void reimprimirTicket(String folio, TicketCopy copia, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "reimprimir tickets");
+		Objects.requireNonNull(copia, "la copia no puede ser nula");
+		Orden orden = ordenPorFolio(folio);
+		tickets.reimprimir(orden.id(), folio, copia, actor.id());
+		procesarTickets();
+	}
+
+	/**
+	 * Drena la cola después del commit (spec §11.4). La orden ya está
+	 * confirmada: un fallo inesperado de la cola solo se registra y los
+	 * trabajos quedan {@code PENDIENTE} para el siguiente drenaje —la
+	 * impresión nunca decide si la orden se guarda—.
+	 */
+	private void procesarTickets() {
+		try {
+			tickets.procesarPendientes();
+		}
+		catch (RuntimeException ex) {
+			BITACORA.error("No se pudo procesar la cola de tickets", ex);
+		}
 	}
 
 	/**

@@ -22,6 +22,10 @@ import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
 import com.lavacontrol.shared.web.Formato;
+import com.lavacontrol.ticket.ColaImpresion;
+import com.lavacontrol.ticket.EstadoTrabajo;
+import com.lavacontrol.ticket.TicketCopy;
+import com.lavacontrol.ticket.TrabajoImpresion;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -38,6 +42,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,13 +71,15 @@ public class OrdenController {
 	private final CatalogoService catalogo;
 	private final ClienteService clientes;
 	private final UsuarioRepository usuarios;
+	private final ColaImpresion tickets;
 
 	public OrdenController(OrdenService ordenes, CatalogoService catalogo,
-			ClienteService clientes, UsuarioRepository usuarios) {
+			ClienteService clientes, UsuarioRepository usuarios, ColaImpresion tickets) {
 		this.ordenes = ordenes;
 		this.catalogo = catalogo;
 		this.clientes = clientes;
 		this.usuarios = usuarios;
+		this.tickets = tickets;
 	}
 
 	// ----------------------------------------------------------- pantallas
@@ -132,6 +139,7 @@ public class OrdenController {
 		modelo.addAttribute("cliente", clienteDe(orden.clienteId()));
 		modelo.addAttribute("costuraPendiente", pendiente);
 		modelo.addAttribute("hayAccion", hayAccion);
+		modelo.addAttribute("tickets", vistasDeTickets(orden.id()));
 		modelo.addAttribute("aviso", aviso == null ? null : mensajeDe(aviso, orden.folio()));
 		return "ordenes/detalle";
 	}
@@ -297,6 +305,19 @@ public class OrdenController {
 			Authentication autenticacion) {
 		ordenes.cambiarEstado(folio, EstadoOrden.CANCELADA, motivo, actor(autenticacion));
 		return "redirect:/ordenes/" + folio + "?aviso=cancelada";
+	}
+
+	/**
+	 * Reimprime una copia (spec §11.4): operador y administrador —Soporte
+	 * queda fuera por el matcher de {@code /ordenes/**}—. El dominio vuelve a
+	 * validar el rol y la elegibilidad de la copia; sin copia imprimible la
+	 * regla responde 422 con el motivo.
+	 */
+	@PostMapping("/{folio}/tickets/{copia}/reimprimir")
+	public String reimprimir(@PathVariable String folio, @PathVariable TicketCopy copia,
+			Authentication autenticacion) {
+		ordenes.reimprimirTicket(folio, copia, actor(autenticacion));
+		return "redirect:/ordenes/" + folio + "?aviso=reimpresion";
 	}
 
 	// ------------------------------------------------------------ apoyo
@@ -548,6 +569,44 @@ public class OrdenController {
 		}
 	}
 
+	/**
+	 * Los tickets de la orden, una fila por copia: estado del original, del
+	 * último trabajo, cuántas reimpresiones lleva y si admite reimprimir —
+	 * solo cuando el último trabajo quedó {@code IMPRESO} o {@code FALLIDO}
+	 * (spec §11.4). Sin trabajos (por ejemplo, costura pendiente) no hay
+	 * filas y la sección no se muestra.
+	 */
+	private List<TicketVista> vistasDeTickets(long ordenId) {
+		Map<TicketCopy, TrabajoImpresion> originales = new EnumMap<>(TicketCopy.class);
+		Map<TicketCopy, TrabajoImpresion> ultimos = new EnumMap<>(TicketCopy.class);
+		Map<TicketCopy, Integer> reimpresiones = new EnumMap<>(TicketCopy.class);
+		for (TrabajoImpresion trabajo : tickets.trabajosDe(ordenId)) {
+			ultimos.put(trabajo.copia(), trabajo);
+			if (trabajo.esOriginal()) {
+				originales.put(trabajo.copia(), trabajo);
+			}
+			else {
+				reimpresiones.merge(trabajo.copia(), 1, Integer::sum);
+			}
+		}
+		List<TicketVista> vistas = new ArrayList<>();
+		for (TicketCopy copia : TicketCopy.values()) {
+			TrabajoImpresion original = originales.get(copia);
+			if (original == null) {
+				continue;
+			}
+			TrabajoImpresion ultimo = ultimos.get(copia);
+			vistas.add(new TicketVista(copia, original.estado(), ultimo.estado(),
+					reimpresiones.getOrDefault(copia, 0), ultimo.estado().esImprimible()));
+		}
+		return vistas;
+	}
+
+	/** Fila de la sección de tickets del detalle. */
+	record TicketVista(TicketCopy copia, EstadoTrabajo estadoOriginal,
+			EstadoTrabajo estadoUltimo, int reimpresiones, boolean reimpresible) {
+	}
+
 	private Cliente clienteDe(Long clienteId) {
 		if (clienteId == null) {
 			return null;
@@ -569,6 +628,7 @@ public class OrdenController {
 			case "lista" -> "La orden cambió a LISTA.";
 			case "reproceso" -> "La orden volvió a EN_PROCESO.";
 			case "cancelada" -> "La orden fue cancelada.";
+			case "reimpresion" -> "La reimpresión se envió a la impresora.";
 			default -> null;
 		};
 	}

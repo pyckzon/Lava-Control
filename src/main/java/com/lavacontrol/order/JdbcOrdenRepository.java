@@ -149,6 +149,14 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	}
 
 	@Override
+	public Optional<String> folioDe(long ordenId) {
+		return jdbc.sql("SELECT folio FROM orden WHERE id = :ordenId")
+			.param("ordenId", ordenId)
+			.query(String.class)
+			.optional();
+	}
+
+	@Override
 	public int actualizarEstado(long ordenId, EstadoOrden estado, long actualizadoAt,
 			int versionEsperada) {
 		return jdbc.sql("""

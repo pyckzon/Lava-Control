@@ -34,6 +34,14 @@ public interface OrdenRepository {
 	Optional<Orden> porFolio(String folio);
 
 	/**
+	 * El folio de la orden por su id; vacío si no existe. Lo usa
+	 * {@code OrdenTicketDocFactory} para responder a
+	 * {@link com.lavacontrol.ticket.TicketDocuments#folioDe(long)} sin que
+	 * el módulo de tickets lea la tabla {@code orden} (ADR-053).
+	 */
+	Optional<String> folioDe(long ordenId);
+
+	/**
 	 * Cambia el estado y la marca de actualización con <strong>bloqueo
 	 * optimista</strong>: solo actualiza si la {@code version} leída coincide
 	 * con la guardada. Devuelve las filas afectadas; 0 significa que otra

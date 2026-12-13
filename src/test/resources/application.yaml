@@ -27,3 +27,10 @@ lava:
     direccion: ""
     telefono: ""
     lema: ""
+  print:
+    # Pruebas (spec §16.4): adaptador falso en memoria, sin archivos ni
+    # impresora física. Misma retícula que producción (80 mm / 48 columnas).
+    mode: fake
+    output-dir: ./build/tickets-prueba
+    paper-width-mm: 80
+    columns: 48

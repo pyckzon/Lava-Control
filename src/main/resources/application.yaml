@@ -36,6 +36,15 @@ lava:
     direccion: ""
     telefono: ""
     lema: ""
+  print:
+    # Impresión de tickets (spec §11.3 y §15): en producción sigue en PDF
+    # hasta validar la impresora física (ADR-032, ADR-050).
+    mode: ${LAVA_PRINT_MODE:pdf}
+    output-dir: ${LAVA_TICKET_OUTPUT_DIR:./tickets}
+    paper-width-mm: ${LAVA_PAPER_WIDTH_MM:80}
+    columns: ${LAVA_TICKET_COLUMNS:48}
+    # Impresora ESC/POS por nombre (javax.print); solo aplica en mode=escpos.
+    printer-name: ${LAVA_PRINTER_NAME:}
 
 management:
   endpoints:

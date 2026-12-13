@@ -1,0 +1,193 @@
+package com.lavacontrol.ticket;
+
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
+
+/**
+ * Adaptador PDF (spec §11.3 y §16.4): tres archivos con folio y copia en el
+ * nombre, página de 80 mm de ancho, texto extraíble con acentos y total, y
+ * fallo explícito cuando la carpeta no se puede escribir. Sin impresora.
+ */
+class PdfTicketPrinterTest {
+
+	@TempDir
+	Path carpeta;
+
+	private TicketRenderer renderizador;
+	private PdfTicketPrinter impresora;
+
+	@BeforeEach
+	void preparar() {
+		renderizador = new TicketRenderer(48);
+		impresora = new PdfTicketPrinter(
+				new LavaPrintProperties("pdf", carpeta.toString(), 80, 48, ""), renderizador);
+	}
+
+	@Test
+	void generaUnPdfPorCopiaConElFolioYLaCopiaEnElNombre() throws Exception {
+		TicketDoc documento = documentoEjemplo();
+
+		for (TicketCopy copia : TicketCopy.values()) {
+			impresora.print(documento, copia);
+		}
+
+		assertThat(carpeta.resolve("LAV-2026-000001-CLIENTE.pdf")).exists();
+		assertThat(carpeta.resolve("LAV-2026-000001-CONTROL.pdf")).exists();
+		assertThat(carpeta.resolve("LAV-2026-000001-CANASTA.pdf")).exists();
+		try (var archivos = Files.list(carpeta)) {
+			assertThat(archivos.count()).isEqualTo(3);
+		}
+	}
+
+	@Test
+	void laPaginaMide80MilimetrosDeAnchoYAltoSegunElContenido() throws Exception {
+		impresora.print(documentoEjemplo(), TicketCopy.CLIENTE);
+
+		try (PDDocument pdf = Loader.loadPDF(archivo("CLIENTE").toFile())) {
+			assertThat(pdf.getNumberOfPages()).isEqualTo(1);
+			float ancho = pdf.getPage(0).getMediaBox().getWidth();
+			float esperado = 80 * 72f / 25.4f;
+			assertThat(ancho).isCloseTo(esperado, within(0.01f));
+			// Alto variable: según el número de líneas, con su margen.
+			float alto = pdf.getPage(0).getMediaBox().getHeight();
+			assertThat(alto).isGreaterThan(15 * 11f);
+		}
+	}
+
+	@Test
+	void elTextoSeExtraeConAcentosFolioYTotal() throws Exception {
+		impresora.print(documentoEjemplo(), TicketCopy.CLIENTE);
+
+		String texto = extraer(archivo("CLIENTE"));
+
+		assertThat(texto).contains("LAV-2026-000001").contains("María Fernández")
+			.contains("Sintética").contains("$124.00").contains("IVA incluido 16%: $19.84");
+	}
+
+	@Test
+	void laCanastaSeExtraeSinNingunImporte() throws Exception {
+		impresora.print(documentoEjemplo(), TicketCopy.CANASTA);
+
+		String texto = extraer(archivo("CANASTA"));
+
+		assertThat(texto).doesNotContain("$").contains("LAV-2026-000001")
+			.contains("[ ] Entregado").contains("Fecha estimada: 15/12/2026");
+	}
+
+	@Test
+	void siLaCarpetaNoSePuedeEscribirFallaConTicketPrintException() throws Exception {
+		// El output-dir apunta dentro de un archivo: createDirectories falla.
+		Path bloqueado = carpeta.resolve("bloqueado.txt");
+		Files.writeString(bloqueado, "no soy una carpeta");
+		PdfTicketPrinter rota = new PdfTicketPrinter(
+				new LavaPrintProperties("pdf", bloqueado.resolve("sub").toString(), 80, 48, ""),
+				renderizador);
+
+		assertThatThrownBy(() -> rota.print(documentoEjemplo(), TicketCopy.CLIENTE))
+			.isInstanceOf(TicketPrintException.class)
+			.hasMessageContaining("PDF");
+	}
+
+	// ------------------------------------------- retícula y nombres (M-3, LOW-7)
+
+	@Test
+	void laLineaCabeEnElAreaImprimibleTantoA48ComoA64Columnas() throws Exception {
+		// M-3: el tamaño de fuente deriva de la celda (imprimibles/columns),
+		// así que cualquier línea de `columns` caracteres cabe en72 mm.
+		PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+		float imprimibles = 72 * 72f / 25.4f;
+
+		for (int columnas : new int[] { 48, 64 }) {
+			LavaPrintProperties propiedades = new LavaPrintProperties("pdf",
+					carpeta.resolve("c" + columnas).toString(), 80, columnas, "");
+			TicketRenderer renderer = new TicketRenderer(columnas);
+			PdfTicketPrinter impresoraAncha = new PdfTicketPrinter(propiedades, renderer);
+			impresoraAncha.print(documentoEjemplo(), TicketCopy.CLIENTE);
+			impresoraAncha.print(documentoEjemplo(), TicketCopy.CONTROL);
+			impresoraAncha.print(documentoEjemplo(), TicketCopy.CANASTA);
+
+			float celda = imprimibles / columnas;
+			for (TicketCopy copia : TicketCopy.values()) {
+				for (TicketRenderer.Linea linea : renderer.lineas(documentoEjemplo(), copia)) {
+					float tamano = linea.destacada() ? 2 * celda : celda;
+					float ancho = fuente.getStringWidth(linea.texto()) / 1000f * tamano;
+					assertThat(ancho)
+						.as("%s a %d columnas: «%s»", copia, columnas, linea.texto())
+						.isLessThanOrEqualTo(imprimibles + 0.01f);
+				}
+			}
+		}
+	}
+
+	@Test
+	void laReimpresionSeGuardaConSufijoRParaNoSobrescribirAlOriginal() throws Exception {
+		TicketDoc documento = documentoEjemplo();
+
+		impresora.print(documento, TicketCopy.CLIENTE);
+		impresora.print(documento.conReimpresion("REIMPRESIÓN N.º 2", 2),
+				TicketCopy.CLIENTE);
+
+		assertThat(carpeta.resolve("LAV-2026-000001-CLIENTE.pdf")).exists();
+		assertThat(carpeta.resolve("LAV-2026-000001-CLIENTE-R2.pdf")).exists();
+	}
+
+	@Test
+	void rechazaUnFolioConSeparadoresDeRuta() {
+		PdfTicketPrinter seguridad = new PdfTicketPrinter(
+				new LavaPrintProperties("pdf", carpeta.toString(), 80, 48, ""), renderizador);
+
+		assertThatThrownBy(() -> seguridad.print(documentoConFolio("LAV/2026"),
+				TicketCopy.CLIENTE))
+			.isInstanceOf(TicketPrintException.class)
+			.hasMessageContaining("Folio inválido");
+		assertThatThrownBy(() -> seguridad.print(documentoConFolio("LAV..2026"),
+				TicketCopy.CLIENTE))
+			.isInstanceOf(TicketPrintException.class)
+			.hasMessageContaining("Folio inválido");
+		assertThatThrownBy(() -> seguridad.print(documentoConFolio("LAV\\2026"),
+				TicketCopy.CLIENTE))
+			.isInstanceOf(TicketPrintException.class)
+			.hasMessageContaining("Folio inválido");
+	}
+
+	// --------------------------------------------------------------- apoyo
+
+	private Path archivo(String copia) {
+		return carpeta.resolve("LAV-2026-000001-" + copia + ".pdf");
+	}
+
+	private static String extraer(Path archivo) throws Exception {
+		try (PDDocument pdf = Loader.loadPDF(archivo.toFile())) {
+			return new PDFTextStripper().getText(pdf);
+		}
+	}
+
+	private static TicketDoc documentoEjemplo() {
+		return documentoConFolio("LAV-2026-000001");
+	}
+
+	private static TicketDoc documentoConFolio(String folio) {
+		return new TicketDoc(folio, "13/12/2026", "10:30",
+				new TicketDoc.Negocio("Lava Limpia Sintética", "Calle Ejemplo #000",
+						"000 000 0000", "Nosotros lo hacemos por ti"),
+				"María Fernández", "555 123 4567", "Ana López", "Recibida",
+				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$124.00")),
+				"$124.00", "$19.84", "Recoger antes del viernes",
+				new TicketDoc.Planchado(3, 1, 0), "Sin manchas", "15/12/2026", null, 0);
+	}
+
+}

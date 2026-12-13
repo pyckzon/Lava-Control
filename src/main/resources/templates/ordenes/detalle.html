@@ -66,6 +66,40 @@
             (informativo)</p>
     </section>
 
+    <!-- Tickets de esta orden (spec §11): estado por copia —original y
+         reimpresiones— y la reimpresión de la copia elegible. -->
+    <section class="tarjeta" th:if="${!tickets.isEmpty()}">
+        <h2>Tickets</h2>
+        <table class="tabla">
+            <caption class="oculto">Trabajos de impresión por copia</caption>
+            <thead>
+            <tr>
+                <th scope="col">Copia</th>
+                <th scope="col">Original</th>
+                <th scope="col">Último trabajo</th>
+                <th scope="col">Reimpresiones</th>
+                <th scope="col">Acciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="ticket : ${tickets}">
+                <td th:text="${ticket.copia()}">CLIENTE</td>
+                <td th:text="${ticket.estadoOriginal()}">IMPRESO</td>
+                <td th:text="${ticket.estadoUltimo()}">IMPRESO</td>
+                <td th:text="${ticket.reimpresiones()}">0</td>
+                <td class="acciones">
+                    <form class="formulario-en-linea"
+                          th:if="${ticket.reimpresible()}"
+                          th:action="@{/ordenes/{folio}/tickets/{copia}/reimprimir(folio=${orden.folio()}, copia=${ticket.copia()})}"
+                          method="post">
+                        <button type="submit" class="secundario">Reimprimir</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </section>
+
     <!-- Acciones de §9: una sola primaria por pantalla; ENTREGADA se omite
          en Fase 1 (§14.2) porque no se puede entregar con saldo. -->
     <section class="tarjeta" th:unless="${orden.estado().esTerminal()}">
