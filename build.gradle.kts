@@ -64,10 +64,22 @@ tasks.jacocoTestCoverageVerification {
 		rule {
 			element = "CLASS"
 			includes = listOf("com.lavacontrol.shared.*",
-					"com.lavacontrol.catalogo.CalculadoraTramo")
+					"com.lavacontrol.catalogo.CalculadoraTramo",
+					"com.lavacontrol.order.CalculadoraOrden")
 			limit {
 				counter = "LINE"
 				minimum = "0.90".toBigDecimal()
+			}
+		}
+		rule {
+			// Ramas de CalculadoraOrden: 88/90 = 97.78% medida tras las
+			// pruebas de corrección; las 2 ramas pendientes son los casos de
+			// exhaustividad del enum que la validación rechaza antes (L-3).
+			element = "CLASS"
+			includes = listOf("com.lavacontrol.order.CalculadoraOrden")
+			limit {
+				counter = "BRANCH"
+				minimum = "0.80".toBigDecimal()
 			}
 		}
 	}
