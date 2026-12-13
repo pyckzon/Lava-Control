@@ -55,15 +55,35 @@
 
 ## 4. Planchado
 
-| Concepto            | Precio al cliente | Comisión a la empleada |
-|---------------------|------------------:|-----------------------:|
-| Pieza normal        |             15.00 |                   5.00 |
-| Pieza grande        |             30.00 |                  10.00 |
-| Pieza extra-grande  |             60.00 |                  30.00 |
+**Se cobra por tramos según la cantidad de unidades de la orden.** Una prenda
+normal cuenta 1 unidad; una prenda grande (vestido, prenda difícil) cuenta 2. El
+tramo se busca con la suma de unidades de **toda la orden**, no línea por línea.
 
+| Unidades | Precio al cliente |
+|---:|---:|
+| 1 | 15.00 |
+| 2 | 30.00 |
+| 3 | 45.00 |
+| 4 | 60.00 |
+| 5 | 75.00 |
+| 6 | 70.00 |
+| 7 | 85.00 |
+| 8 | 100.00 |
+| 9 | 115.00 |
+| 10 | 120.00 |
+| 11 | 135.00 |
+| 12 | 120.00 |
+
+- **13 unidades o más:** cada docena completa a $120 y el resto según la tabla
+  (13 → $135, 24 → $240, 25 → $255).
+- La tabla **no es monótona**: 10 unidades cuestan $120 y 11 cuestan $135; la
+  docena vuelve a $120. Es intencional.
+- **Planchado especial** (sotanas, vestidos muy grandes, manteles): **$60** al
+  cliente y **$30** de comisión por pieza. **No** entra en los tramos: 5 normales
+  + 1 especial = $75 + $60 = **$135**.
+- **Comisión lineal por unidad:** **$5 por unidad**, sin descuento por volumen.
+  Una prenda grande paga $10 porque son 2 unidades; una especial paga $30.
 - La comisión se redondea **hacia arriba a peso entero**.
-- La pieza grande se cobra y se comisiona al doble de la normal.
-- La **pieza extra-grande** es un **precio fijo** para prendas difíciles de planchar: sotanas, vestidos muy largos o grandes y manteles. **No es un múltiplo**; se cobra $60 y se comisionan $30.
 
 ---
 
@@ -139,8 +159,9 @@ Fórmula: `(km × 4 / 8) × 24 × 1.35`, con mínimo de **$30.00**.
 **Revisión 2026-12-06 — resuelto:**
 
 - [x] **Secado:** mínimo **$75** (5 kg × $15).
-- [x] **Comisión:** **$5 normal / $10 grande / $30 extra-grande**.
-- [x] **Extra-grande:** precio **fijo $60** y comisión **$30**; no es múltiplo.
+- [x] **Comisión:** **$5 por unidad**; la grande son 2 unidades ($10) y la especial paga $30.
+- [x] **Planchado por tramos:** media docena $70 y docena $120 (ADR-049); el administrador edita los tramos.
+- [x] **Planchado especial:** **$60** al cliente y **$30** de comisión; **no** cuenta dentro de la docena.
 - [x] **Domicilio:** **35%** de mantenimiento (×1.35).
 - [x] **Cobertor:** $80 / $90 / $100.
 

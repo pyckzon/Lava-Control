@@ -1,9 +1,9 @@
 # AGENTS.md
 
 ## Repo state
-- **Fase 0 (baseline técnico) completada** y **Fase 1 en implementación**. Entregados: `shared` (dinero/peso/reloj), migraciones `V1`–`V6` (incluida la migración Java `V6` de ADR-048), auditoría encadenada SHA-256, identidad (setup, login, usuarios, roles, sesiones), datos del negocio, catálogo administrable (ADR-046) y clientes con alta en línea desde la nota (ADR-047). Pendientes de Fase 1: órdenes, cálculo, folio, estados y tickets/impresión.
+- **Fase 0 (baseline técnico) completada** y **Fase 1 en implementación**. Entregados: `shared` (dinero/peso/reloj), migraciones `V1`–`V7` (incluidas la migración Java `V6` de ADR-048 y los tramos de planchado de ADR-049), auditoría encadenada SHA-256, identidad (setup, login, usuarios, roles, sesiones), datos del negocio, catálogo administrable (ADR-046), clientes con alta en línea desde la nota (ADR-047) y planchado por tramos con su cálculo puro (ADR-049). Pendientes de Fase 1: órdenes, cálculo de la orden, folio, estados y tickets/impresión.
 - **El repositorio es público: no debe contener datos reales.** La identidad del negocio (nombre, dirección, teléfono, lema) se captura en `/setup` y vive en la tabla `negocio` (ADR-045); la configuración solo lleva valores neutros. Los nombres de ejemplo en pruebas y migraciones son sintéticos.
-- `docs/` es la fuente de verdad del producto: `docs/PLAN-MAESTRE.md` (arquitectura, reglas y ADR-001…ADR-048), `docs/FASE-1-ESPECIFICACION.md` (esquema, cálculo, seguridad, criterios de aceptación) y `docs/LISTA-DE-PRECIOS.md` (precios vigentes). Son documentos vivos.
+- `docs/` es la fuente de verdad del producto: `docs/PLAN-MAESTRE.md` (arquitectura, reglas y ADR-001…ADR-049), `docs/FASE-1-ESPECIFICACION.md` (esquema, cálculo, seguridad, criterios de aceptación) y `docs/LISTA-DE-PRECIOS.md` (precios vigentes). Son documentos vivos.
 - El esqueleto anterior (`lyl.robotina`, Java 27, Modulith M1, Lombok, docker-compose) fue eliminado. No lo reintroduzcas.
 - The default branch is `Master` (capital M), not `main`.
 - IntelliJ project metadata (`.idea/`) is local and untracked.

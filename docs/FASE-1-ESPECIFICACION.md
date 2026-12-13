@@ -156,8 +156,21 @@ CREATE TABLE servicio_variante (
     precio_comision_centavos  INTEGER CHECK (precio_comision_centavos >= 0),
     es_grande                 INTEGER NOT NULL DEFAULT 0 CHECK (es_grande IN (0,1)),
     es_extra_grande           INTEGER NOT NULL DEFAULT 0 CHECK (es_extra_grande IN (0,1)),
+    unidades_tramo            INTEGER NOT NULL DEFAULT 1 CHECK (unidades_tramo > 0),
     activo                    INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
     UNIQUE (servicio_id, nombre)
+);
+
+-- V7: tramos de precio por cantidad (ADR-049).
+CREATE TABLE servicio_tramo (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    servicio_id            INTEGER NOT NULL REFERENCES servicio(id),
+    desde                  INTEGER NOT NULL CHECK (desde >= 1),
+    hasta                  INTEGER NOT NULL CHECK (hasta >= desde),
+    precio_total_centavos  INTEGER NOT NULL CHECK (precio_total_centavos > 0),
+    activo                 INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0,1)),
+    orden                  INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (servicio_id, desde)
 );
 
 CREATE TABLE promocion (
@@ -314,7 +327,8 @@ se ofrece al operador (ADR-046, §5.4).
 | `ALMOHADA` | Almohada | `POR_PIEZA` | 0 | 0 | No |
 | `TAPETE` | Tapete pequeño | `POR_PIEZA` | 0 | 0 | No |
 | `MOCHILA` | Mochila | `POR_PIEZA` | 0 | 0 | No |
-| `PLANCHADO` | Planchado | `POR_PIEZA_GRANDE` | 0 | 0 | No |
+| `PLANCHADO` | Planchado | `POR_PIEZA_GRANDE` (con tramos) | 0 | 0 | No |
+| `PLANCHADO_ESPECIAL` | Planchado especial | `POR_PIEZA` | 0 | 0 | No |
 | `COSTURA` | Costura | `PRECIO_VARIABLE` | 0 | 0 | No |
 | `DOMICILIO` | Servicio a domicilio | `DOMICILIO_KM` | 0 | 3000 | No |
 
@@ -338,9 +352,14 @@ tintorería se modela como `POR_PIEZA` (§5.4).
 | Almohada | Chica / Grande | 6000 / 8000 | — | 0 | 0 |
 | Tapete pequeño | Único | 6000 | — | 0 | 0 |
 | Mochila | Único | 9000 | — | 0 | 0 |
-| Planchado | Normal | 1500 | 500 | 0 | 0 |
-| Planchado | Grande | 3000 | 1000 | 1 | 0 |
-| Planchado | Extra-grande | 6000 | 3000 | 0 | 1 |
+| Planchado | Normal | — (tramo, §5.6) | 500 | 0 | 0 |
+| Planchado | Grande | — (tramo, §5.6) | 1000 | 1 | 0 |
+| Planchado especial | Único | 6000 | 3000 | 0 | 0 |
+
+`V7` desactiva la variante `Extra-grande` de Planchado: su función la cubre el
+servicio **Planchado especial**, que se cobra por pieza y no entra en los
+tramos. Las variantes `Normal` y `Grande` de Planchado no llevan precio propio:
+el precio sale del tramo que corresponda a las unidades de la orden (§5.6).
 
 Costura y domicilio no llevan variantes.
 
@@ -364,8 +383,9 @@ a través de la captura de la orden.
 **Regla de venta.** Un servicio aparece en el selector de líneas solo si:
 
 1. está `activo = 1`, y
-2. tiene al menos una variante `activo = 1` con `precio_centavos > 0`, o su
-   `tipo_calculo` es `PRECIO_VARIABLE` (costura).
+2. tiene al menos una variante `activo = 1` con `precio_centavos > 0`, **o**
+   tiene al menos un tramo `activo = 1` con `precio_total_centavos > 0`
+   (§5.6), o su `tipo_calculo` es `PRECIO_VARIABLE` (costura).
 
 Cualquier otro caso es un **borrador**: se ve en `/catalogo`, no se puede
 seleccionar y la captura no lo muestra. Es la defensa contra vender a precio
@@ -420,6 +440,45 @@ nombre y precio.
 - **Edición:** cada cambio deja `CLIENTE_EDITADO` con antes/después.
 - **Baja:** desactivar es **solo del administrador**; el cliente desaparece de la
   búsqueda pero sus órdenes lo siguen mostrando. No se borra nunca.
+
+### 5.6 Planchado por tramos (ADR-049)
+
+Planchado no se cobra por pieza suelta sino por **tramos de unidades**. Las
+unidades de una línea son `cantidad × unidades_tramo`, con `unidades_tramo = 1`
+para Normal y `2` para Grande. El tramo se busca con la **suma de unidades de
+todas las líneas de Planchado de la orden**, no línea por línea.
+
+| Unidades | Precio total |
+|---:|---:|
+| 1 | $15.00 |
+| 2 | $30.00 |
+| 3 | $45.00 |
+| 4 | $60.00 |
+| 5 | $75.00 |
+| 6 | $70.00 |
+| 7 | $85.00 |
+| 8 | $100.00 |
+| 9 | $115.00 |
+| 10 | $120.00 |
+| 11 | $135.00 |
+| 12 | $120.00 |
+
+- La tabla **no es monótona**: 10 unidades cuestan $120 y 11 cuestan $135; 12
+  vuelve a $120. Es intencional (docena). El validador exige tramos contiguos,
+  sin huecos ni solapes, pero **no** que el precio crezca.
+- **13 unidades o más:** cada docena completa a $120 y el resto con la tabla.
+  13 → $135, 24 → $240, 25 → $255.
+- **Planchado especial** es un servicio `POR_PIEZA` aparte: $60 al cliente y $30
+  de comisión por pieza. **No** cuenta para el tramo: 5 normales + 1 especial =
+  $75 + $60 = $135.
+- La comisión del planchado normal es lineal por unidad: $5 por unidad. Una
+  prenda Grande paga $10 porque son 2 unidades. El descuento del tramo **no**
+  reduce la comisión.
+- Los tramos son del servicio y los administra solo el administrador en
+  `/catalogo` (§5.4). Un servicio con tramos es vendible si tiene al menos un
+  tramo activo con precio > 0, aunque sus variantes no lleven precio propio.
+- `V7` crea `servicio_tramo` y `servicio_variante.unidades_tramo`, carga los 12
+  tramos, desactiva la variante `Extra-grande` y crea `PLANCHADO_ESPECIAL`.
 
 ---
 
@@ -485,12 +544,23 @@ POR_TAMANO / POR_PIEZA / POR_PIEZA_GRANDE:
   subtotal = max(precio_variante_centavos * cantidad * multiplicador,
                  minimo_centavos)
 
+SERVICIO CON TRAMOS (Planchado):
+  unidades = suma(cantidad_i * unidades_tramo_i) de las líneas del servicio
+  subtotal_servicio = tramo(unidades)
+  tramo(q) = precio del tramo activo que contiene q, si q <= 12
+           = (q div 12) * tramo(12) + tramo(q mod 12), si q > 12
+
+  subtotal_linea_i = roundHalfUp(subtotal_servicio * unidades_i, unidades)
+  (la última línea absorbe la diferencia de redondeo)
+  comision_i = cantidad_i * precio_comision_variante_i    // lineal, sin descuento
+
 PRECIO_VARIABLE:
   subtotal = max(monto_capturado, minimo_centavos)   // cantidad = 1
 ```
 
-- `multiplicador` es 1 en Fase 1: el precio de la variante ya distingue
-  normal, grande y extra-grande.
+- `multiplicador` es 1 en Fase 1. En Planchado, `unidades_tramo` (1 Normal,
+  2 Grande) es una propiedad de la variante y solo sirve para contar unidades
+  del tramo; no multiplica el precio ni la comisión.
 - En líneas `POR_KG`, `cantidad = 1` y manda `peso_gramos`; en líneas por
   pieza, `peso_gramos = 0` y manda `cantidad`. En `PRECIO_VARIABLE`,
   `cantidad = 1` y el monto va en `precio_unitario_centavos`.
@@ -512,7 +582,12 @@ PRECIO_VARIABLE:
 | `POR_KG` | `peso_gramos > 0`. **Cero kilos se rechaza**, incluso en secado, aunque el mínimo sea por monto |
 | `POR_TAMANO`, `POR_PIEZA`, `POR_PIEZA_GRANDE` | `cantidad > 0`; `peso_gramos = 0` |
 | `PRECIO_VARIABLE` | `precio_unitario_centavos > 0`, `cantidad = 1`; exige autorización posterior |
+| Servicio con tramos (`PLANCHADO`) | `cantidad > 0`; `peso_gramos = 0`; debe existir un tramo activo que contenga las unidades totales de la orden |
 | `DOMICILIO_KM`, `POR_ARTICULO` | **No seleccionables en Fase 1**; el dominio lanza `ReglaNegocioException` |
+
+Los tramos deben ser contiguos desde 1, sin solapes ni huecos, con
+`precio_total_centavos > 0`. **No se exige monotonía**: 10 = $120 y 11 = $135 es
+válido. Si al guardar los tramos queda un hueco, se rechaza la edición completa.
 
 Además: el servicio y la variante deben estar activos, la variante debe
 pertenecer al servicio y no se aceptan precios negativos. El servidor ignora
@@ -531,8 +606,15 @@ cualquier precio o total que venga del navegador.
 | Secado 5.4 kg | 1500 × 5400 / 1000 = 8100 | $81.00 |
 | Edredón kingsize | 12000 | $120.00 |
 | 2 tenis | 10000 × 2 | $200.00 |
-| Planchado 2 normal + 1 grande + 1 extra | 1500×2 + 3000 + 6000 | $120.00 |
-| Orden anterior | IVA incluido 16% | $16.55 |
+| Planchado 5 normales | tramo 5 | $75.00 |
+| Planchado 6 normales | tramo 6 (media docena) | $70.00 |
+| Planchado 11 normales | tramo 11 | $135.00 |
+| Planchado 12 normales | tramo 12 (docena) | $120.00 |
+| Planchado 13 normales | docena + tramo 1 = 12000 + 1500 | $135.00 |
+| Planchado 10 piezas con 1 grande | 9 normales + 1 × 2 unidades = 11 | $135.00 |
+| 5 normales + 1 especial | 7500 + 6000 | $135.00 |
+| 10 piezas con 1 grande + 1 especial | 11 unidades + especial = 13500 + 6000 | $195.00 |
+| Orden de $120.00 | IVA incluido 16% | $16.55 |
 | Costura $150 | monto capturado | $150.00 |
 
 El IVA del ejemplo de $120.00 es `roundHalfUp(12000×16, 116) = 1655`.
@@ -863,7 +945,16 @@ cuando la impresora esté validada.
 - Secado 4.0 kg → $75.00; 5.4 kg → $81.00; 0 kg rechazado.
 - Tamaños: edredón, edrecolcha y cobertor en sus tres variantes.
 - Piezas: tenis, chamarra, almohada chica/grande, tapete, mochila.
-- Planchado: normal, grande y extra-grande; comisión snapshotteada.
+- Planchado por tramos: 1 → $15, 5 → $75, 6 → $70 (límite de media
+  docena), 11 → $135, 12 → $120 (límite de docena), 13 → $135, 24 → $240,
+  25 → $255; el tramo se busca por unidades de la orden y 10/11 no son monótonos.
+- Planchado con Grande: 1 grande = 2 unidades ($30); 9 normales + 1 grande = 11
+  unidades ($135).
+- Planchado especial: $60 y comisión $30 por pieza; no cuenta para el tramo (5
+  normales + 1 especial = $135).
+- Comisión lineal por unidad ($5): no se reduce por el descuento del tramo.
+- Tramos: contiguos, sin huecos ni solapes; un hueco se rechaza; no se exige
+  monotonía.
 - Redondeo mitad hacia arriba en `roundHalfUp` (0.5, 1.5, 2.5).
 - **Medio centavo en línea `POR_KG`**: secado 5001 g → 7502 centavos; 4999 g y
   5000 g → 7500 centavos (mínimo $75).
@@ -883,8 +974,10 @@ cuando la impresora esté validada.
 
 ### 16.2 Integración (SQLite real en archivo temporal)
 
-- Flyway aplica `V1` a `V6` desde cero, incluida la migración Java que
+- Flyway aplica `V1` a `V7` desde cero, incluida la migración Java que
   recalcula `nombre_normalizado` (ADR-048).
+- `V7` carga los 12 tramos de Planchado, `unidades_tramo` (Normal = 1, Grande =
+  2), desactiva `Extra-grande` y crea `PLANCHADO_ESPECIAL` ($60 / $30).
 - Alta de cliente y orden; totales persistidos coinciden con el dominio.
 - `V4` deja `DOMICILIO` inactivo y el catálogo inicial solo expone servicios con
   precio.
@@ -913,6 +1006,8 @@ cuando la impresora esté validada.
   usado pide confirmación salvo que sea el mismo cliente.
 - Catálogo: operador → 403 en `/catalogo`; administrador crea servicio, variante
   y precio, y el cambio de precio deja `PRECIO_CAMBIADO` con antes/después.
+- Tramos de Planchado: solo el administrador los edita (operador → 403); guardar
+  un hueco o un solape repinta con error y no cambia nada.
 - Id inexistente → 404 en `/catalogo/{id}`, `/catalogo/variantes/{id}` y
   `/clientes/{id}`; POST sin CSRF → 403 en **cada** ruta de mutación.
 - Soporte no ve clientes, órdenes ni precios.
@@ -967,7 +1062,7 @@ cuando la impresora esté validada.
 ## 17. Orden de implementación sugerido
 
 1. `shared`: `Dinero`, `Peso`, `Reloj`, `ZonaNegocio`, errores.
-2. `V1` a `V6` + pruebas de migración.
+2. `V1` a `V7` + pruebas de migración.
 3. `identity`: setup, login, usuarios, roles, sesión.
 4. `audit`: registro y cadena de hash.
 5. `catalog`: repositorio, regla de venta, pantalla de administrador.
