@@ -1034,15 +1034,17 @@ Atajos: F3 buscar cliente, F10 vista previa, F12 guardar/cobrar, Esc cancelar ed
 
 > **Especificación técnica:** [`docs/FASE-1-ESPECIFICACION.md`](FASE-1-ESPECIFICACION.md). Define esquema `V1`, datos iniciales `V2`, cálculo, folio, estados, tickets, seguridad y criterios de aceptación.
 
-- Login/roles y primer administrador.
-- CRUD de clientes.
-- Catálogo y precios administrables; servicios iniciales.
-- Captura de orden, cálculo, snapshot de precios, estados y **número de cargas por línea de lavado/secado**.
-- Vista previa y cola de impresión; tres copias; adaptador PDF para pruebas.
-- Auditoría básica.
-- Pruebas unitarias de cálculo y estados; integración con SQLite.
+- [x] Login/roles y primer administrador.
+- [x] CRUD de clientes.
+- [x] Catálogo y precios administrables; servicios iniciales.
+- [x] Captura de orden, cálculo, snapshot de precios, estados y **número de cargas por línea de lavado/secado**.
+- [x] Vista previa y cola de impresión; tres copias; adaptador PDF para pruebas.
+- [x] Auditoría básica.
+- [x] Pruebas unitarias de cálculo y estados; integración con SQLite.
 
 **Salida:** se crea una orden, se calcula, se imprimen las tres copias y se consulta por folio; pruebas de reglas al 90%.
+
+**Estado 2026-12-13:** Fase 1 completada en código (`.\gradlew.bat clean check` verde, 697 pruebas al cierre del corte de tickets y revisión independiente por subcorte). Pendiente operativo: validar el adaptador ESC/POS con la impresora física e instalar el paquete offline en la PC destino.
 
 ### Fase 2 — Cobros, caja y entrega (2 semanas)
 
