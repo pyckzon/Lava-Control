@@ -21,9 +21,11 @@ C:\LavaControl\
 ├─ app\, runtime\            <- app-image
 ├─ LavaControlService.exe    <- WinSW renombrado
 ├─ LavaControlService.xml    <- mismo nombre que el exe de WinSW
+├─ verify-loopback.ps1       <- verificación de que no se expone a la red
 ├─ lava-control.db
-├─ logs\
-└─ tickets\
+├─ logs\                     <- logs del servicio (WinSW)
+├─ tickets\                  <- PDF de los tickets
+└─ tmp\                      <- temporales del servicio
 ```
 
 ### Instalación (una sola vez)
@@ -32,14 +34,28 @@ C:\LavaControl\
 2. Abre PowerShell **como Administrador** y ejecuta:
 
    ```powershell
+   cd C:\
+   New-Item -ItemType Directory -Force C:\LavaControl\logs, C:\LavaControl\tickets, C:\LavaControl\tmp | Out-Null
+   icacls C:\LavaControl /grant "*S-1-5-19:(OI)(CI)M" /T /C
    cd C:\LavaControl
    .\LavaControlService.exe install
    .\LavaControlService.exe start
    Get-Service LavaControl
    ```
 
-3. En el primer arranque, Flyway crea la base y aplica las migraciones. La
-   conexión usa WAL, `synchronous=FULL`, `foreign_keys=on` y `busy_timeout`.
+   El paso de `icacls` es **obligatorio**: le da a la cuenta del servicio
+   permiso de escritura sólo en esa carpeta.
+
+3. Verifica antes de entregarlo:
+
+   ```powershell
+   (Invoke-WebRequest http://127.0.0.1:8080/actuator/health -UseBasicParsing).Content   # debe decir "UP"
+   .\verify-loopback.ps1 -Port 8080   # debe decir que sólo escucha en 127.0.0.1
+   ```
+
+4. En el primer arranque, Flyway crea la base y aplica las migraciones
+   (V1–V8). La conexión usa WAL, `synchronous=FULL`, `foreign_keys=on` y
+   `busy_timeout`.
 
 ### Configuración inicial (una sola vez)
 
@@ -60,8 +76,10 @@ administrador), con registro en la auditoría.
 > cada ticket, y cambiarlos después queda auditado pero no reimprime tickets
 > anteriores.
 
-> El servicio corre como **Sistema local**. No lo cambies salvo que necesites
-> una impresora de red concreta.
+> El servicio corre con **privilegios mínimos: la cuenta LOCAL SERVICE**, con
+> escritura sólo en `C:\LavaControl`. Si algún día necesitas otra cosa (por
+> ejemplo una impresora de red que pida credenciales de red), pide el cambio a
+> soporte: no edites el XML sin reinstalar el servicio.
 
 ---
 
@@ -77,10 +95,18 @@ administrador), con registro en la auditoría.
 ### Verificar que está vivo
 
 ```powershell
-.\scripts\verify-loopback.ps1 -Port 8080
+# Salud de la aplicación (debe responder {"status":"UP"})
+(Invoke-WebRequest http://127.0.0.1:8080/actuator/health -UseBasicParsing).Content
+
+# Que no se esté exponiendo a la red local
+C:\LavaControl\verify-loopback.ps1 -Port 8080
 ```
 
 Debe reportar que solo escucha en `127.0.0.1`. Abre `http://127.0.0.1:8080`.
+
+> En la PC de desarrollo (con el repositorio) el mismo script está en
+> `scripts\verify-loopback.ps1`; en la PC destino va dentro de la carpeta del
+> servicio.
 
 ### Evitar que la PC se suspenda
 
@@ -104,23 +130,40 @@ powercfg /change disk-timeout-ac 0
 
 ## 4. Actualización y rollback sin internet
 
+La base vive **dentro** de `C:\LavaControl`: el procedimiento la conserva
+dentro del paquete nuevo. Todo con el servicio detenido.
+
 ### Actualizar
 
-1. `.\LavaControlService.exe stop`.
-2. `Rename-Item C:\LavaControl C:\LavaControl-0.1.0`.
-3. Descomprime la versión nueva en `C:\LavaControl`.
-4. Copia `LavaControlService.exe` y `LavaControlService.xml`.
-5. `.\LavaControlService.exe install` y `start`.
+```powershell
+net stop LavaControl
+# a) Respaldo previo (mínimo):
+Copy-Item C:\LavaControl\lava-control.db C:\LavaControl\lava-control-antes.db
+# b) Descomprime la versión nueva en C:\LavaControl.nueva
+# c) Conserva estado y servicio dentro del paquete nuevo:
+Copy-Item C:\LavaControl\lava-control.db* C:\LavaControl.nueva\
+Copy-Item C:\LavaControl\LavaControlService.exe, C:\LavaControl\LavaControlService.xml, C:\LavaControl\verify-loopback.ps1 C:\LavaControl.nueva\
+# d) Permisos de la cuenta del servicio en la carpeta nueva:
+icacls C:\LavaControl.nueva /grant "*S-1-5-19:(OI)(CI)M" /T /C
+# e) Intercambio de carpetas (la ruta del servicio no cambia: NO se reinstala):
+Rename-Item C:\LavaControl C:\LavaControl-0.1.0
+Rename-Item C:\LavaControl.nueva C:\LavaControl
+# f) Arranque y verificación:
+net start LavaControl
+(Invoke-WebRequest http://127.0.0.1:8080/actuator/health -UseBasicParsing).Content
+```
 
 ### Rollback
 
-1. `.\LavaControlService.exe stop`.
-2. Renombra la carpeta nueva y restaura el nombre de la anterior.
-3. `.\LavaControlService.exe install` y `start`.
-4. Si la versión nueva aplicó migraciones, restaura el respaldo de la base
-   anterior: **Flyway no revierte**.
+1. `net stop LavaControl`.
+2. Vuelve a intercambiar los nombres de las dos carpetas
+   (`C:\LavaControl` ↔ `C:\LavaControl-0.1.0`).
+3. `net start LavaControl`.
+4. Si la versión nueva aplicó migraciones, al volver estás usando la carpeta
+   anterior con su base **sin migrar**: **Flyway no revierte**.
 
-> Conserva la carpeta anterior al menos 24 h.
+> Conserva la carpeta anterior al menos 24 h. Nunca borres la carpeta vieja
+> sin confirmar primero que la nueva arranca y responde.
 
 ---
 
@@ -167,13 +210,38 @@ Debe coincidir con el `.sha256.txt`.
 
 ---
 
-## 6. Si falla la impresora
+## 6. Tickets, papel de 80 mm e impresión
+
+### El rollo de 80 mm se cambia sin tocar nada
+
+El rollo térmico es de **80 mm (48 columnas)** y se cambia **físicamente**:
+abres la impresora, pones el rollo nuevo y sigues. No hay que reiniciar el
+servicio ni tocar la computadora. El tamaño del papel queda fijo en la
+aplicación (`LAVA_PAPER_WIDTH_MM=80`, `LAVA_TICKET_COLUMNS=48`); si alguna vez
+soporte cambia esa configuración, se hace en `LavaControlService.xml` y
+reiniciando el servicio.
+
+### Dónde quedan los tickets
+
+Con el modo por defecto (`pdf`), cada ticket se guarda en:
+
+```
+C:\LavaControl\tickets\LAV-AAAA-000001-CLIENTE.pdf
+```
+
+Las reimpresiones agregan `-R2`, `-R3`… al nombre, así nunca se pisa el
+original. Para imprimir, abre el PDF y mándalo a la impresora.
+
+### Si falla la impresora
 
 1. Revisa cable USB y corriente.
 2. En la app, usa **Reimprimir**; si el modo es `pdf`, el archivo queda en
-   `tickets\`.
-3. Contingencia: cambia `LAVA_PRINT_MODE` a `pdf` en `LavaControlService.xml`,
-   reinicia el servicio y sigue operando; imprime los PDF después.
+   `C:\LavaControl\tickets\`.
+3. **Contingencia:** cambia `LAVA_PRINT_MODE` a `pdf` en
+   `LavaControlService.xml`, reinicia el servicio
+   (`.\LavaControlService.exe restart`) y sigue operando; imprime los PDF
+   después. El envío de configuración ocurre **al arrancar**: cualquier cambio
+   en el XML exige reiniciar.
 4. `fake` solo para pruebas, nunca en producción.
 
 > No uses "Microsoft Print to PDF" desde el navegador: abre un diálogo y no es
@@ -184,11 +252,13 @@ Debe coincidir con el `.sha256.txt`.
 ## 7. Mantenimiento mensual
 
 - [ ] `Get-Service LavaControl` en `Running` y `Automatic`.
+- [ ] `(Invoke-WebRequest http://127.0.0.1:8080/actuator/health -UseBasicParsing).Content` responde `UP`.
+- [ ] `C:\LavaControl\verify-loopback.ps1 -Port 8080` sigue reportando sólo loopback.
 - [ ] Respaldo con hash y copia a USB.
 - [ ] Revisar espacio libre donde vive `lava-control.db`.
 - [ ] Revisar `logs\LavaControl.err.log` por errores repetidos.
 - [ ] Confirmar que `powercfg` sigue sin suspensión.
-- [ ] Probar una reimpresión de una orden reciente.
+- [ ] Probar una reimpresión de una orden reciente (el PDF debe caer en `tickets\`).
 
 ---
 
@@ -197,12 +267,15 @@ Debe coincidir con el `.sha256.txt`.
 | Síntoma | Acción |
 |---|---|
 | El servicio no arranca | Revisar `logs\LavaControl.err.log`; `.\LavaControlService.exe uninstall` y volver a `install` |
+| El servicio arranca pero la app muere (permisos) | `logs\` dirá si LOCAL SERVICE no puede escribir: verifica el `icacls` de la instalación; de emergencia, quita el bloque `<serviceaccount>` del XML y reinstala (vuelve a Sistema local) |
 | No responde en `127.0.0.1:8080` | `Get-NetTCPConnection -LocalPort 8080 -State Listen`; revisar logs |
+| Puerto ocupado tras un reinicio | Nadie debería quedar escuchando tras `net stop`; reinicia la PC y reporta a soporte con `Get-Process LavaControl` |
 | Base bloqueada | Verifica que solo haya una instancia; no abras el `.db` con otras herramientas |
-| Disco lleno | Respalda y rota `logs\`; revisa el tamaño de `lava-control.db` |
+| Disco lleno | Respalda y rota `logs\`; revisa el tamaño de `lava-control.db` y de `tickets\` |
 | La impresora imprime basura | Revisa `LAVA_PRINT_MODE` (`pdf`, `escpos`, `fake`) y la tabla CP858 |
+| Los PDF no aparecen en `tickets\` | Revisa `LAVA_TICKET_OUTPUT_DIR` en el XML (debe ser `%BASE%\tickets`) y reinicia |
 | Olvidé la contraseña del administrador | No hay recuperación por correo; contacta a soporte para el procedimiento de reset local |
 
 ---
 
-*Basado en ADR-031, ADR-032, ADR-033 y ADR-034. Actualizado: 2026-12-08.*
+*Basado en ADR-031, ADR-032, ADR-033, ADR-034, ADR-050 y ADR-053. Actualizado: 2026-12-13.*

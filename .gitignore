@@ -44,6 +44,8 @@ lava-control.db*
 tickets/
 logs/
 jpackage-input/
+# Binarios de empaquetado: WinSW se obtiene una vez y se deja aquí, sin commitear
+packaging/winsw/*.exe
 
 ### Sistema / JVM ###
 hs_err_pid*.log

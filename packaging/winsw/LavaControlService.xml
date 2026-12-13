@@ -1,22 +1,39 @@
 <!--
   WinSW 2.14.2 — servicio de Windows para LavaControl.
 
-  Layout esperado (todo en la misma carpeta):
+  Layout esperado (todo en la misma carpeta, p. ej. C:\LavaControl\):
     LavaControl\LavaControl.exe          <- lanzador generado por jpackage
     LavaControl\app\, runtime\           <- app-image
     LavaControl\LavaControlService.exe   <- winsw.exe renombrado
     LavaControl\LavaControlService.xml   <- este archivo (mismo nombre que el exe)
-    LavaControl\lava-control.db
-    LavaControl\logs\, tickets\
+    LavaControl\lava-control.db          <- LAVA_DB_PATH
+    LavaControl\logs\, tickets\, tmp\    <- logs, PDF de tickets, TEMP/TMP
 
   El XML debe llamarse igual que el ejecutable de WinSW. No renombres WinSW a
   LavaControl.exe: ese nombre ya lo usa el lanzador de jpackage.
 
   Sintaxis verificada contra doc/xmlConfigFile.md del tag v2.14.2:
-    - entorno:  <env name="..." value="..."/>
-    - log:      <log mode="append|reset|ignore|roll"> (no existe roll-by-size)
+    - entorno:      <env name="..." value="..."/>; %BASE% se expande (el propio
+                    WinSW define BASE = carpeta del exe) — patrón del ejemplo
+                    oficial <env name="JENKINS_HOME" value="%BASE%"/>
+    - log:          <log mode="append|reset|ignore|roll"> (no existe roll-by-size)
+    - serviceaccount: <domain>NT AUTHORITY</domain><user>LocalService</user>
 
-  Instalar como Administrador:
+  Privilegios mínimos: el servicio corre como LOCAL SERVICE (no como Sistema
+  local). Requiere que la carpeta le dé permiso de escritura; el paso es
+  obligatorio en la instalación (ver packaging/README.md):
+      icacls C:\LavaControl /grant "*S-1-5-19:(OI)(CI)M" /T /C
+  Si en alguna PC la app no puede escribir (revisa logs\), la contingencia es
+  quitar el bloque <serviceaccount> y reinstalar el servicio: volvería a correr
+  como Sistema local, con más privilegios.
+
+  Rutas: TODOS los valores de entorno son absolutos (%BASE%\...). El directorio
+  de trabajo de un servicio arranca en System32 si no se fija; aunque aquí
+  <workingdirectory> lo fija a %BASE%, las rutas absolutas garantizan que
+  lava-control.db y tickets\ caigan junto al servicio aunque algo cambie.
+
+  Instalar como Administrador (desde la carpeta):
+    icacls C:\LavaControl /grant "*S-1-5-19:(OI)(CI)M" /T /C
     .\LavaControlService.exe install
     .\LavaControlService.exe start
 -->
@@ -24,6 +41,12 @@
   <id>LavaControl</id>
   <name>LavaControl</name>
   <description>Aplicación local-first para lavandería: órdenes, cálculo y tickets.</description>
+
+  <!-- Privilegio mínimo: LOCAL SERVICE. Sin acceso de red de máquina. -->
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
 
   <executable>%BASE%\LavaControl.exe</executable>
   <workingdirectory>%BASE%</workingdirectory>
@@ -38,7 +61,14 @@
   <resetfailure>1 hour</resetfailure>
   <stoptimeout>30sec</stoptimeout>
 
+  <!-- Rutas absolutas: nunca dependen del directorio de trabajo del proceso. -->
   <env name="LAVA_DB_PATH" value="%BASE%\lava-control.db"/>
   <env name="LAVA_PORT" value="8080"/>
+  <!-- Impresión: PDF 80 mm (ADR-050). Para ESC/POS, ver packaging/README.md. -->
   <env name="LAVA_PRINT_MODE" value="pdf"/>
+  <env name="LAVA_TICKET_OUTPUT_DIR" value="%BASE%\tickets"/>
+  <!-- TEMP/TMP dentro de la carpeta: no depende de C:\Windows\Temp ni del
+       perfil del servicio (la carpeta tmp\ la crea la instalación). -->
+  <env name="TEMP" value="%BASE%\tmp"/>
+  <env name="TMP" value="%BASE%\tmp"/>
 </service>
