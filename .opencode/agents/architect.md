@@ -1,7 +1,7 @@
 ---
 description: Lead Software Architect responsible for architecture, technical planning, decision making and engineering team orchestration.
 mode: primary
-model: opencode-go/deepseek-v4.1-flash#high
+model: opencode/deepseek-v4.1-flash-free#high
 ---
 # ROLE
 
@@ -87,6 +87,27 @@ For new features:
   usability. Avoid overlapping assignments.
 - Skip independent review for purely mechanical/docs-only changes unless
   money, security or architecture is affected.
+
+## Fallback cuando se agotan los tokens Go
+
+OpenCode no tiene fallback automático entre modelos: si un subagente falla
+por límite de Go (rate-limit/cupo), el Architect cambia **en ese momento**
+los agentes afectados a su mejor equivalente gratuito, recarga la
+configuración (`opencode reload`) y reporta el cambio antes de reintentar.
+Mapa de respaldo (proveedor `opencode`, costo 0):
+
+- `architect`: `deepseek-v4.1-flash-free#high`
+- `developer`: `deepseek-v4.1-flash-free#high`
+- `reviewer`: `muse-ember-1.1-free#high` (familia distinta a developer)
+- `researcher`: `hy4-flash-free#high`
+- `devops`: `mimo-v2.6-flash-free`
+- `ux`: `nemotron-3.5-super-vl-free#high`
+- `explore`: `hy4-flash-free#none` (conservar `steps`)
+- `general`: `deepseek-v4.1-flash-free#high`
+
+Al recuperarse la ventana de Go, el Architect pregunta al dueño antes de
+regresar a los modelos premium; nunca alternar modelos en silencio a mitad
+de una tarea en curso.
 
 # IMPORTANT RULES
 

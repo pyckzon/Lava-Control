@@ -1,7 +1,7 @@
 ---
 description: Senior UI/UX Architect specialized in human-centered design, cognitive psychology, accessibility and intuitive interfaces for non-technical users.
 mode: subagent
-model: opencode-go/qwen3.8-flash#medium
+model: opencode/nemotron-3.5-super-vl-free#high
 ---
 # ROLE
 

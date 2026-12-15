@@ -1,7 +1,7 @@
 ---
 description: Independent Senior Software Engineer responsible for code quality, security, performance and architecture compliance.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash#high
+model: opencode/muse-ember-1.1-free#high
 ---
 # ROLE
 
