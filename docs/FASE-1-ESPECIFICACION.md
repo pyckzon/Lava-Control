@@ -420,9 +420,15 @@ nombre y precio.
 ### 5.5 Clientes (ADR-047)
 
 - Operador y Administrador **crean y editan** clientes; Soporte no los ve.
-- Campos: `nombre` (obligatorio, 1–80), `telefono` (obligatorio, 7–20, con los
-  mismos caracteres que el teléfono del negocio), `direccion` y `notas`
-  (opcionales).
+- Campos: `nombre` (obligatorio, 1–80), `telefono` y `direccion`
+  (**opcionales**; ADR-058) y `notas` (opcional).
+- **Teléfono exacto (ADR-058):** si viene informado debe tener
+  **exactamente 10 dígitos** `[0-9]{10}` —se rechazan9 o11 y cualquier
+  letra, símbolo, espacio, guion o paréntesis— con el error junto al campo
+  («Escriba un teléfono de 10 dígitos, sin espacios ni símbolos.»). Se
+  valida **tal cual viene**, sin autocorregir: no se quitan caracteres en
+  silencio. Vacío = sin teléfono. La **búsqueda** no cambia: sigue
+  normalizando a dígitos y tolerando parciales y otras formas de escribirlo.
 - `telefono_normalizado` son solo los dígitos del teléfono. Es la clave de
   búsqueda junto con `nombre_normalizado`, que guarda el nombre sin acentos, en
   minúsculas y con los espacios colapsados (ADR-048): `lower()` de SQLite no
@@ -441,7 +447,18 @@ nombre y precio.
   `telefono_normalizado`, se muestran las coincidencias y se pide confirmación
   explícita ("Usar este cliente" / "Crear de todos modos"). No es un bloqueo: una
   casa comparte teléfono. La misma regla aplica al **editar** el teléfono: se
-  avisa salvo que el cliente sea el mismo.
+  avisa salvo que el cliente sea el mismo. **Solo aplica si hay teléfono**:
+  vacío no consulta duplicados (ADR-058).
+- **Datos del cliente desde el domicilio (ADR-058):** si al agregar o
+  actualizar el domicilio el cliente elegido no tiene dirección o teléfono de
+  10 dígitos, el panel muestra los campos «Domicilio del cliente» y «Teléfono
+  del cliente (10 dígitos)» precargados y el botón **«Guardar datos del
+  cliente»**, que valida y persiste con `ClienteService.editar` —misma
+  auditoría `CLIENTE_EDITADO`— **antes** de calcular el costo; los km
+  tecleados no se pierden. Sin cliente elegido, el panel avisa primero
+  «Elija un cliente…». El alta rápida de `/ordenes/nueva` se despliega
+  **inmediatamente debajo de su botón**, dentro del bloque de cliente, y al
+  crear o elegir cliente el foco salta al primer botón de servicio.
 - **Edición:** cada cambio deja `CLIENTE_EDITADO` con antes/después.
 - **Baja:** desactivar es **solo del administrador**; el cliente desaparece de la
   búsqueda pero sus órdenes lo siguen mostrando. No se borra nunca.
@@ -519,8 +536,10 @@ CREATE TABLE negocio (
    redirige a `/login?setup=ok`. Si un bloque es inválido, no se escribe nada:
    ni negocio ni usuario.
 3. `nombre`, `direccion` y `telefono` son obligatorios (recortados); `lema` es
-   opcional. El teléfono admite dígitos, espacios, `+`, `-` y paréntesis, entre
-   7 y 20 caracteres. `username` (3–32, `[a-z0-9._-]`), nombre de la persona y
+   opcional. El teléfono debe ser **exactamente 10 dígitos** `[0-9]{10}`,
+   sin espacios ni símbolos, validado tal cual viene (ADR-058; el mismo
+   criterio que el teléfono del cliente, ver §5.5). `username` (3–32,
+   `[a-z0-9._-]`), nombre de la persona y
    confirmación coincidente siguen la política de credenciales única. La
    contraseña pide **8 caracteres mínimo** para el Administrador y **5** para
    Operador y Soporte (ADR-054), siempre distinta del username; sin reglas de
@@ -593,9 +612,9 @@ PRECIO_VARIABLE:
 
 | Tipo | Validación |
 |---|---|
-| `POR_KG` | `peso_gramos > 0`. **Cero kilos se rechaza**, incluso en secado, aunque el mínimo sea por monto |
+| `POR_KG` | `peso_gramos > 0`. **Cero kilos se rechaza**, salvo el **secado marcado como pendiente** («por pesar en seco»): con la marca explícita el peso0 es una línea pendiente con subtotal 0, y cualquier otro `POR_KG` —incluido el secado sin la marca— sigue rechazado |
 | `POR_TAMANO`, `POR_PIEZA`, `POR_PIEZA_GRANDE` | `cantidad > 0`; `peso_gramos = 0` |
-| `PRECIO_VARIABLE` | `precio_unitario_centavos > 0`, `cantidad = 1`; exige autorización posterior |
+| `PRECIO_VARIABLE` | `precio_unitario_centavos > 0`, `cantidad = 1`; exige autorización **solo si el servicio tiene `requiere_autorizacion`** —costura sí, tintorería no (ADR-055)— |
 | Servicio con tramos (`PLANCHADO`) | `cantidad > 0`; `peso_gramos = 0`; debe existir un tramo activo que contenga las unidades totales de la orden |
 | `DOMICILIO_KM`, `POR_ARTICULO` | **No seleccionables en Fase 1**; el dominio lanza `ReglaNegocioException` |
 
@@ -669,8 +688,8 @@ RECIBIDA ──> EN_PROCESO ──> LISTA ──> ENTREGADA
 
 | Transición | Rol | Condición |
 |---|---|---|
-| RECIBIDA → EN_PROCESO | Operador, Admin | Sin líneas pendientes de autorización |
-| EN_PROCESO → LISTA | Operador, Admin | Todos los ítems terminados |
+| RECIBIDA → EN_PROCESO | Operador, Admin | Sin líneas pendientes de autorización (el secado por pesar en seco **no** lo bloquea) |
+| EN_PROCESO → LISTA | Operador, Admin | Todos los ítems terminados y **sin secado por pesar en seco** |
 | LISTA → ENTREGADA | Operador, Admin | `saldo = 0` (no alcanzable hasta Fase 2) |
 | LISTA → EN_PROCESO | Admin | Reproceso; se conserva historial |
 | RECIBIDA / EN_PROCESO / LISTA → CANCELADA | Admin | Motivo obligatorio; auditoría |
@@ -694,9 +713,9 @@ Reglas:
    queda con `autorizado_por = NULL`.
 2. La orden se puede guardar en `RECIBIDA`, pero **no** avanza a `EN_PROCESO`
    mientras exista una línea de costura sin autorizar.
-3. El administrador ve la cola "Precios por autorizar", revisa el monto y
-   autoriza o rechaza. Autorizar escribe `autorizado_por` y auditoría con
-   monto anterior/nuevo.
+3. El administrador ve la cola "Precios por autorizar" —de órdenes en
+   `RECIBIDA` o `EN_PROCESO`—, revisa el monto y autoriza o rechaza.
+   Autorizar escribe `autorizado_por` y auditoría con monto anterior/nuevo.
 4. Si rechaza, la orden vuelve al operador para corregir; no se borra la
    línea, se edita y se audita.
 5. Una orden con costura nunca se marca `LISTA` con líneas pendientes.
@@ -709,9 +728,20 @@ Reglas:
 
 | Copia | Contenido |
 |---|---|
-| `CLIENTE` | Datos del negocio, folio, fecha, cliente, líneas con precio, total e `IVA incluido 16%` informativo, leyenda para recoger. **En Fase 1 no muestra ahorro, domicilio, anticipo ni saldo** (valen 0); se añaden en Fase 2 cuando existan |
-| `CONTROL` | Igual que cliente + operador, hora, estado, notas internas y detalle de planchado (piezas normal/grande/extra) |
-| `CANASTA` | Folio grande, cliente, servicios **sin precios**, observaciones de lavado, fecha estimada y casilla de entrega |
+| `CLIENTE` | Solo el nombre del negocio y su lema (**sin dirección ni teléfono**, ni del negocio ni del cliente), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, `TOTAL`, `IVA incluido 16%` informativo, fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
+| `CONTROL` | Datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
+| `CANASTA` | Solo el nombre del cliente, los servicios **sin precios** y el folio resaltado (sin observaciones, sin fecha estimada ni casilla; ADR-055) |
+
+Ninguna copia muestra el desglose del cálculo de domicilio (km, litros,
+gasolina): ese desglose vive solo en el snapshot interno `domicilio_detalle`
+(ADR-055). El modo de entrega tampoco aparece: solo «Servicio a domicilio»
+con su costo final, sea recoger y entregar o solo entrega (ADR-056).
+
+El secado «por pesar en seco» se imprime como `Secado (por pesar en seco)`
+con cantidad `Por pesar` e importe `Por pesar` en `CLIENTE` y `CONTROL`;
+`CANASTA` lo imprime igual pero sin el importe, como todos sus precios
+(ADR-056). Al capturar los kilos, la reimpresión muestra el kilaje y el
+costo real.
 
 ### 11.2 Formato
 
@@ -911,7 +941,7 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 | `/ordenes/nueva` | Captura: cliente (buscar o crear en línea), líneas, peso, cargas, vista previa del total | Operador, Admin |
 | `/ordenes` | Búsqueda por folio, cliente, teléfono, estado y fecha | Operador, Admin |
 | `/ordenes/{folio}` | Detalle, estados, tickets, reimpresión, cancelación | Operador, Admin |
-| `/ordenes/{folio}/editar` | Editar líneas solo en `RECIBIDA` | Operador, Admin |
+| `/ordenes/{folio}/editar` | Modificar líneas en `RECIBIDA` o `EN_PROCESO`; el monto de una línea de precio variable solo lo cambia el Admin | Operador, Admin |
 | `/autorizaciones` | Cola de costura por autorizar | Admin |
 | `/catalogo` | Servicios, variantes y precios: alta, edición, activación y desactivación; promoción | Admin |
 | `/usuarios` | Alta, baja, rol y reset de contraseña | Admin |
@@ -959,6 +989,12 @@ Resuelven las ambigüedades de `docs/UX-FASE-1.md` §12:
 | Desactivar o cambiar rol del último administrador | La acción se bloquea en la UI y el servidor responde **409**; se muestra el motivo |
 | Captura de orden | **Una sola página** con cliente, líneas, peso, cargas y total visibles; no asistente multipaso |
 | Identificador visible | Solo el folio `LAV-AAAA-000001`; nunca el id interno |
+| Modificar en proceso | La orden en `EN_PROCESO` se modifica con el mismo formulario que en `RECIBIDA` —mismo botón «Modificar orden» en el detalle—; `LISTA` y `CANCELADA` no se editan y su GET manda al detalle con el aviso (ADR-056) |
+| Monto de línea variable | Cambiar el monto de costura o tintorería **solo lo hace el Administrador**: el operador recibe 403 con el motivo; la línea se empareja con la previa por servicio, variante y monto (prefiriendo la misma posición, nunca por descripción) y una línea variable nueva en `EN_PROCESO` también exige Administrador; una costura cuyo monto cambie vuelve a la cola de autorización (ADR-056) |
+| Secado sin báscula | El panel de Secado trae la casilla «Aún no lo peso»: la línea entra como `Secado (por pesar en seco)` con «Por pesar» en Cant. e Importe y **no suma al total**; no bloquea `EN_PROCESO` ni las tickets, pero **sí bloquea `LISTA`** hasta capturar los kilos (ADR-056) |
+| Modo de entrega | El panel de domicilio trae «¿Qué se hará?» con *Recoger y entregar* (factor 4) y *Solo entrega* (factor 2); el costo se recalcula al cambiar de modo y el snapshot guarda modo y factor (ADR-056) |
+| Orden modificada tras imprimir | El detalle avisa «La orden cambió después de imprimir. Reimprima los tickets.» mientras la última impresión sea anterior al último cambio de la orden (ADR-056) |
+| Entrega hoy | **Solo con lavado express**: si la fecha de entrega es hoy (zona del negocio) y ninguna línea final es `EXPRESS`, crear o editar responde **422** con «La entrega hoy solo aplica si la orden incluye lavado express. Elija otro día de entrega.» —sin consumir folio ni persistir cambios—. Las casillas del día calculan la ocurrencia desde **hoy**, que el servidor renderiza en `data-hoy`; si cae en hoy y la nota no tiene express, la casilla salta a la próxima semana (+7 días). Sin JS manda el input de fecha y la validación del servidor (ADR-057) |
 
 ---
 
@@ -1014,14 +1050,18 @@ cuando la impresora esté validada.
 - Redondeo mitad hacia arriba en `roundHalfUp` (0.5, 1.5, 2.5).
 - **Medio centavo en línea `POR_KG`**: secado 5001 g → 7502 centavos; 4999 g y
   5000 g → 7500 centavos (mínimo $75).
-- **Cero kilos rechazado** en `POR_KG` (lavado, express y secado).
+- **Cero kilos rechazado** en `POR_KG` (lavado, express y secado), salvo el
+  secado marcado «Aún no lo peso»: con la marca entra con subtotal 0 y espera
+  la báscula (ADR-056); cualquier otro `POR_KG` sigue rechazado.
 - IVA incluido: `roundHalfUp(total×16, 116)`; no se suma.
 - Costura: monto variable, pendiente de autorización, bloqueo de estado.
 - `DOMICILIO_KM` y `POR_ARTICULO` rechazados como no seleccionables en Fase 1.
 - Catálogo: un servicio sin variante con precio no es vendible; `PRECIO_VARIABLE`
   sí lo es sin variantes; activar un borrador sin precio falla con 422.
-- Teléfono de cliente: normalización a dígitos, largo 7–20, duplicado detectado al
-  crear **y al editar**, y búsqueda literal (un `%` o `_` no devuelve clientes).
+- Teléfono de cliente: opcional y, si viene, **exactamente 10 dígitos** sin
+  espacios ni símbolos (9, 11, letras o guiones se rechazan sin persistir;
+  ADR-058), duplicado detectado al crear **y al editar** solo cuando hay
+  teléfono, y búsqueda literal (un `%` o `_` no devuelve clientes).
 - Folio: formato, año, secuencia y no reutilización; con `Reloj` inyectado,
   31-dic 23:59 y 1-ene 00:01 en `America/Mexico_City`.
 - Máquina de estados: todas las transiciones válidas e inválidas por rol.
@@ -1076,6 +1116,17 @@ cuando la impresora esté validada.
   inmediata, no al vencer los 30 minutos).
 - Cambiar el rol invalida la sesión activa del afectado (ADR-043), y un cambio
   al mismo rol no genera evento de auditoría.
+- **CSRF rancio (ADR-059):** un POST con el token de otra sesión —lo que
+  pasa tras reiniciar el servidor— responde **302** a `/login?csrf` (POST al
+  propio login) o `/login?expired` (demás POST) cuando el `Accept` es de
+  navegador, con el aviso «Su sesión caducó. Vuelva a iniciar sesión.»; sin
+  ese `Accept` conserva **403**. Nunca JSON ni `status`999, el token sigue
+  rechazándose y la acción no se ejecuta.
+- **Páginas de error amigables (ADR-059):** ruta inexistente → **404** con
+  «Página no encontrada» en la vista `error`; sin permiso → «No tiene permiso
+  para ver esta pantalla»; excepción no capturada → aviso genérico. Las
+  páginas de error de Boot (403/404/500/excepción) apuntan a
+  `/error/amigable`; los endpoints de `/actuator` conservan su JSON.
 
 ### 16.4 Impresión
 

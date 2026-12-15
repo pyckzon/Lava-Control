@@ -45,7 +45,7 @@
 | Chamarra |           100.00 |
 | Almohada chica |            60.00 |
 | Almohada grande |            80.00 |
-| Tapete pequeño |            60.00 |
+| Tapete pequeño |            70.00 |
 | Mochila |            90.00 |
 |  |                  |
 

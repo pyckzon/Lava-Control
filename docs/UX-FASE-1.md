@@ -47,7 +47,7 @@
 | `/ordenes/nueva` | Captura de orden: cliente, líneas, peso, cargas, total | ✅ | ✅ | — |
 | `/ordenes` | Búsqueda por folio, cliente, teléfono, estado, fecha | ✅ | ✅ | — |
 | `/ordenes/{folio}` | Detalle de orden, estados, tickets, reimpresión | ✅ | ✅ | — |
-| `/ordenes/{folio}/editar` | Editar líneas solo si la orden está RECIBIDA | ✅ | ✅ | — |
+| `/ordenes/{folio}/editar` | Modificar líneas si la orden está RECIBIDA o EN_PROCESO | ✅ | ✅ | — |
 | `/autorizaciones` | Cola de costura pendiente de autorizar | — | ✅ | — |
 | `/catalogo` | Servicios, variantes, precios, promoción (solo lectura en F1) | — | ✅ | — |
 | `/usuarios` | Alta, baja lógica, rol, reset de contraseña | — | ✅ | — |
@@ -74,10 +74,11 @@
 1. **Entrar a nueva orden.** Foco inicial en el campo de búsqueda de cliente.
 2. **Buscar o crear cliente.** Escribir nombre o teléfono. Si aparece coincidencia, seleccionar. Si no, botón "Crear cliente nuevo" que abre formulario inline (nombre obligatorio, teléfono obligatorio, dirección opcional). Al crear, el cliente queda seleccionado automáticamente.
 3. **Agregar líneas.** Buscador de servicios del catálogo. Al seleccionar uno, se muestran variantes (si las hay) y el campo de cantidad o peso según el tipo:
-   - `POR_KG` (lavado, express, secado): campo de peso en kg, mínimo 5 kg para lavado/express; secado se pesa ya seco y tiene mínimo de cobro $75.
+   - `POR_KG` (lavado, express, secado): campo de peso en kg, mínimo 5 kg para lavado/express; secado se pesa ya seco y tiene mínimo de cobro $75. Si la báscula no está a la mano, la casilla **«Aún no lo peso»** del panel de Secado deja la línea marcada «Por pesar» —sin importe— hasta que se capturen los kilos (ADR-056).
    - `POR_TAMANO` / `POR_PIEZA` / `POR_PIEZA_GRANDE`: selector de variante y campo de cantidad.
    - `PRECIO_VARIABLE` (costura): campo de monto capturado por el operador y descripción; la línea queda **pendiente de autorización** y la orden no puede pasar a EN_PROCESO mientras haya líneas sin autorizar.
    - Cada línea muestra precio unitario y subtotal calculados al instante. El número de cargas es editable (default 1) solo en lavado y secado.
+   - **Domicilio:** kilómetros de ida y selector «¿Qué se hará?» — *Recoger y entregar* (ida y vuelta) o *Solo entrega* (la mitad)—; el costo se recalcula al cambiar de modo (ADR-056).
 4. **Vista previa del total.** Subtotal, ahorro por promoción (0 en Fase 1), domicilio (0 en Fase 1), IVA incluido informativo, total. Siempre visible, anclado.
 5. **Guardar e imprimir.** Botón principal "Guardar e imprimir". Al guardar se genera el folio `LAV-AAAA-000001`, se crean los tres trabajos de impresión (CLIENTE, CONTROL, CANASTA) en estado PENDIENTE y se procesan. Si la impresora falla, la orden queda guardada y se ofrece "Reimprimir".
 6. **Confirmación de éxito.** Pantalla o mensaje: "Orden LAV-2026-000001 guardada. Tres copias enviadas a la impresora." con enlace al detalle.
@@ -227,7 +228,7 @@ capturadas no se pierden. El alta queda auditada con el usuario que la hizo.
 │  Historial:                                    │
 │  08/12 09:12 - Creada por Op. 1 (RECIBIDA)   │
 │                                                │
-│  [ Cambiar a EN_PROCESO ] [ Editar líneas ]   │
+│  [ Cambiar a EN_PROCESO ] [ Modificar orden ]   │
 │  [ Reimprimir tickets ]                       │
 │                                                │
 │  (Solo admin) [ Cancelar orden con motivo ]   │
@@ -355,7 +356,7 @@ capturadas no se pierden. El alta queda auditada con el usuario que la hizo.
 - Agregar línea
 - Vista previa del ticket
 - Guardar e imprimir
-- Cambiar a EN_PROCESO / Editar líneas / Reimprimir tickets
+- Cambiar a EN_PROCESO / Modificar orden / Reimprimir tickets
 - Autorizar / Rechazar (costura)
 - Nuevo usuario / Editar / Reset contraseña / Desactivar
 - Volver / Cancelar
