@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Órdenes</h1>
 
     <p class="aviso aviso-info" role="alert" th:if="${fechaInvalida}">
@@ -38,7 +38,7 @@
                 <label for="fecha">Fecha</label>
                 <input type="date" id="fecha" name="fecha" th:value="${fecha}">
             </div>
-            <button type="submit" class="primario">Buscar</button>
+            <button type="submit" class="secundario">Buscar</button>
             <a class="secundario" th:href="@{/ordenes}"
                th:if="${!#strings.isEmpty(folio) or !#strings.isEmpty(consulta)
                        or !#strings.isEmpty(estado) or !#strings.isEmpty(fecha)}">Ver todas</a>
@@ -50,7 +50,8 @@
         <p class="vacio" th:if="${#lists.isEmpty(resultados)}">
             No se encontraron órdenes con ese criterio.
         </p>
-        <table class="tabla" th:unless="${#lists.isEmpty(resultados)}">
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(resultados)}">
+        <table class="tabla">
             <caption class="oculto">Órdenes que coinciden con la búsqueda</caption>
             <thead>
             <tr>
@@ -74,7 +75,7 @@
                 </td>
                 <td>
                     <span class="insignia"
-                          th:classappend="${fila.orden().estado().name() == 'CANCELADA' ? 'insignia-inactivo' : (fila.orden().estado().name() == 'LISTA' or fila.orden().estado().name() == 'ENTREGADA') ? 'insignia-activo' : ''}"
+                          th:classappend="${'insignia-' + #strings.toLowerCase(fila.orden().estado().name()).replace('_', '-')}"
                           th:text="${fila.orden().estado().etiqueta()}">Recibida</span>
                     <p class="aviso aviso-info" th:if="${fila.costuraPendiente()}"
                        role="status">Costura pendiente de autorización del administrador</p>
@@ -84,6 +85,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
         <p class="ayuda" th:unless="${#lists.isEmpty(resultados)}">
             Se muestran las órdenes más recientes primero.
         </p>

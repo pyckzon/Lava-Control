@@ -83,8 +83,14 @@ public class AuditoriaController {
 		int paginaReal = Math.max(1, pagina);
 		long total = repositorio.contar(entidad, accion, actor, rango.desde, rango.hasta);
 		int offset = (paginaReal - 1) * TAMANO_PAGINA;
-		List<AuditoriaFila> eventos = repositorio.buscar(entidad, accion, actor,
-				rango.desde, rango.hasta, TAMANO_PAGINA, offset);
+		// La pantalla muestra etiquetas en lenguaje llano (Fase 1.1): los
+		// códigos crudos de la base («USUARIO», «ORDEN_CREADA») no se ven.
+		List<FilaVista> eventos = repositorio.buscar(entidad, accion, actor,
+				rango.desde, rango.hasta, TAMANO_PAGINA, offset).stream()
+			.map(fila -> new FilaVista(fila,
+					etiquetaEntidad(fila.evento().entidad()),
+					etiquetaAccion(fila.evento().accion())))
+			.toList();
 
 		modelo.addAttribute("eventos", eventos);
 		modelo.addAttribute("total", total);
@@ -134,6 +140,75 @@ public class AuditoriaController {
 	}
 
 	private record RangoFechas(Instant desde, Instant hasta, boolean invalida) {
+	}
+
+	/** Fila de la pantalla: evento, actor y etiquetas legibles (Fase 1.1). */
+	record FilaVista(AuditoriaFila fila, String entidadEtiqueta, String accionEtiqueta) {
+	}
+
+	/** Etiqueta llana de la entidad; desconocida → se humaniza el código. */
+	static String etiquetaEntidad(String entidad) {
+		if (entidad == null || entidad.isBlank()) {
+			return "—";
+		}
+		return switch (entidad.trim().toUpperCase(java.util.Locale.ROOT)) {
+			case "USUARIO" -> "Usuario";
+			case "CLIENTE" -> "Cliente";
+			case "ORDEN" -> "Orden";
+			case "SERVICIO" -> "Servicio";
+			case "VARIANTE" -> "Precio";
+			case "NEGOCIO" -> "Negocio";
+			case "TICKET" -> "Ticket";
+			default -> humanizar(entidad);
+		};
+	}
+
+	/** Etiqueta llana de la acción; desconocida → se humaniza el código. */
+	static String etiquetaAccion(String accion) {
+		if (accion == null || accion.isBlank()) {
+			return "—";
+		}
+		return switch (accion.trim().toUpperCase(java.util.Locale.ROOT)) {
+			case "SETUP_ADMIN" -> "Se creó el primer administrador";
+			case "USUARIO_CREADO" -> "Usuario creado";
+			case "USUARIO_DESACTIVADO" -> "Usuario desactivado";
+			case "USUARIO_ROL_CAMBIADO" -> "Rol del usuario cambiado";
+			case "PASSWORD_RESET" -> "Contraseña restablecida";
+			case "CLIENTE_CREADO" -> "Cliente creado";
+			case "CLIENTE_EDITADO" -> "Cliente actualizado";
+			case "CLIENTE_DESACTIVADO" -> "Cliente desactivado";
+			case "ORDEN_CREADA" -> "Orden creada";
+			case "ORDEN_EDITADA" -> "Orden actualizada";
+			case "ORDEN_ESTADO" -> "Estado de la orden cambiado";
+			case "COSTURA_AUTORIZADA" -> "Costura autorizada";
+			case "COSTURA_RECHAZADA" -> "Costura rechazada";
+			case "SERVICIO_CREADO" -> "Servicio creado";
+			case "SERVICIO_EDITADO" -> "Servicio actualizado";
+			case "SERVICIO_DESACTIVADO" -> "Servicio desactivado";
+			case "SERVICIO_TRAMOS_ACTUALIZADOS" -> "Precios por cantidad actualizados";
+			case "VARIANTE_CREADA" -> "Precio creado";
+			case "VARIANTE_EDITADA" -> "Precio actualizado";
+			case "PRECIO_CAMBIADO" -> "Precio actualizado";
+			case "LOGIN_OK" -> "Inicio de sesión";
+			case "LOGIN_FALLO" -> "Inicio de sesión fallido";
+			case "LOGOUT" -> "Cierre de sesión";
+			case "NEGOCIO_EDITADO" -> "Datos del negocio actualizados";
+			case "TICKET_IMPRESO" -> "Ticket impreso";
+			case "TICKET_REIMPRESO" -> "Ticket reimpreso";
+			case "TICKET_FALLIDO" -> "Ticket fallido";
+			default -> humanizar(accion);
+		};
+	}
+
+	/**
+	 * Código desconocido → texto llano: guiones bajos por espacios y solo la
+	 * primera letra en mayúscula («ACCION_NUEVA» → «Accion nueva»), sin
+	 * inventar una traducción que no existe.
+	 */
+	private static String humanizar(String codigo) {
+		String limpio = codigo.trim().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+		return limpio.isEmpty() ? "—"
+				: Character.toUpperCase(limpio.charAt(0)) + limpio.substring(1);
 	}
 
 }

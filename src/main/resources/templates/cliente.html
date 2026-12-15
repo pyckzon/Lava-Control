@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <p><a th:href="@{/clientes}">← Volver a clientes</a></p>
 
     <h1 th:text="${cliente.nombre}">Nombre del cliente</h1>

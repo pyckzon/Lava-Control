@@ -7,9 +7,13 @@
     --tinta: #1f2933;
     --fondo: #f5f7fa;
     --superficie: #ffffff;
-    --borde: #9aa5b1;
+    --borde: #6b7280;
     --primario: #1d4ed8;
     --primario-fuerte: #1e40af;
+    --acento-nota: #b91c1c;
+    --tabla-head: #1e40af;
+    --tabla-head-suave: #dbeafe;
+    --tabla-head-suave-texto: #1e3a8a;
     --exito-fondo: #ecfdf5;
     --exito-borde: #047857;
     --exito-texto: #065f46;
@@ -18,6 +22,23 @@
     --error-texto: #991b1b;
     --info-fondo: #eff6ff;
     --info-borde: #1d4ed8;
+    --estado-recibida-fondo: #dbeafe;
+    --estado-recibida-texto: #1e40af;
+    --estado-proceso-fondo: #fdf1d8;
+    --estado-proceso-texto: #7a5200;
+    --estado-lista-fondo: #e3f5e9;
+    --estado-lista-texto: #146c2e;
+    --estado-entregada-fondo: #ecfdf5;
+    --estado-entregada-texto: #065f46;
+    --estado-cancelada-fondo: #ececec;
+    --estado-cancelada-texto: #555555;
+    --radio-control: 6px;
+    --radio-tarjeta: 8px;
+    --radio-insignia: 999px;
+    --texto-pequeno: 0.9rem;
+    --texto-base: 1rem;
+    --texto-subtitulo: 1.25rem;
+    --texto-titulo: 1.75rem;
 }
 
 * {
@@ -38,12 +59,12 @@ body {
 }
 
 h1 {
-    font-size: 1.6rem;
+    font-size: var(--texto-titulo);
     margin: 0 0 1rem;
 }
 
 h2 {
-    font-size: 1.15rem;
+    font-size: var(--texto-subtitulo);
     margin: 0 0 0.75rem;
 }
 
@@ -55,9 +76,29 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 summary:focus-visible {
     outline: 3px solid var(--primario);
     outline-offset: 2px;
+}
+
+/* Enlace de salto: primer elemento enfocable de las pantallas con barra. */
+.saltar-contenido {
+    position: absolute;
+    left: 0.75rem;
+    top: -100px;
+    z-index: 100;
+    padding: 0.5rem 0.75rem;
+    background: var(--superficie);
+    color: var(--primario-fuerte);
+    border: 2px solid var(--primario);
+    border-radius: var(--radio-control);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.saltar-contenido:focus {
+    top: 0.75rem;
 }
 
 .oculto {
@@ -75,6 +116,7 @@ summary:focus-visible {
 /* ---------- Cabecera y navegación ---------- */
 
 header {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     gap: 1rem;
@@ -85,20 +127,47 @@ header {
     border-bottom: 1px solid var(--borde);
 }
 
-.marca {
+/* Solo en la barra: en login/setup la marca conserva nombre y lema apilados. */
+header .marca {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.monograma {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    border-radius: var(--radio-insignia);
+    background: var(--primario);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.95rem;
+    letter-spacing: 0.03em;
+}
+
+.marca-texto {
     display: flex;
     flex-direction: column;
 }
 
 .nombre-negocio {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
     font-weight: 700;
-    font-size: 1.15rem;
+    font-size: 1.25rem;
+    line-height: 1.2;
     text-decoration: none;
     color: var(--tinta);
 }
 
 .lema {
-    font-size: 0.9rem;
+    font-size: var(--texto-pequeno);
     color: #4b5563;
 }
 
@@ -116,12 +185,34 @@ nav a,
     padding: 0 0.75rem;
     text-decoration: none;
     color: var(--primario-fuerte);
-    border-radius: 6px;
+    border-radius: var(--radio-control);
 }
 
 nav a:hover,
 .sesion a:hover {
     background: var(--info-fondo);
+}
+
+nav a.activo {
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head-suave-texto);
+    font-weight: 700;
+}
+
+@media (max-width: 900px) {
+    nav {
+        flex-wrap: nowrap;
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 0.15rem;
+    }
+
+    nav a {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
 }
 
 .sesion {
@@ -156,7 +247,7 @@ nav a:hover,
 .tarjeta {
     background: var(--superficie);
     border: 1px solid var(--borde);
-    border-radius: 8px;
+    border-radius: var(--radio-tarjeta);
     padding: 1rem;
     margin-bottom: 1rem;
 }
@@ -205,24 +296,27 @@ label {
 }
 
 input,
-select {
+select,
+textarea {
     min-height: 44px;
+    max-width: 100%;
     padding: 0.35rem 0.5rem;
-    font-size: 1rem;
+    font-size: var(--texto-base);
     color: var(--tinta);
     background: var(--superficie);
     border: 1px solid var(--borde);
-    border-radius: 6px;
+    border-radius: var(--radio-control);
 }
 
 input.con-error,
-select.con-error {
+select.con-error,
+textarea.con-error {
     border: 2px solid var(--error-borde);
 }
 
 .ayuda {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: var(--texto-pequeno);
     color: #4b5563;
 }
 
@@ -238,9 +332,9 @@ button {
     min-height: 44px;
     min-width: 44px;
     padding: 0 1.1rem;
-    font-size: 1rem;
+    font-size: var(--texto-base);
     font-weight: 600;
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     border: 1px solid transparent;
     cursor: pointer;
 }
@@ -270,24 +364,65 @@ button:disabled {
     background: var(--error-borde);
 }
 
+/* Botones grandes de nivel 1 (servicios): superficie azul clara y borde
+   azul. Expandido NO sólido (M1): fondo suave con texto/borde fuerte, para
+   que el único sólido visual de la pantalla sea el botón primario. */
+.boton-grande {
+    min-height: 72px;
+    padding: 0.75rem 1.25rem;
+    font-size: 1.05rem;
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head-suave-texto);
+    border: 2px solid var(--primario);
+    border-radius: var(--radio-tarjeta);
+}
+
+.boton-grande:hover:not(:disabled) {
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head);
+    border-color: var(--tabla-head);
+}
+
+.boton-grande.activo,
+.boton-grande[aria-expanded="true"] {
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head);
+    border-color: var(--tabla-head);
+    font-weight: 700;
+}
+
+/* Botones de agregar de los niveles 2 y 3: objetivo táctil amplio. */
+.boton-agregar {
+    min-height: 56px;
+    min-width: 56px;
+    padding: 0 1rem;
+    background: var(--info-fondo);
+    color: var(--primario-fuerte);
+    border: 2px solid var(--primario);
+}
+
+.boton-agregar:hover:not(:disabled) {
+    background: var(--tabla-head-suave);
+}
+
 /* ---------- Avisos y errores ---------- */
 
 .aviso,
 .resumen-error {
     padding: 0.75rem 1rem;
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     border: 1px solid;
     margin-bottom: 1rem;
 }
 
-.aviso-exito,
-.resumen-error {
+.aviso-exito {
     background: var(--exito-fondo);
     border-color: var(--exito-borde);
     color: var(--exito-texto);
 }
 
-.aviso-error {
+.aviso-error,
+.resumen-error {
     background: var(--error-fondo);
     border-color: var(--error-borde);
     color: var(--error-texto);
@@ -331,7 +466,24 @@ button:disabled {
 }
 
 .tabla th {
-    background: #eef2f6;
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head-suave-texto);
+}
+
+.tabla-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.tabla-scroll .tabla {
+    min-width: 100%;
+}
+
+.tabla-scroll .tabla th:first-child,
+.tabla-scroll .tabla td:first-child {
+    min-width: 4.5rem;
 }
 
 .acciones {
@@ -363,7 +515,7 @@ button:disabled {
 
 .confirmacion {
     border: 1px solid var(--borde);
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     padding: 0.35rem 0.6rem;
     background: var(--superficie);
 }
@@ -400,11 +552,13 @@ button:disabled {
     max-width: 28rem;
     background: var(--superficie);
     border: 1px solid var(--borde);
-    border-radius: 10px;
+    border-radius: var(--radio-tarjeta);
     padding: 1.5rem;
 }
 
 .tarjeta-acceso .marca {
+    display: flex;
+    flex-direction: column;
     margin-bottom: 1rem;
 }
 
@@ -416,14 +570,20 @@ button:disabled {
 .insignia {
     display: inline-block;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--radio-insignia);
     font-size: 0.85rem;
     font-weight: 600;
     white-space: nowrap;
 }
 .insignia-activo { background: #e3f5e9; color: #146c2e; }
 .insignia-borrador { background: #fdf1d8; color: #7a5200; }
-.insignia-inactivo { background: #ececec; color: #555; }
+.insignia-inactivo { background: #ececec; color: #374151; }
+/* Estados de la orden (siempre con texto visible y contraste AA). */
+.insignia-recibida { background: var(--estado-recibida-fondo); color: var(--estado-recibida-texto); }
+.insignia-en-proceso { background: var(--estado-proceso-fondo); color: var(--estado-proceso-texto); }
+.insignia-lista { background: var(--estado-lista-fondo); color: var(--estado-lista-texto); }
+.insignia-entregada { background: var(--estado-entregada-fondo); color: var(--estado-entregada-texto); }
+.insignia-cancelada { background: var(--estado-cancelada-fondo); color: var(--estado-cancelada-texto); }
 .lista-variantes {
     list-style: none;
     padding: 0;
@@ -489,7 +649,7 @@ button:disabled {
 /* Acciones que no borran nada: sin el rojo de «confirmación». */
 .detalles {
     border: 1px solid var(--borde);
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     padding: 0.35rem 0.6rem;
     background: var(--superficie);
 }
@@ -521,13 +681,18 @@ button:disabled {
 }
 .folio-nota {
     padding: 0.35rem 1rem;
-    border: 2px solid var(--primario);
-    border-radius: 8px;
-    background: var(--superficie);
+    border: 2px solid var(--acento-nota);
+    border-radius: var(--radio-tarjeta);
+    background: var(--acento-nota);
     font-size: 1.5rem;
     font-weight: 700;
     letter-spacing: 0.05em;
-    color: var(--primario-fuerte);
+    color: #ffffff;
+}
+
+.tabla-nota thead th {
+    background: var(--tabla-head);
+    color: #ffffff;
 }
 .tabla-nota .col-cant {
     min-width: 11rem;
@@ -543,8 +708,13 @@ button:disabled {
 .tabla-nota .campo {
     gap: 0.15rem;
 }
-.tabla-nota input {
-    min-height: 38px;
+.tabla-nota input,
+.tabla-nota button {
+    min-height: 44px;
+}
+
+.tabla-nota .acciones button {
+    min-width: 44px;
 }
 .campo-cargas,
 .campo-cantidad {
@@ -577,12 +747,12 @@ button:disabled {
     letter-spacing: 0.08em;
 }
 .total-caja span {
-    font-size: 1.25rem;
+    font-size: 1.6rem;
     font-weight: 700;
 }
 .dia-entrega {
     border: 1px solid var(--borde);
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     padding: 0.5rem 0.75rem 0.75rem;
     margin-top: 0.75rem;
 }
@@ -620,7 +790,7 @@ button:disabled {
     max-height: 260px;
     overflow-y: auto;
     border: 1px solid #d8d8d8;
-    border-radius: 6px;
+    border-radius: var(--radio-control);
 }
 .resultados-cliente ul { list-style: none; margin: 0; padding: 0; }
 .resultados-cliente li { border-bottom: 1px solid #eee; }
@@ -637,9 +807,34 @@ button:disabled {
 .resultados-cliente button:hover { background: #f2f6ff; }
 .cliente-seleccionado {
     border: 1px solid #cdd9e5;
-    border-radius: 6px;
+    border-radius: var(--radio-control);
     padding: 8px 12px;
     background: #f7fafc;
+}
+
+/* Indicador de carga de HTMX (sin JS inline): HTMX marca la petición con
+   htmx-request y el CSS muestra «Calculando…». */
+.htmx-indicator {
+    opacity: 0;
+    visibility: hidden;
+    font-size: var(--texto-pequeno);
+    font-weight: 600;
+    color: var(--primario-fuerte);
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* Región de estado de la nota: siempre presente para aria-live. */
+.estado-nota {
+    margin: 0.25rem 0 0.5rem;
+    min-height: 1.25rem;
+    font-size: var(--texto-pequeno);
+    font-weight: 600;
+    color: var(--primario-fuerte);
 }
 
 /* Nota por botones (ADR-055) */
@@ -667,4 +862,19 @@ button:disabled {
 #costo-domicilio,
 #panel-domicilio strong {
     font-weight: 600;
+}
+
+@media (max-width: 600px) {
+    header {
+        padding: 0.75rem;
+    }
+    .contenido {
+        padding: 0.75rem;
+    }
+    .formulario-en-linea .campo {
+        min-width: 0;
+    }
+    .boton-grande {
+        flex: 1 1 10rem;
+    }
 }

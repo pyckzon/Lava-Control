@@ -1479,6 +1479,34 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andExpect(content().string(containsString("$200.00")));
 	}
 
+	@Test
+	@Order(49)
+	void pulidoVisualEditarYAutorizacionesTienenUnSoloPrimario() throws Exception {
+		// M3: en edición el único primario es «Guardar cambios», y la
+		// región de anuncio vive fuera de #nota como en la captura (H1).
+		String folio = crearOrdenBasica();
+		String editar = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(editar.split("class=\"primario\"", -1).length - 1).isEqualTo(1);
+		assertThat(editar.split("aria-current=\"page\"", -1).length - 1).isEqualTo(1);
+		assertThat(editar.split("id=\"anuncio-nota\"", -1).length - 1).isEqualTo(1);
+		assertThat(editar.indexOf("id=\"anuncio-nota\""))
+			.isLessThan(editar.indexOf("id=\"nota\""));
+
+		// Autorizaciones: «Autorizar» por fila es secundario; sin primario
+		// duplicado cuando hay costura pendiente.
+		crearOrdenConCostura();
+		String cola = mockMvc.perform(get("/autorizaciones")
+				.with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		// Todas sus acciones son por fila: ningún primario en la pantalla.
+		assertThat(cola.split("class=\"primario\"", -1).length - 1).isEqualTo(0);
+		assertThat(cola).contains("class=\"secundario\">Autorizar</button>");
+	}
+
 	// ------------------------------------------------------------- apoyo
 
 	private String crearOrdenBasica() {

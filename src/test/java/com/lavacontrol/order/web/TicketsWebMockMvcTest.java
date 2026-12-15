@@ -141,11 +141,16 @@ class TicketsWebMockMvcTest {
 		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("<h2>Tickets</h2>")))
-			.andExpect(content().string(containsString("CLIENTE")))
-			.andExpect(content().string(containsString("CONTROL")))
-			.andExpect(content().string(containsString("CANASTA")))
-			.andExpect(content().string(containsString("IMPRESO")))
-			.andExpect(content().string(containsString("Reimprimir")));
+			.andExpect(content().string(containsString("Cliente")))
+			.andExpect(content().string(containsString("Control")))
+			.andExpect(content().string(containsString("Canasta")))
+			.andExpect(content().string(containsString("Impreso")))
+			.andExpect(content().string(containsString("Reimprimir")))
+			// Lenguaje llano (Fase 1.1): ningún enum crudo como texto visible.
+			.andExpect(content().string(not(containsString(">CLIENTE<"))))
+			.andExpect(content().string(not(containsString(">CONTROL<"))))
+			.andExpect(content().string(not(containsString(">CANASTA<"))))
+			.andExpect(content().string(not(containsString(">IMPRESO<"))));
 
 		// El aviso de reimpresión también se pinta en el detalle.
 		mockMvc.perform(get("/ordenes/" + folio + "?aviso=reimpresion")

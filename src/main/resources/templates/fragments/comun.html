@@ -15,23 +15,49 @@
 <body>
 
 <header th:fragment="barra">
+    <!-- Primer foco de la página: salta la barra al contenido (Fase 1.1). -->
+    <a class="saltar-contenido" href="#contenido-principal">Saltar al contenido</a>
     <div class="marca">
         <!-- Soporte no tiene Panel (ADR-054): el logotipo también lo respeta. -->
-        <a class="nombre-negocio" th:href="${esSoporte} ? @{/soporte} : @{/}"
-           th:text="${negocio.nombre}">Lava-Control</a>
-        <span class="lema" th:text="${negocio.lema}"></span>
+        <a class="nombre-negocio" th:href="${esSoporte} ? @{/soporte} : @{/}">
+            <span class="monograma" aria-hidden="true" th:text="${inicialesNegocio}">LC</span>
+            <span class="marca-texto">
+                <span th:text="${negocio.nombre}">Lava-Control</span>
+                <span class="lema" th:text="${negocio.lema}"></span>
+            </span>
+        </a>
     </div>
     <nav aria-label="Navegación principal">
-        <a th:href="@{/}" th:if="${esAdmin or esOperador}">Panel</a>
-        <a th:href="@{/clientes}" th:if="${esAdmin or esOperador}">Clientes</a>
-        <a th:href="@{/ordenes/nueva}" th:if="${esAdmin or esOperador}">Nueva orden</a>
-        <a th:href="@{/ordenes}" th:if="${esAdmin or esOperador}">Órdenes</a>
-        <a th:href="@{/catalogo}" th:if="${esAdmin}">Catálogo</a>
-        <a th:href="@{/autorizaciones}" th:if="${esAdmin}">Autorizaciones</a>
-        <a th:href="@{/usuarios}" th:if="${esAdmin}">Usuarios</a>
-        <a th:href="@{/negocio}" th:if="${esAdmin}">Negocio</a>
-        <a th:href="@{/auditoria}" th:if="${esAdmin}">Auditoría</a>
-        <a th:href="@{/soporte}" th:if="${esAdmin or esSoporte}">Soporte</a>
+        <a th:href="@{/}" th:if="${esAdmin or esOperador}"
+           th:classappend="${rutaActual == '/'} ? 'activo'"
+           th:aria-current="${rutaActual == '/'} ? 'page' : null">Panel</a>
+        <a th:href="@{/clientes}" th:if="${esAdmin or esOperador}"
+           th:classappend="${#strings.startsWith(rutaActual, '/clientes')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/clientes')} ? 'page' : null">Clientes</a>
+        <a th:href="@{/ordenes/nueva}" th:if="${esAdmin or esOperador}"
+           th:classappend="${rutaActual == '/ordenes/nueva'} ? 'activo'"
+           th:aria-current="${rutaActual == '/ordenes/nueva'} ? 'page' : null">Nueva orden</a>
+        <a th:href="@{/ordenes}" th:if="${esAdmin or esOperador}"
+           th:classappend="${(rutaActual == '/ordenes' or (#strings.startsWith(rutaActual, '/ordenes/') and rutaActual != '/ordenes/nueva'))} ? 'activo'"
+           th:aria-current="${(rutaActual == '/ordenes' or (#strings.startsWith(rutaActual, '/ordenes/') and rutaActual != '/ordenes/nueva'))} ? 'page' : null">Órdenes</a>
+        <a th:href="@{/catalogo}" th:if="${esAdmin}"
+           th:classappend="${#strings.startsWith(rutaActual, '/catalogo')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/catalogo')} ? 'page' : null">Catálogo</a>
+        <a th:href="@{/autorizaciones}" th:if="${esAdmin}"
+           th:classappend="${#strings.startsWith(rutaActual, '/autorizaciones')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/autorizaciones')} ? 'page' : null">Autorizaciones</a>
+        <a th:href="@{/usuarios}" th:if="${esAdmin}"
+           th:classappend="${#strings.startsWith(rutaActual, '/usuarios')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/usuarios')} ? 'page' : null">Usuarios</a>
+        <a th:href="@{/negocio}" th:if="${esAdmin}"
+           th:classappend="${#strings.startsWith(rutaActual, '/negocio')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/negocio')} ? 'page' : null">Negocio</a>
+        <a th:href="@{/auditoria}" th:if="${esAdmin}"
+           th:classappend="${#strings.startsWith(rutaActual, '/auditoria')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/auditoria')} ? 'page' : null">Auditoría</a>
+        <a th:href="@{/soporte}" th:if="${esAdmin or esSoporte}"
+           th:classappend="${#strings.startsWith(rutaActual, '/soporte')} ? 'activo'"
+           th:aria-current="${#strings.startsWith(rutaActual, '/soporte')} ? 'page' : null">Soporte</a>
     </nav>
     <div class="sesion">
         <span class="usuario-actual" th:text="${usuarioActual}">Usuario</span>

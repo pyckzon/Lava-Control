@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Clientes</h1>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
@@ -19,7 +19,7 @@
                 <input type="search" id="q" name="q" autocomplete="off"
                        th:value="${consulta}" placeholder="Escriba sin acentos si es más rápido">
             </div>
-            <button type="submit" class="primario">Buscar</button>
+            <button type="submit" class="secundario">Buscar</button>
             <a class="secundario" th:href="@{/clientes}"
                th:if="${!#strings.isEmpty(consulta)}">Ver todos</a>
         </form>
@@ -60,7 +60,8 @@
         <p class="vacio" th:if="${#lists.isEmpty(clientes)}">
             No hay clientes con ese criterio. Puede crearlo arriba.
         </p>
-        <table class="tabla" th:unless="${#lists.isEmpty(clientes)}">
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(clientes)}">
+        <table class="tabla">
             <caption class="oculto">Clientes activos</caption>
             <thead>
             <tr>
@@ -83,6 +84,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
         <p class="ayuda" th:if="${#lists.size(clientes) >= 20}">
             Se muestran los primeros resultados. Escriba parte del nombre o del teléfono
             para acotar la búsqueda.

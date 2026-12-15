@@ -7,6 +7,15 @@ package com.lavacontrol.ticket;
  */
 public enum TicketCopy {
 
-	CLIENTE, CONTROL, CANASTA
+	CLIENTE, CONTROL, CANASTA;
+
+	/** Nombre para mostrar en pantallas, en español (Fase 1.1). */
+	public String etiqueta() {
+		return switch (this) {
+			case CLIENTE -> "Cliente";
+			case CONTROL -> "Control";
+			case CANASTA -> "Canasta";
+		};
+	}
 
 }

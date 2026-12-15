@@ -1344,6 +1344,22 @@ class CatalogoMockMvcTest {
 		assertThat(editado.minimoCentavos()).isEqualTo(7500);
 	}
 
+	@Test
+	@Order(51)
+	void pulidoVisualElCatalogoTieneUnSoloPrimarioYSinCodigoVisible() throws Exception {
+		String html = mockMvc.perform(get("/catalogo")
+				.with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// Solo «Crear servicio» es primario; los guardados por fila son
+		// secundarios y el código del servicio ya no se muestra.
+		assertThat(contar(html, "class=\"primario\"")).isEqualTo(1);
+		assertThat(html).contains("class=\"secundario\">Guardar precio</button>",
+				"aria-current=\"page\"", "Saltar al contenido");
+		assertThat(html).doesNotContain(">LAVADO<", ">POR_KG<");
+	}
+
 	// --------------------------------------------------------------- auxiliares
 
 	/** El JS local, leído en UTF-8: los recursos estáticos no declaran charset. */

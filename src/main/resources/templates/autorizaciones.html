@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Costura por autorizar</h1>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
@@ -18,7 +18,8 @@
         <p class="vacio" th:if="${#lists.isEmpty(pendientes)}">
             No hay líneas de costura pendientes de autorización.
         </p>
-        <table class="tabla" th:unless="${#lists.isEmpty(pendientes)}">
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(pendientes)}">
+        <table class="tabla">
             <caption class="oculto">Líneas de costura pendientes</caption>
             <thead>
             <tr>
@@ -48,7 +49,7 @@
                     <form class="formulario-en-linea"
                           th:action="@{/autorizaciones/{folio}/{linea}/autorizar(folio=${fila.folio()}, linea=${fila.linea()})}"
                           method="post">
-                        <button type="submit" class="primario">Autorizar</button>
+                        <button type="submit" class="secundario">Autorizar</button>
                     </form>
                     <details class="confirmacion">
                         <summary>Rechazar</summary>
@@ -68,6 +69,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
     </section>
 </main>
 

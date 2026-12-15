@@ -598,7 +598,7 @@ class OrdenesWebMockMvcTest {
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("Cancelada")))
 			.andExpect(content().string(containsString("fue cancelada")))
-			.andExpect(content().string(not(containsString("Cambiar a EN_PROCESO"))));
+			.andExpect(content().string(not(containsString("Cambiar a En proceso"))));
 		assertThat(ordenes.porFolio(folio, administrador()).estado())
 			.isEqualTo(EstadoOrden.CANCELADA);
 	}
@@ -616,7 +616,7 @@ class OrdenesWebMockMvcTest {
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=procesada"));
 		mockMvc.perform(get("/ordenes/" + folio + "?aviso=procesada").with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(content().string(containsString("En proceso")))
-			.andExpect(content().string(containsString("La orden pasó a EN_PROCESO")));
+			.andExpect(content().string(containsString("La orden pasó a En proceso")));
 
 		mockMvc.perform(post("/ordenes/" + folio + "/lista")
 				.with(user("operadora.uno").roles("OPERADOR"))
@@ -624,7 +624,7 @@ class OrdenesWebMockMvcTest {
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=lista"));
 		mockMvc.perform(get("/ordenes/" + folio + "?aviso=lista").with(user("operadora.uno").roles("OPERADOR")))
-			.andExpect(content().string(containsString("La orden cambió a LISTA")));
+			.andExpect(content().string(containsString("La orden cambió a Lista")));
 
 		assertThat(ordenes.porFolio(folio, operador()).estado()).isEqualTo(EstadoOrden.LISTA);
 		assertThat(auditoria.contar("ORDEN", "ORDEN_ESTADO", null, null, null))
@@ -640,7 +640,7 @@ class OrdenesWebMockMvcTest {
 		// El operador ve la acción de avanzar y el aviso, sin botón de cancelar.
 		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("Cambiar a EN_PROCESO")))
+			.andExpect(content().string(containsString("Cambiar a En proceso")))
 			.andExpect(content().string(containsString("Solo el administrador puede cancelar")))
 			.andExpect(content().string(not(containsString("Cancelar orden"))));
 
@@ -661,7 +661,7 @@ class OrdenesWebMockMvcTest {
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString(
 					"costura pendiente de autorización")))
-			.andExpect(content().string(not(containsString("Cambiar a EN_PROCESO"))));
+			.andExpect(content().string(not(containsString("Cambiar a En proceso"))));
 
 		// En la lista también sale el aviso (UX §11).
 		mockMvc.perform(get("/ordenes").with(user("operadora.uno").roles("OPERADOR")))
@@ -1001,7 +1001,7 @@ class OrdenesWebMockMvcTest {
 		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("costura pendiente de autorización")))
-			.andExpect(content().string(not(containsString("Cambiar a EN_PROCESO"))));
+			.andExpect(content().string(not(containsString("Cambiar a En proceso"))));
 		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf()))
@@ -1338,8 +1338,8 @@ class OrdenesWebMockMvcTest {
 		// de costura pendiente, ni el avance trabado, y las tres copias en
 		// su sección.
 		assertThat(detalle).doesNotContain("costura pendiente de autorización");
-		assertThat(detalle).contains("Cambiar a EN_PROCESO");
-		assertThat(detalle).contains("<h2>Tickets</h2>", "IMPRESO");
+		assertThat(detalle).contains("Cambiar a En proceso");
+		assertThat(detalle).contains("<h2>Tickets</h2>", "Impreso");
 	}
 
 	// ------------------------------------- secado pendiente y modos (ADR-056)
@@ -1884,6 +1884,136 @@ class OrdenesWebMockMvcTest {
 			filas++;
 		}
 		assertThat(filas).isEqualTo(50);
+	}
+
+	@Test
+	@Order(100)
+	void pulidoVisualLaListaYElDetalleMuestranLaInsigniaDelEstado() throws Exception {
+		String folio = crearOrdenBasica();
+
+		String lista = mockMvc.perform(get("/ordenes")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		// Insignia con clase propia del estado, marca y salto de contenido.
+		// M2: exactamente un aria-current por pantalla, sin duplicar.
+		assertThat(lista).contains("insignia insignia-recibida",
+				"Saltar al contenido", "monograma", "tabla-scroll",
+				"class=\"secundario\">Buscar");
+		assertThat(contar(lista, "aria-current=\"page\"")).isEqualTo(1);
+
+		String detalle = mockMvc.perform(get("/ordenes/" + folio)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(detalle).contains("folio-nota", "insignia insignia-recibida",
+				"Cambiar a En proceso");
+		assertThat(contar(detalle, "aria-current=\"page\"")).isEqualTo(1);
+
+		String panel = mockMvc.perform(get("/")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(contar(panel, "aria-current=\"page\"")).isEqualTo(1);
+		assertThat(detalle).doesNotContain("Cambiar a EN_PROCESO", ">IMPRESO<",
+				">CLIENTE<");
+	}
+
+	@Test
+	@Order(101)
+	void pulidoVisualLaNuevaOrdenTieneUnSoloPrimarioEIndicadorHtmx() throws Exception {
+		String html = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// «Guardar orden» es el único primario; nivel 1 grande e indicador.
+		assertThat(contar(html, "class=\"primario\"")).isEqualTo(1);
+		assertThat(html).contains("boton-grande", "id=\"indicador-calculando\"",
+				"class=\"htmx-indicator\"", "Calculando…", "aria-expanded=\"false\"",
+				"hx-indicator=\"#indicador-calculando\"");
+		assertThat(contar(html, "aria-current=\"page\"")).isEqualTo(1);
+		// H1: la región anunciadora existe una sola vez y FUERA del subárbol
+		// #nota (antes de su etiqueta de apertura), para que el repinto
+		// outerHTML no la destruya.
+		assertThat(contar(html, "id=\"anuncio-nota\"")).isEqualTo(1);
+		assertThat(html.indexOf("id=\"anuncio-nota\""))
+			.as("la región vive antes/fuera de #nota")
+			.isLessThan(html.indexOf("id=\"nota\""));
+		assertThat(html).contains("aria-live=\"polite\"", "estado-nota");
+	}
+
+	@Test
+	@Order(102)
+	void pulidoVisualElAnuncioDeLaNotaDiceLoAgregadoYElTotal() throws Exception {
+		String nota = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		Servicio tenis = servicio("TENIS");
+		String conTenis = agregarFila(nota, String.valueOf(tenis.id()),
+				String.valueOf(variante(tenis, "Único").id()), null, null);
+		assertThat(conTenis).contains("Se agregó Tenis. Total $100.00.");
+
+		Servicio lavado = servicio("LAVADO");
+		String conLavado = agregarFila(nota, String.valueOf(lavado.id()),
+				String.valueOf(variante(lavado, "Normal").id()), "6.2", "2");
+		assertThat(conLavado).contains("Se agregó otra carga de lavado de ropa. Total $124.00.");
+
+		// Quitar también se anuncia, con el total ya recalculado en cero.
+		var peticion = post("/ordenes/vista-previa")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf())
+			.param("quitar", "0");
+		camposDe(conTenis).forEach((nombre, valor) -> peticion.param(nombre, valor));
+		String sinLinea = mockMvc.perform(peticion)
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(sinLinea).contains("Se quitó una línea. Total $0.00.");
+	}
+
+	@Test
+	@Order(103)
+	void pulidoVisualElAnuncioLlegaPorOobYLaRegionViveFueraDeLaNota() throws Exception {
+		String nota = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		Servicio tenis = servicio("TENIS");
+		String respuesta = agregarFila(nota, String.valueOf(tenis.id()),
+				String.valueOf(variante(tenis, "Único").id()), null, null);
+
+		// H1: el texto actualizado viaja OOB con el mismo id de la región
+		// permanente, no dentro del fragmento #nota sustituido. Debe ser
+		// innerHTML selectivo (muta el contenido), nunca outerHTML ("true"
+		// reemplazaría el nodo aria-live y el anuncio no se garantizaría).
+		assertThat(respuesta).contains("id=\"anuncio-nota\"");
+		assertThat(respuesta).contains("hx-swap-oob=\"innerHTML:#anuncio-nota\"");
+		assertThat(respuesta).doesNotContain("hx-swap-oob=\"true\"");
+		assertThat(respuesta).contains("Se agregó Tenis. Total $100.00.");
+		assertThat(contar(respuesta, "id=\"anuncio-nota\"")).isEqualTo(1);
+	}
+
+	@Test
+	@Order(104)
+	void pulidoVisualSinPesoNoHayAnuncioConTotalEnganoso() throws Exception {
+		String nota = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		Servicio lavado = servicio("LAVADO");
+
+		// L1: carga por kilo sin peso (y con peso inválido): lo agregado no
+		// produce línea calculable, así que el anuncio con total se suprime.
+		String sinPeso = agregarFila(nota, String.valueOf(lavado.id()),
+				String.valueOf(variante(lavado, "Normal").id()), null, null);
+		assertThat(sinPeso).doesNotContain("Se agregó otra carga");
+		assertThat(sinPeso).doesNotContain("Total $0.00.");
+
+		String pesoInvalido = agregarFila(nota, String.valueOf(lavado.id()),
+				String.valueOf(variante(lavado, "Normal").id()), "abc", "1");
+		assertThat(pesoInvalido).doesNotContain("Se agregó otra carga");
 	}
 
 	// ------------------------------------------------------------- apoyo

@@ -49,6 +49,7 @@ import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -456,18 +457,52 @@ public class OrdenController {
 				errorDomicilio = ex.getMessage();
 			}
 		}
+		// Anuncio para lector de pantalla (Fase 1.1): lo genera el servidor
+		// tras la acción, con el total ya recalculado; la región aria-live
+		// de la nota lo lee al repintarse.
+		String anuncioBase = null;
+		if (accionDomicilio != null && errorDomicilio == null) {
+			anuncioBase = switch (accionDomicilio) {
+				case "agregar" -> "Se agregó el servicio a domicilio";
+				case "actualizar" -> "Se actualizó el servicio a domicilio";
+				case "quitar" -> "Se quitó el servicio a domicilio";
+				default -> null;
+			};
+		}
 		if (quitar != null) {
 			quitarFila(form, quitar, acciones);
+			if (!acciones.containsKey("lineas")) {
+				anuncioBase = "Se quitó una línea";
+			}
 		}
 		if (agregar != null) {
-			agregarFila(form, agregar, variante, peso, cargas, cantidad, concepto, costo,
-					"true".equals(pendiente), acciones);
+			String nombreAgregado = agregarFila(form, agregar, variante, peso, cargas,
+					cantidad, concepto, costo, "true".equals(pendiente), acciones);
+			if (nombreAgregado != null) {
+				anuncioBase = "Se agregó " + nombreAgregado;
+			}
 		}
 
 		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
 		Map<String, String> errores = new LinkedHashMap<>(nota.errores());
 		errores.putAll(acciones);
 		pintar(modelo, form, nota, errores, fecha, !edicion, errorDomicilio, repintarPanel);
+		// La región aria-live vive FUERA de #nota (en la página) y este
+		// anuncio la actualiza por OOB en el repinto. Sin total confiable no
+		// hay anuncio (L1): errores pintados en la nota, o un «Agregar» que
+		// no produjo línea calculable (carga por kilo sin peso), dejarían
+		// un «Total $0.00» engañoso.
+		@SuppressWarnings("unchecked")
+		Map<String, String> pintados = (Map<String, String>) modelo.getAttribute("errores");
+		boolean sinErrores = pintados == null || pintados.isEmpty();
+		boolean agregadoSinLinea = agregar != null && anuncioBase != null
+				&& nota.lineas().isEmpty();
+		String anuncio = null;
+		if (anuncioBase != null && sinErrores && !agregadoSinLinea) {
+			Dinero total = (Dinero) modelo.getAttribute("total");
+			anuncio = anuncioBase + ". Total " + FORMATO.pesos(total.centavos()) + ".";
+		}
+		modelo.addAttribute("anuncioNota", anuncio);
 		// El folio viaja como oculto de la nota: la siguiente repinta —y los
 		// botones— lo reenvían sin llevarlo en la URL.
 		modelo.addAttribute("folio", edicion ? folio : null);
@@ -732,24 +767,25 @@ public class OrdenController {
 	 * aparte (ADR-055). El secado puede agregarse marcado «Aún no lo peso»
 	 * (ADR-056).
 	 */
-	private void agregarFila(FormularioOrden form, String agregar, String variante,
+	private String agregarFila(FormularioOrden form, String agregar, String variante,
 			String peso, String cargas, String cantidad, String concepto, String costo,
 			boolean pendiente, Map<String, String> errores) {
 		Long servicioId = enteroLargo(agregar);
 		if (servicioId == null) {
 			errores.put("lineas", "Servicio no encontrado.");
-			return;
+			return null;
 		}
 		Servicio servicio = catalogo.porId(servicioId).orElse(null);
 		if (servicio == null || !servicio.vendible()) {
 			errores.put("lineas", "Servicio no encontrado.");
-			return;
+			return null;
 		}
 		Long varianteId = enteroLargo(variante);
+		String nombreAnuncio = nombreParaAnuncio(servicio, varianteId, concepto);
 		if (servicio.tipo() != TipoCalculo.PRECIO_VARIABLE
 				&& servicio.tipo() != TipoCalculo.POR_KG
 				&& sumarEnExistente(form, servicioId, varianteId)) {
-			return;
+			return nombreAnuncio;
 		}
 		FormularioLinea fila = new FormularioLinea();
 		fila.setServicioId(String.valueOf(servicioId));
@@ -761,6 +797,31 @@ public class OrdenController {
 		fila.setDescripcion(texto(concepto));
 		fila.setPendiente(pendiente);
 		form.getLineas().add(fila);
+		return nombreAnuncio;
+	}
+
+	/**
+	 * Cómo se nombra lo agregado en el anuncio para lector de pantalla
+	 * (Fase 1.1): por kilo es «otra carga de lavado»; con variante manda el
+	 * nombre de la variante («Tenis»); en precio variable, el concepto.
+	 */
+	private static String nombreParaAnuncio(Servicio servicio, Long varianteId,
+			String concepto) {
+		if (servicio.tipo() == TipoCalculo.POR_KG) {
+			return "otra carga de " + servicio.nombre().toLowerCase(Locale.ROOT);
+		}
+		if (varianteId != null) {
+			// «Único» es el nombre genérico de la variante sola: ahí manda
+			// el servicio («Se agregó Tenis»); los demás nombres de
+			// variante sí se anuncian tal cual.
+			return servicio.variantes().stream()
+				.filter(variante -> variante.id() == varianteId)
+				.map(variante -> variante.nombre())
+				.filter(nombre -> !"Único".equalsIgnoreCase(nombre))
+				.findFirst()
+				.orElseGet(() -> servicio.nombre());
+		}
+		return concepto == null || concepto.isBlank() ? servicio.nombre() : concepto.trim();
 	}
 
 	/** Suma +1 a la fila existente de ese servicio y variante, si la hay. */
@@ -949,9 +1010,9 @@ public class OrdenController {
 			case "editada" -> "La orden " + folio + " se actualizó correctamente.";
 			case "noEditable" -> "Solo se pueden modificar las órdenes en estado Recibida "
 					+ "o en proceso.";
-			case "procesada" -> "La orden pasó a EN_PROCESO.";
-			case "lista" -> "La orden cambió a LISTA.";
-			case "reproceso" -> "La orden volvió a EN_PROCESO.";
+			case "procesada" -> "La orden pasó a En proceso.";
+			case "lista" -> "La orden cambió a Lista.";
+			case "reproceso" -> "La orden volvió a En proceso.";
 			case "cancelada" -> "La orden fue cancelada.";
 			case "reimpresion" -> "La reimpresión se envió a la impresora.";
 			default -> null;

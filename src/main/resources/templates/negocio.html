@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Datos del negocio</h1>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
@@ -13,7 +13,7 @@
 
     <p class="texto-secundario">
         Estos datos se muestran en todas las pantallas. La primera vez se
-        capturaron en la configuración inicial (ADR-045).
+        capturaron en la configuración inicial.
     </p>
 
     <section class="tarjeta">

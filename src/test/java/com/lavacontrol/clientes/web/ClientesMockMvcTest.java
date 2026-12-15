@@ -399,6 +399,31 @@ class ClientesMockMvcTest {
 		assertThat(clientes.porId(id).activo()).isTrue();
 	}
 
+	@Test
+	@Order(17)
+	void pulidoVisualLaPantallaDeClientesTieneUnSoloBotonPrimario() throws Exception {
+		String html = mockMvc.perform(get("/clientes")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// Solo «Guardar cliente» es primario; «Buscar» pasó a secundario.
+		assertThat(html.split("class=\"primario\"", -1).length - 1).isEqualTo(1);
+		assertThat(html.split("aria-current=\"page\"", -1).length - 1).isEqualTo(1);
+		assertThat(html).contains("class=\"secundario\">Buscar",
+				"Saltar al contenido", "tabla-scroll");
+
+		// M2: la ficha /clientes/{id} también marca una sola vez y su
+		// primario único es «Guardar cambios».
+		long id = clientes.crear("Cliente Ficha Pulido", "5558000099", "", "", false, operador());
+		String ficha = mockMvc.perform(get("/clientes/" + id)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(ficha.split("aria-current=\"page\"", -1).length - 1).isEqualTo(1);
+		assertThat(ficha.split("class=\"primario\"", -1).length - 1).isEqualTo(1);
+	}
+
 	private com.lavacontrol.identity.Usuario operador() {
 		return usuarios.porId(operadorId).orElseThrow();
 	}

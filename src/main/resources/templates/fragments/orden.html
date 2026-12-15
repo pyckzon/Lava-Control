@@ -15,7 +15,7 @@
 <div th:fragment="nota" id="nota"
      th:attr="hx-post=${vistaPrevia}"
      hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
-     hx-trigger="change delay:350ms">
+     hx-trigger="change delay:350ms" hx-indicator="#indicador-calculando">
 
     <div class="resumen-error" role="alert" th:if="${errores.containsKey('lineas')}">
         <p th:text="${errores['lineas']}">Error</p>
@@ -30,6 +30,7 @@
         Elija un servicio con los botones de arriba para empezar la nota.
     </p>
 
+    <div class="tabla-scroll">
     <table class="tabla tabla-nota">
         <caption class="oculto">Nota de servicios</caption>
         <thead>
@@ -170,7 +171,8 @@
                 <td class="acciones">
                     <button type="button" class="secundario"
                             th:attr="hx-post=${vistaPrevia + '?quitar=' + iter.index}"
-                            hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">
+                            hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                            hx-indicator="#indicador-calculando">
                         Quitar
                     </button>
                 </td>
@@ -186,9 +188,9 @@
         <!-- Servicio a domicilio adjunto, una sola vez por orden (ADR-055):
              sin desglose, solo el cargo. -->
         <tr class="fila-domicilio" th:if="${domicilioAdjunto}">
-            <td></td>
+            <td>1</td>
             <td>Servicio a domicilio</td>
-            <td></td>
+            <td th:text="${domicilioImporte}">$81.00</td>
             <td th:text="${domicilioImporte}">$81.00</td>
             <td></td>
         </tr>
@@ -206,10 +208,11 @@
         </tr>
         </tbody>
     </table>
+    </div>
 
     <!-- Banner de tramos en el servidor: «llevas X unidades = $Y»; el
          planchado especial va aparte, en su propia fila (ADR-055). -->
-    <p class="aviso-info" role="status" th:if="${bannerTramo != null}"
+    <p class="aviso aviso-info" role="status" th:if="${bannerTramo != null}"
        th:text="${bannerTramo}">Llevas 3 unidades = $45.00</p>
 
     <p class="texto-secundario">IVA incluido 16%:
@@ -218,11 +221,24 @@
 </div>
 
 <!--
+  Región de anuncio para lector de pantalla (H1): vive permanente fuera
+  de #nota en la página (nueva/editar, junto al indicador). Este fragmento
+  viaja como OOB en cada repinto con innerHTML:#anuncio-nota: HTMX muta
+  solo el contenido del nodo permanente (no lo reemplaza, a diferencia de
+  hx-swap-oob="true" con outerHTML), y el lector de pantalla anuncia ese
+  cambio de contenido. Sin acción (o con errores de línea) viaja vacío y
+  limpia el anuncio anterior.
+-->
+<p th:fragment="anuncioOob" id="anuncio-nota" class="estado-nota"
+   aria-live="polite" hx-swap-oob="innerHTML:#anuncio-nota" th:text="${anuncioNota}"></p>
+
+<!--
   Respuesta del repinto: la nota y, solo cuando hubo una acción de
   domicilio, el panel como OOB para actualizarse sin tocar el resto.
 -->
 <th:block th:fragment="repinta">
     <div th:replace="~{fragments/orden :: nota}"></div>
+    <div th:replace="~{fragments/orden :: anuncioOob}"></div>
     <th:block th:if="${oob}">
         <div th:replace="~{fragments/orden :: domicilio}"></div>
     </th:block>
@@ -235,15 +251,18 @@
 <div th:fragment="nivelGrupo" class="botones-nivel">
     <button type="button" class="secundario"
             th:attr="hx-get=@{/ordenes/botones}"
-            hx-target="#nivel" hx-swap="innerHTML">← Volver</button>
+            hx-target="#nivel" hx-swap="innerHTML"
+            hx-indicator="#indicador-calculando">← Volver</button>
     <th:block th:each="s : ${servicios}">
-        <button type="button" th:if="${s.esDirecto()}" class="primario"
+        <button type="button" th:if="${s.esDirecto()}" class="boton-agregar"
                 th:attr="hx-post=@{/ordenes/vista-previa(agregar=${s.id()}, variante=${s.varianteId()})}"
                 hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando"
                 th:text="|+ ${s.nombre()}|">+ Tenis</button>
-        <button type="button" th:unless="${s.esDirecto()}" class="secundario"
+        <button type="button" th:unless="${s.esDirecto()}" class="boton-agregar"
                 th:attr="hx-get=@{/ordenes/botones(servicio=${s.id()})}"
                 hx-target="#nivel" hx-swap="innerHTML"
+                hx-indicator="#indicador-calculando"
                 th:text="${s.nombre()}">Lavado</button>
     </th:block>
 </div>
@@ -256,7 +275,8 @@
     <button type="button" class="secundario"
             th:attr="hx-get=${servicioMenu != null
                     ? '/ordenes/botones?grupo=' + servicioMenu.grupo() : '/ordenes/botones'}"
-            hx-target="#nivel" hx-swap="innerHTML">← Volver</button>
+            hx-target="#nivel" hx-swap="innerHTML"
+            hx-indicator="#indicador-calculando">← Volver</button>
 
     <p class="error-campo" th:if="${errorMenu != null}" th:text="${errorMenu}">Error</p>
 
@@ -286,9 +306,10 @@
                 capturarlos.</p>
         </div>
         <input type="hidden" name="variante" th:value="${servicioMenu.varianteId()}">
-        <button type="button" class="primario"
+        <button type="button" class="boton-agregar"
                 th:attr="hx-post=@{/ordenes/vista-previa(agregar=${servicioMenu.id()})}"
-                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">Agregar</button>
+                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando">Agregar</button>
     </th:block>
 
     <th:block th:if="${servicioMenu != null and servicioMenu.esVariable()}">
@@ -305,23 +326,26 @@
             <input type="text" inputmode="decimal" id="costo-panel" name="costo"
                    placeholder="150.00">
         </div>
-        <button type="button" class="primario"
+        <button type="button" class="boton-agregar"
                 th:attr="hx-post=@{/ordenes/vista-previa(agregar=${servicioMenu.id()})}"
-                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">Agregar</button>
+                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando">Agregar</button>
     </th:block>
 
     <th:block th:if="${servicioMenu != null and servicioMenu.esVariantes()}">
         <h3 th:text="${servicioMenu.nombre()}">Edredón</h3>
-        <button type="button" class="primario" th:each="v : ${servicioMenu.variantes()}"
+        <button type="button" class="boton-agregar" th:each="v : ${servicioMenu.variantes()}"
                 th:attr="hx-post=@{/ordenes/vista-previa(agregar=${servicioMenu.id()}, variante=${v.id()})}"
                 hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando"
                 th:text="|+ ${v.nombre()}|">+ Individual</button>
     </th:block>
 
     <th:block th:if="${servicioMenu != null and servicioMenu.esDirecto()}">
-        <button type="button" class="primario"
+        <button type="button" class="boton-agregar"
                 th:attr="hx-post=@{/ordenes/vista-previa(agregar=${servicioMenu.id()}, variante=${servicioMenu.varianteId()})}"
                 hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando"
                 th:text="|+ ${servicioMenu.nombre()}|">+ Servicio</button>
     </th:block>
 </div>
@@ -354,7 +378,8 @@
                placeholder="5"
                th:attr="hx-get=@{/ordenes/domicilio}"
                hx-include="#form-orden" hx-trigger="input delay:350ms"
-               hx-target="#costo-domicilio" hx-swap="innerHTML">
+               hx-target="#costo-domicilio" hx-swap="innerHTML"
+               hx-indicator="#indicador-calculando">
     </div>
 
     <!-- ¿Recoger y entregar (factor 4) o solo entrega (factor 2)? El modo
@@ -366,7 +391,8 @@
                    th:checked="${domicilioModo == 'COMPLETO'}"
                    th:attr="hx-get=@{/ordenes/domicilio}"
                    hx-include="#form-orden" hx-trigger="change"
-                   hx-target="#costo-domicilio" hx-swap="innerHTML">
+                   hx-target="#costo-domicilio" hx-swap="innerHTML"
+                   hx-indicator="#indicador-calculando">
             Recoger y entregar
         </label>
         <label class="etiqueta-linea">
@@ -374,7 +400,8 @@
                    th:checked="${domicilioModo == 'SOLO_ENTREGA'}"
                    th:attr="hx-get=@{/ordenes/domicilio}"
                    hx-include="#form-orden" hx-trigger="change"
-                   hx-target="#costo-domicilio" hx-swap="innerHTML">
+                   hx-target="#costo-domicilio" hx-swap="innerHTML"
+                   hx-indicator="#indicador-calculando">
             Solo entrega
         </label>
     </fieldset>
@@ -420,10 +447,10 @@
                th:if="${erroresDatosCliente.containsKey('telefono')}"
                th:text="${erroresDatosCliente['telefono']}">Error</p>
         </div>
-        <button type="button" class="primario"
+        <button type="button" class="secundario"
                 th:attr="hx-post=@{/ordenes/domicilio/cliente}"
                 hx-include="#form-orden" hx-target="#zona-domicilio"
-                hx-swap="innerHTML">Guardar datos del cliente</button>
+                hx-swap="innerHTML" hx-indicator="#indicador-calculando">Guardar datos del cliente</button>
         <button type="button" class="peligro" th:if="${datosClientePorConfirmar}"
                 th:attr="hx-post=@{/ordenes/domicilio/cliente(confirmar=true)}"
                 hx-include="#form-orden" hx-target="#zona-domicilio"
@@ -433,20 +460,23 @@
     <p id="costo-domicilio" aria-live="polite"
        th:text="${costoDomicilio}">Costo a cobrar: —</p>
 
-    <button type="button" class="primario" th:unless="${domicilioAdjunto}"
+    <button type="button" class="boton-agregar" th:unless="${domicilioAdjunto}"
             th:attr="hx-post=@{/ordenes/vista-previa(domicilio='agregar')}"
-            hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">
+            hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+            hx-indicator="#indicador-calculando">
         Agregar domicilio
     </button>
     <div class="acciones" th:if="${domicilioAdjunto}">
         <button type="button" class="secundario"
                 th:attr="hx-post=@{/ordenes/vista-previa(domicilio='actualizar')}"
-                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">
+                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando">
             Actualizar
         </button>
         <button type="button" class="peligro"
                 th:attr="hx-post=@{/ordenes/vista-previa(domicilio='quitar')}"
-                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML">
+                hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
+                hx-indicator="#indicador-calculando">
             Quitar domicilio
         </button>
     </div>

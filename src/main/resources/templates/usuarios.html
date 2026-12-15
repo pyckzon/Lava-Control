@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Usuarios del sistema</h1>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
@@ -77,7 +77,8 @@
     <section class="tarjeta">
         <h2>Lista</h2>
         <p class="vacio" th:if="${#lists.isEmpty(usuarios)}">Aún no hay usuarios.</p>
-        <table class="tabla" th:unless="${#lists.isEmpty(usuarios)}">
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(usuarios)}">
+        <table class="tabla">
             <caption class="oculto">Usuarios del sistema con su rol y estado</caption>
             <thead>
             <tr>
@@ -132,7 +133,7 @@
                                 <p class="error-campo" th:if="${errores.containsKey('confirmacion')}"
                                    th:text="${errores['confirmacion']}">Error</p>
                             </div>
-                            <button type="submit" class="primario">Guardar contraseña</button>
+                            <button type="submit" class="secundario">Guardar contraseña</button>
                         </form>
                     </details>
 
@@ -155,6 +156,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
     </section>
 </main>
 

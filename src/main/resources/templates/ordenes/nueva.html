@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <div class="encabezado-nota">
         <h1>Nueva orden</h1>
     </div>
@@ -67,12 +67,19 @@
             <p class="ayuda">Elija un servicio; si tiene tamaños o variantes,
                 el siguiente nivel muestra los botones.</p>
             <div class="botones-nivel" id="nivel1">
-                <button type="button" class="secundario" th:each="g : ${menu}"
+                <button type="button" class="boton-grande" th:each="g : ${menu}"
                         th:attr="hx-get=@{/ordenes/botones(grupo=${g.clave})}"
                         hx-target="#nivel" hx-swap="innerHTML"
+                        hx-indicator="#indicador-calculando" aria-expanded="false"
                         th:text="${g.nombre}">Lavado</button>
             </div>
             <div id="nivel"><!-- Nivel 2/3: se carga con HTMX --></div>
+            <!-- Indicador HTMX (Fase 1.1): fuera de la nota para que el
+                 repinto no lo desaparezca; lo enciende hx-indicator. -->
+            <span id="indicador-calculando" class="htmx-indicator" aria-hidden="true">Calculando…</span>
+            <!-- Región aria-live permanente (H1): fuera de #nota; el repinto
+                 la actualiza por OOB sin destruir este nodo. -->
+            <p id="anuncio-nota" class="estado-nota" aria-live="polite"></p>
         </section>
 
         <section class="tarjeta">

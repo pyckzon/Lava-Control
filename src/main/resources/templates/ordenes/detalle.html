@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <!-- Encabezado de la nota: el folio, grande, a la derecha (reporte UX). -->
     <div class="encabezado-nota">
         <h1>Orden</h1>
@@ -24,7 +24,7 @@
         <p>
             <strong>Estado:</strong>
             <span class="insignia"
-                  th:classappend="${orden.estado().name() == 'CANCELADA' ? 'insignia-inactivo' : (orden.estado().name() == 'LISTA' or orden.estado().name() == 'ENTREGADA') ? 'insignia-activo' : ''}"
+                  th:classappend="${'insignia-' + #strings.toLowerCase(orden.estado().name()).replace('_', '-')}"
                   th:text="${orden.estado().etiqueta()}">Recibida</span>
         </p>
         <p>
@@ -39,6 +39,7 @@
 
     <section class="tarjeta">
         <h2>Líneas</h2>
+        <div class="tabla-scroll">
         <table class="tabla">
             <caption class="oculto">Líneas de la orden con su snapshot</caption>
             <thead>
@@ -68,6 +69,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
         <p><strong>Total</strong>
             <span th:text="${formato.pesos(orden.total().centavos())}">$124.00</span></p>
         <p class="texto-secundario">IVA incluido 16%:
@@ -84,6 +86,7 @@
         <p class="aviso aviso-info" role="status" th:if="${ticketsDesactualizados}">
             La orden cambió después de imprimir. Reimprima los tickets.
         </p>
+        <div class="tabla-scroll">
         <table class="tabla">
             <caption class="oculto">Trabajos de impresión por copia</caption>
             <thead>
@@ -97,10 +100,10 @@
             </thead>
             <tbody>
             <tr th:each="ticket : ${tickets}">
-                <td th:text="${ticket.copia()}">CLIENTE</td>
-                <td th:text="${ticket.estadoOriginal()}">IMPRESO</td>
-                <td th:text="${ticket.estadoUltimo()}">IMPRESO</td>
-                <td th:text="${ticket.reimpresiones()}">0</td>
+                <td th:text="${ticket.copia().etiqueta()}">Cliente</td>
+                <td th:text="${ticket.estadoOriginal().etiqueta()}">Impreso</td>
+                <td th:text="${ticket.estadoUltimo().etiqueta()}">Impreso</td>
+                <td th:text="${ticket.reimpresiones() == 0 ? '—' : 'Reimpresión ' + ticket.reimpresiones()}">—</td>
                 <td class="acciones">
                     <form class="formulario-en-linea"
                           th:if="${ticket.reimpresible()}"
@@ -112,6 +115,7 @@
             </tr>
             </tbody>
         </table>
+        </div>
     </section>
 
     <!-- Acciones de §9: una sola primaria por pantalla; ENTREGADA se omite
@@ -123,7 +127,7 @@
               th:if="${orden.estado().name() == 'RECIBIDA' and !costuraPendiente}"
               th:action="@{/ordenes/{folio}/procesar(folio=${orden.folio()})}" method="post">
             <button type="submit" class="primario"
-                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a EN_PROCESO</button>
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a En proceso</button>
         </form>
 
         <!-- Modificar la nota mientras la orden esté en RECIBIDA o en
@@ -139,14 +143,14 @@
               th:if="${orden.estado().name() == 'EN_PROCESO' and !costuraPendiente}"
               th:action="@{/ordenes/{folio}/lista(folio=${orden.folio()})}" method="post">
             <button type="submit" class="primario"
-                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a LISTA</button>
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a Lista</button>
         </form>
 
         <form class="formulario-en-linea"
               th:if="${esAdmin and orden.estado().name() == 'LISTA'}"
               th:action="@{/ordenes/{folio}/reproceso(folio=${orden.folio()})}" method="post">
             <button type="submit" class="secundario"
-                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Volver a EN_PROCESO</button>
+                    th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Volver a En proceso</button>
             <span class="ayuda">Reproceso: solo el administrador.</span>
         </form>
 

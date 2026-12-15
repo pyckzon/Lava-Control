@@ -5,7 +5,7 @@
 
 <header th:replace="~{fragments/comun :: barra}"></header>
 
-<main class="contenido">
+<main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Auditoría de operaciones</h1>
 
     <p class="aviso aviso-error" role="alert" th:if="${fechaInvalida}">
@@ -65,7 +65,8 @@
         <h2>Eventos</h2>
         <p class="vacio" th:if="${total == 0}">No se encontraron eventos con esos filtros.</p>
 
-        <table class="tabla" th:unless="${total == 0}">
+        <div class="tabla-scroll" th:unless="${total == 0}">
+        <table class="tabla">
             <caption class="oculto">Eventos de auditoría en orden inverso a su registro</caption>
             <thead>
             <tr>
@@ -77,13 +78,14 @@
             </thead>
             <tbody>
             <tr th:each="fila : ${eventos}">
-                <td th:text="${#temporals.format(fila.evento().ocurridoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
-                <td th:text="${fila.actorNombre() != null ? fila.actorNombre() : 'Sin actor'}">Actor</td>
-                <td th:text="${fila.evento().entidad()}">USUARIO</td>
-                <td th:text="${fila.evento().accion()}">ACCION</td>
+                <td th:text="${#temporals.format(fila.fila().evento().ocurridoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
+                <td th:text="${fila.fila().actorNombre() != null ? fila.fila().actorNombre() : 'Sin actor'}">Actor</td>
+                <td th:text="${fila.entidadEtiqueta()}">Usuario</td>
+                <td th:text="${fila.accionEtiqueta()}">Usuario creado</td>
             </tr>
             </tbody>
         </table>
+        </div>
 
         <nav class="paginacion" th:if="${totalPaginas > 1}" aria-label="Paginación">
             <a th:if="${pagina > 1}"

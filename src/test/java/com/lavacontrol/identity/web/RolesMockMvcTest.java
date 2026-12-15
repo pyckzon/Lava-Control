@@ -433,6 +433,19 @@ class RolesMockMvcTest {
 			.andExpect(redirectedUrl("/"));
 	}
 
+	@Test
+	@Order(23)
+	void pulidoVisualUsuariosTieneUnSoloBotonPrimario() throws Exception {
+		String html = mockMvc.perform(get("/usuarios").with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// M3: solo «Crear usuario» es primario; «Guardar contraseña» por
+		// fila pasó a secundario.
+		assertThat(html.split("class=\"primario\"", -1).length - 1).isEqualTo(1);
+		assertThat(html).contains("Crear usuario");
+	}
+
 	// --------------------------------------------------------------- auxiliar
 
 	private static String nombreDeVista(String ruta) {

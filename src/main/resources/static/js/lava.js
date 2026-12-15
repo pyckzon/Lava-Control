@@ -373,3 +373,34 @@
 	document.addEventListener('htmx:afterSwap', enfocarPrimerServicio);
 	document.addEventListener('htmx:oobAfterSwap', enfocarPrimerServicio);
 })();
+
+/*
+ * Nivel 1 expandido (Fase 1.1): el botón grande del grupo elegido se pinta
+ * como primario mientras su nivel 2 está abierto; «Volver» lo apaga. Solo
+ * presentación: sin JS, los botones quedan en su estado base.
+ */
+(function () {
+	'use strict';
+
+	function marcarExpandidos(clase) {
+		var botones = document.querySelectorAll('#nivel1 button');
+		for (var i = 0; i < botones.length; i++) {
+			botones[i].classList.toggle('activo', botones[i] === clase);
+			botones[i].setAttribute('aria-expanded', botones[i] === clase ? 'true' : 'false');
+		}
+	}
+
+	document.addEventListener('click', function (evento) {
+		var botonNivel1 = evento.target.closest ? evento.target.closest('#nivel1 button') : null;
+		if (botonNivel1) {
+			marcarExpandidos(botonNivel1);
+			return;
+		}
+		var volver = evento.target.closest
+			? evento.target.closest('#nivel button')
+			: null;
+		if (volver && volver.textContent.indexOf('Volver') !== -1) {
+			marcarExpandidos(null);
+		}
+	});
+})();
