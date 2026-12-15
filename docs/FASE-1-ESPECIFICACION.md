@@ -728,9 +728,9 @@ Reglas:
 
 | Copia | Contenido |
 |---|---|
-| `CLIENTE` | Solo el nombre del negocio y su lema (**sin dirección ni teléfono**, ni del negocio ni del cliente), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, `TOTAL`, `IVA incluido 16%` informativo, fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
-| `CONTROL` | Datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
-| `CANASTA` | Solo el nombre del cliente, los servicios **sin precios** y el folio resaltado (sin observaciones, sin fecha estimada ni casilla; ADR-055) |
+| `CLIENTE` | Nombre del negocio, **su dirección y teléfono de contacto** y su lema (como la nota física; **sin dirección ni teléfono del cliente**), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, `TOTAL`, `IVA incluido 16%` informativo, fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
+| `CONTROL` | Nombre y lema del negocio (sin dirección ni teléfono del negocio), datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
+| `CANASTA` | Sin encabezado del negocio: el folio resaltado es su primer elemento prominente, luego el nombre del cliente y los servicios **sin precios** (sin observaciones, sin fecha estimada ni casilla; ADR-055) |
 
 Ninguna copia muestra el desglose del cálculo de domicilio (km, litros,
 gasolina): ese desglose vive solo en el snapshot interno `domicilio_detalle`
@@ -755,7 +755,9 @@ costo real.
   folio a doble ancho y doble alto (24 columnas efectivas) para leerlo a
   distancia.
 - Encabezado: `LIMPIO & LISO`, `Lavandería`, dirección `Calle Ejemplo #000`,
-  teléfono `000 000 0000`, lema `"Nosotros lo hacemos por ti"`.
+  teléfono `000 000 0000`, lema `"Nosotros lo hacemos por ti"` —en `CLIENTE`
+  van siempre; `CONTROL` conserva nombre y lema sin dirección ni teléfono del
+  negocio, y `CANASTA` no lleva encabezado del negocio.
 - Importes alineados a la derecha; descripciones truncadas con `...` (tres
   puntos ASCII, no `…`) si exceden, porque CP850 y WinAnsi no representan el
   carácter U+2026.

@@ -11,9 +11,10 @@ import java.util.Objects;
  * el módulo {@code ticket} imprime lo que recibe.
  *
  * <p>Una sola instancia sirve para las tres copias: quién imprime qué es
- * decisión del renderizador según {@link TicketCopy} (CLIENTE sin dirección
- * ni teléfono, CONTROL con los datos completos del cliente y CANASTA solo
- * con nombre y servicios sin precios; ADR-055).</p>
+ * decisión del renderizador según {@link TicketCopy} (CLIENTE con los datos
+ * de contacto del negocio y sin dirección ni teléfono del cliente, CONTROL
+ * con los datos completos del cliente y CANASTA sin encabezado del negocio
+ * —folio, nombre y servicios sin precios—; ADR-055).</p>
  *
  * @param folio          formato {@code LAV-AAAA-000001}; doble ancho en las tres copias
  * @param fecha          fecha de creación ya formateada ({@code dd/MM/yyyy})

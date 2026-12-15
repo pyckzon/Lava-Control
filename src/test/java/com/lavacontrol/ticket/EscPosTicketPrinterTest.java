@@ -73,6 +73,24 @@ class EscPosTicketPrinterTest {
 	}
 
 	@Test
+	void elFolioVaADobleTamanoEnLasTresCopiasAntesDelTextoDelFolio() throws Exception {
+		for (TicketCopy copia : TicketCopy.values()) {
+			ByteArrayOutputStream flujo = new ByteArrayOutputStream();
+			EscPosTicketPrinter impresora = EscPosTicketPrinter.conSalida(propiedades,
+					renderizador, nombre -> flujo);
+			impresora.print(documentoEjemplo(), copia);
+
+			byte[] bytes = flujo.toByteArray();
+			int doble = buscar(bytes, (byte) 0x1D, (byte) 0x21, (byte) 0x11);
+			int folio = buscar(bytes, "LAV-2026-000001".getBytes(CP858));
+			assertThat(doble).as("%s: comando de doble tamaño", copia).isNotNegative();
+			assertThat(folio).as("%s: folio presente", copia).isNotNegative();
+			assertThat(doble).as("%s: el tamaño va antes del folio", copia)
+				.isLessThan(folio);
+		}
+	}
+
+	@Test
 	void siLaImpresoraNoExisteFallaConTicketPrintException() {
 		EscPosTicketPrinter impresora = EscPosTicketPrinter.conSalida(propiedades, renderizador,
 				nombre -> {

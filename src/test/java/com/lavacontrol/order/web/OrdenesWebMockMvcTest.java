@@ -124,6 +124,9 @@ class OrdenesWebMockMvcTest {
 	@Autowired
 	private JdbcClient jdbc;
 
+	@Autowired
+	private com.lavacontrol.ticket.TicketDocuments documentosTicket;
+
 	private MockMvc mockMvc;
 
 	private long adminId;
@@ -1700,8 +1703,10 @@ class OrdenesWebMockMvcTest {
 		assertThat(auditoria.contar("CLIENTE", "CLIENTE_EDITADO", null, null, null))
 			.isEqualTo(editadosAntes + 1);
 		assertThat(guardado).contains("Costo a cobrar: $41.00");
-		assertThat(guardado).doesNotContain("Guardar datos del cliente",
-				"Guardar de todos modos", "Ese teléfono ya está registrado");
+		// El bloque de datos queda siempre visible para corregir (Tanda B, defecto 1).
+		assertThat(guardado).contains("Guardar datos del cliente");
+		assertThat(guardado).doesNotContain("Guardar de todos modos",
+				"Ese teléfono ya está registrado");
 		assertThat(guardado).contains("hx-swap-oob", "Calle Duplicada #4",
 				"5551234567");
 	}
@@ -1811,7 +1816,8 @@ class OrdenesWebMockMvcTest {
 		assertThat(auditoria.contar("CLIENTE", "CLIENTE_EDITADO", null, null, null))
 			.isEqualTo(editadosAntes + 1);
 		assertThat(listo).contains("Costo a cobrar: $81.00");
-		assertThat(listo).doesNotContain("Guardar datos del cliente");
+		// Siempre editable tras guardar (defecto 1): el bloque permanece.
+		assertThat(listo).contains("Guardar datos del cliente");
 		assertThat(parametro(listo, "km")).isEqualTo("5");
 		// La tarjeta de la orden se repinta por OOB con los datos nuevos.
 		assertThat(listo).contains("hx-swap-oob", "Calle Nueva #9", "5557000001");
@@ -2279,6 +2285,73 @@ class OrdenesWebMockMvcTest {
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 		assertThat(cancelada).doesNotContain(folio);
+	}
+
+	@Test
+	@Order(111)
+	void tandaBElClienteCompletoCorrigeDomicilioYTelefonoDesdeElPanel() throws Exception {
+		// Defecto 1: con cliente ya completo, el panel siempre muestra los
+		// campos precargados y permite corregirlos sin salir a Clientes.
+		long completo = clientes.crear("Cliente Completo Panel", "5556000111",
+				"Calle Original #1", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		Map<String, String> fila = new LinkedHashMap<>();
+		fila.put("lineas[0].servicioId", String.valueOf(lavado.id()));
+		fila.put("lineas[0].varianteId", String.valueOf(variante(lavado, "Normal").id()));
+		fila.put("lineas[0].cantidad", "1");
+		fila.put("lineas[0].pesoGramos", "6.2");
+		fila.put("lineas[0].cargas", "2");
+		fila.put("lineas[0].montoCentavos", "0");
+		fila.put("lineas[0].descripcion", "Lavado de ropa 6.2 kg");
+
+		String panel = ejecutarVistaPrevia(fila, "clienteId", String.valueOf(completo),
+				"domicilio", "agregar", "km", "5");
+		assertThat(panel).contains("Domicilio del cliente", "Calle Original #1",
+				"Teléfono del cliente (10 dígitos)", "5556000111",
+				"Guardar datos del cliente", "Costo a cobrar: $81.00");
+
+		// Teléfono inválido en ese guardado: no altera al cliente.
+		long editadosAntes = auditoria.contar("CLIENTE", "CLIENTE_EDITADO", null, null, null);
+		String invalido = mockMvc.perform(post("/ordenes/domicilio/cliente")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("clienteId", String.valueOf(completo))
+				.param("km", "5").param("domicilioModo", "COMPLETO")
+				.param("direccion", "Calle Mala #0").param("telefono", "123"))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(invalido).contains("10 dígitos");
+		assertThat(clientes.porId(completo).direccion()).isEqualTo("Calle Original #1");
+		assertThat(clientes.porId(completo).telefono()).isEqualTo("5556000111");
+		assertThat(auditoria.contar("CLIENTE", "CLIENTE_EDITADO", null, null, null))
+			.isEqualTo(editadosAntes);
+
+		// Corrección válida: persiste (con auditoría), conserva km/modo y el
+		// costo se calcula; el ticket CONTROL refleja el dato nuevo.
+		String guardado = mockMvc.perform(post("/ordenes/domicilio/cliente")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("clienteId", String.valueOf(completo))
+				.param("km", "5").param("domicilioModo", "COMPLETO")
+				.param("domicilioKm", "5")
+				.param("direccion", "Calle Corregida #9")
+				.param("telefono", "5556000222"))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(guardado).contains("Costo a cobrar: $81.00", "Calle Corregida #9");
+		assertThat(clientes.porId(completo).direccion()).isEqualTo("Calle Corregida #9");
+		assertThat(clientes.porId(completo).telefono()).isEqualTo("5556000222");
+		assertThat(auditoria.contar("CLIENTE", "CLIENTE_EDITADO", null, null, null))
+			.isEqualTo(editadosAntes + 1);
+
+		String folio = ordenes.crear(completo,
+				List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+						6200, 2, "Lavado de ropa 6.2 kg")),
+				null, null, 5000L, com.lavacontrol.order.ModoDomicilio.COMPLETO, operador());
+		ordenes.reimprimirTicket(folio, com.lavacontrol.ticket.TicketCopy.CONTROL, operador());
+		var doc = documentosTicket.documentoPorFolio(folio);
+		String control = new com.lavacontrol.ticket.TicketRenderer(48)
+			.texto(doc, com.lavacontrol.ticket.TicketCopy.CONTROL);
+		assertThat(control).contains("Domicilio: Calle Corregida #9", "Tel: 5556000222",
+				"Servicio a domicilio", "$81.00");
 	}
 
 	// ------------------------------------------------------------- apoyo

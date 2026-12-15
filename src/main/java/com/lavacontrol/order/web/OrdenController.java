@@ -558,7 +558,16 @@ public class OrdenController {
 		Usuario actor = actor(autenticacion);
 		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
 		Cliente cliente = clienteDe(form.getClienteId());
+		// Causa raíz del renglón ausente en la vista previa: el documento
+		// solo leía el domicilioKm oculto (fijado al pulsar «Agregar
+		// domicilio»); con los km tecleados en el panel pero aún sin
+		// agregar, domicilioCentavos nacía en 0 y el renglón desaparecía
+		// aunque el panel ya mostraba el costo. Se aceptan también los km
+		// tecleados del panel.
 		Long domicilioMetros = metrosSeguros(form.getDomicilioKm());
+		if (domicilioMetros == null) {
+			domicilioMetros = metrosSeguros(form.getKm());
+		}
 		if (domicilioMetros != null && avisoClienteDomicilio(cliente) != null) {
 			domicilioMetros = null;
 		}
@@ -846,6 +855,9 @@ public class OrdenController {
 		// ADR-058: sin cliente el panel avisa; con datos incompletos muestra
 		// los campos para completarlos ahí mismo y no calcula costo.
 		String aviso = avisoClienteDomicilio(cliente);
+		// El panel siempre muestra los datos del cliente ya elegido
+		// (precargados) para poder corregirlos sin salir a Clientes.
+		modelo.addAttribute("cliente", cliente);
 		modelo.addAttribute("domicilioKm", recortar(form.getDomicilioKm()));
 		modelo.addAttribute("domicilioAdjunto", metros != null);
 		modelo.addAttribute("domicilioModo", modo.name());

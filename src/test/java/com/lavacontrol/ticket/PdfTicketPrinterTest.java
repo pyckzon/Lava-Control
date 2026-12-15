@@ -94,6 +94,44 @@ class PdfTicketPrinterTest {
 	}
 
 	@Test
+	void elFolioEsExtraibleYConFuenteMayorEnLasTresCopias() throws Exception {
+		float celda = 72f * 72f / 25.4f / 48;
+		for (TicketCopy copia : TicketCopy.values()) {
+			impresora.print(documentoEjemplo(), copia);
+			java.util.Map<String, Float> tamanos = tamanosPorTexto(archivo(copia.name()));
+
+			assertThat(tamanos).as("%s: folio extraíble", copia)
+				.containsKey("LAV-2026-000001");
+			// Destacado = doble de la celda, mayor que el texto normal.
+			assertThat(tamanos.get("LAV-2026-000001"))
+				.as("%s: folio a doble tamaño", copia)
+				.isCloseTo(2 * celda, within(0.05f))
+				.isGreaterThan(celda + 0.05f);
+		}
+	}
+
+	/** Tamaño de fuente máximo por fragmento de texto extraído. */
+	private static java.util.Map<String, Float> tamanosPorTexto(Path archivo)
+			throws Exception {
+		java.util.Map<String, Float> tamanos = new java.util.HashMap<>();
+		try (PDDocument pdf = Loader.loadPDF(archivo.toFile())) {
+			new PDFTextStripper() {
+				@Override
+				protected void writeString(String text,
+						java.util.List<org.apache.pdfbox.text.TextPosition> posiciones)
+						throws java.io.IOException {
+					if (!posiciones.isEmpty()) {
+						tamanos.merge(text.trim(), posiciones.get(0).getFontSize(),
+								Math::max);
+					}
+					super.writeString(text, posiciones);
+				}
+			}.getText(pdf);
+		}
+		return tamanos;
+	}
+
+	@Test
 	void siLaCarpetaNoSePuedeEscribirFallaConTicketPrintException() throws Exception {
 		// El output-dir apunta dentro de un archivo: createDirectories falla.
 		Path bloqueado = carpeta.resolve("bloqueado.txt");

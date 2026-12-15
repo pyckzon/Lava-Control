@@ -9,9 +9,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Renderizador de texto puro (spec §11.1, §11.2, §16.4 y ADR-055): goldens
- * por copia —CLIENTE sin dirección ni teléfono y con el domicilio, CONTROL
- * con los datos completos del cliente, CANASTA solo con nombre, servicios sin
- * precios y folio—, retícula de48 columnas con importes a la derecha,
+ * por copia —CLIENTE con los datos de contacto del negocio y sin dirección
+ * ni teléfono del cliente, CONTROL con los datos completos del cliente,
+ * CANASTA sin encabezado del negocio y solo folio, nombre y servicios sin
+ * precios—, retícula de48 columnas con importes a la derecha,
  * truncado con {@code ...} ASCII, etiquetas «Carga N», aviso de mínimo,
  * banner de tramos y el saneado a CP858. Sin I/O: todo se compara contra
  * texto esperado escrito a mano.
@@ -25,9 +26,11 @@ class TicketRendererTest {
 	// ------------------------------------------------------------- golden
 
 	@Test
-	void laCopiaClienteVaSinDireccionNiTelefonoYConDomicilio() {
+	void laCopiaClienteTraeElContactoDelNegocioYElDomicilioConCosto() {
 		String esperado = String.join("\n",
 				" ".repeat(13) + "Lava Limpia Sintética",
+				" ".repeat(15) + "Calle Ejemplo #000",
+				" ".repeat(16) + "Tel. 0000000000",
 				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
 				"-".repeat(COLUMNAS),
 				"LAV-2026-000001",
@@ -46,16 +49,15 @@ class TicketRendererTest {
 		String texto = renderizador.texto(documentoEjemplo(), TicketCopy.CLIENTE);
 
 		assertThat(texto).isEqualTo(esperado);
-		// Sin dirección ni teléfono: ni del negocio ni del cliente (ADR-055).
-		assertThat(texto).doesNotContain("Calle Ejemplo #000")
-			.doesNotContain("0000000000")
+		// Con el contacto del negocio; sin dirección ni teléfono del cliente.
+		assertThat(texto).contains("Calle Ejemplo #000", "Tel. 0000000000")
 			.doesNotContain("Calle Sintética #10")
 			.doesNotContain("5551234567");
 		// El folio va a doble ancho en las tres copias.
 		List<TicketRenderer.Linea> lineas = renderizador.lineas(documentoEjemplo(),
 				TicketCopy.CLIENTE);
-		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
-		assertThat(lineas.get(3).destacada()).isTrue();
+		assertThat(lineas.get(5).destacada()).isTrue();
+		assertThat(lineas.get(5).texto()).isEqualTo("LAV-2026-000001");
 	}
 
 	@Test
@@ -64,16 +66,17 @@ class TicketRendererTest {
 				TicketCopy.CONTROL);
 		List<String> textos = textosDe(lineas);
 
-		// Negocio completo y cliente completo (Nombre / Domicilio / Teléfono).
-		assertThat(textos).anySatisfy(t -> assertThat(t).contains("Calle Ejemplo #000"))
-			.anySatisfy(t -> assertThat(t).contains("Tel. 0000000000"))
-			.contains("Domicilio: Calle Sintética #10", "Tel: 5551234567",
-					"Cliente: María Fernández", "Hora: 10:30",
-					"Operador: Ana López", "Estado: Recibida",
-					"Planchado: normal 3, grande 1, especial 0");
-		// Folio resaltado y renglón de domicilio con su costo.
-		assertThat(lineas.get(5).texto()).isEqualTo("LAV-2026-000001");
-		assertThat(lineas.get(5).destacada()).isTrue();
+		// Negocio solo con nombre y lema; cliente completo (Nombre /
+		// Domicilio / Teléfono). Sin dirección ni teléfono del negocio.
+		assertThat(String.join("\n", textos)).doesNotContain("Calle Ejemplo #000")
+			.doesNotContain("Tel. 0000000000");
+		assertThat(textos).contains("Domicilio: Calle Sintética #10", "Tel: 5551234567",
+				"Cliente: María Fernández", "Hora: 10:30",
+				"Operador: Ana López", "Estado: Recibida",
+				"Planchado: normal 3, grande 1, especial 0");
+		// Folio resaltado (tras el encabezado mínimo) y renglón de domicilio.
+		assertThat(lineas.get(3).destacada()).isTrue();
+		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
 		assertThat(String.join("\n", textos)).contains("Servicio a domicilio");
 		// Sin leyenda de recoger: es copia interna.
 		assertThat(textos).doesNotContain("15 días después de la fecha de entrega no nos");
@@ -91,14 +94,16 @@ class TicketRendererTest {
 		assertThat(texto).doesNotContain("Total").doesNotContain("IVA");
 		// Sin observaciones, sin fecha estimada ni casilla de entrega.
 		assertThat(texto).doesNotContain("Fecha estimada").doesNotContain("[ ] Entregado");
-		// Solo nombre del cliente, servicios sin precios y folio resaltado.
+		// Sin encabezado del negocio: el folio es el primer elemento.
 		assertThat(textos).contains("Cliente: María Fernández", "Servicio a domicilio");
+		assertThat(texto).doesNotContain("Lava Limpia Sintética")
+			.doesNotContain("Calle Ejemplo #000");
 		assertThat(textos).doesNotContain("Domicilio: Calle Sintética #10")
 			.doesNotContain("Tel: 5551234567");
-		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
-		assertThat(lineas.get(3).destacada()).isTrue();
+		assertThat(lineas.get(0).destacada()).isTrue();
+		assertThat(lineas.get(0).texto()).isEqualTo("LAV-2026-000001");
 		// La línea de servicio conserva la cantidad, sin importe.
-		assertThat(textos.get(6)).startsWith("Lavado 6.2 kg").hasSize(COLUMNAS);
+		assertThat(textos.get(3)).startsWith("Lavado 6.2 kg").hasSize(COLUMNAS);
 	}
 
 	// ------------------------- secado pendiente y solo entrega (ADR-056)
@@ -112,6 +117,8 @@ class TicketRendererTest {
 		String cliente = renderizador.texto(doc, TicketCopy.CLIENTE);
 		assertThat(cliente).isEqualTo(String.join("\n",
 				" ".repeat(13) + "Lava Limpia Sintética",
+				" ".repeat(15) + "Calle Ejemplo #000",
+				" ".repeat(16) + "Tel. 0000000000",
 				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
 				"-".repeat(COLUMNAS),
 				"LAV-2026-000001",
@@ -154,7 +161,7 @@ class TicketRendererTest {
 		TicketDoc documento = documentoConLinea(
 				"Lavado de cobijas y sábanas muy grandes", "6.2 kg", "$124.00");
 
-		String linea = renderizador.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
+		String linea = renderizador.lineas(documento, TicketCopy.CLIENTE).get(10).texto();
 
 		// Ancho exacto de la retícula y los tres campos en su columna.
 		assertThat(linea).hasSize(COLUMNAS);
@@ -173,7 +180,7 @@ class TicketRendererTest {
 				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$1,234.50")),
 				"$1,234.50", documento.iva(), 0L, null, null, null, 0);
 
-		String total = renderizador.lineas(caro, TicketCopy.CLIENTE).get(10).texto();
+		String total = renderizador.lineas(caro, TicketCopy.CLIENTE).get(12).texto();
 
 		assertThat(total).hasSize(COLUMNAS).startsWith("Total").endsWith("$1,234.50");
 	}
@@ -222,13 +229,13 @@ class TicketRendererTest {
 
 		// 64 columnas (Font B): la descripción crece de29 a45.
 		TicketRenderer ancho = new TicketRenderer(64);
-		String en64 = ancho.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
+		String en64 = ancho.lineas(documento, TicketCopy.CLIENTE).get(10).texto();
 		assertThat(en64).hasSize(64);
 		assertThat(en64.substring(0, 45)).startsWith("Lavado 6.2 kg");
 		assertThat(en64.substring(46, 54)).isEqualTo("  6.2 kg");
 
 		//48 (Font A): la descripción queda en29, como manda §11.2.
-		String en48 = renderizador.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
+		String en48 = renderizador.lineas(documento, TicketCopy.CLIENTE).get(10).texto();
 		assertThat(en48).hasSize(48);
 		assertThat(en48.substring(0, 29)).startsWith("Lavado 6.2 kg");
 

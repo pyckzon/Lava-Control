@@ -23,8 +23,8 @@ import java.util.stream.Collectors;
  *   <li>Normaliza a NFC y sustituye por {@code ?} lo no representable en
  *       CP858 ({@code CharsetEncoder.canEncode}), que es la tabla 19 de la
  *       impresora (§11.2 y §14.1).</li>
- *   <li>{@code CANASTA} no imprime ningún importe; el folio de
- *       {@code CONTROL} y {@code CANASTA} sale como línea <em>destacada</em>
+ *   <li>{@code CANASTA} no imprime ningún importe; el folio de las tres
+ *       copias sale como línea <em>destacada</em>
  *       para que el adaptador ESC/POS lo ponga a doble ancho y doble alto
  *       (24 columnas efectivas) y el PDF lo centre más grande.</li>
  * </ul>
@@ -77,21 +77,26 @@ public final class TicketRenderer {
 		List<Linea> salida = new ArrayList<>();
 		boolean canasta = copia == TicketCopy.CANASTA;
 		boolean control = copia == TicketCopy.CONTROL;
+		boolean cliente = copia == TicketCopy.CLIENTE;
 
-		// Encabezado (spec §11.2, ADR-055): el nombre siempre; dirección y
-		// teléfono del negocio solo en CONTROL —CLIENTE y CANASTA van sin
-		// dirección ni teléfono, ni del negocio ni del cliente—.
-		agregarCentrada(salida, doc.negocio().nombre());
-		if (control) {
-			agregarCentrada(salida, doc.negocio().direccion());
-			if (!vacio(doc.negocio().telefono())) {
-				agregarCentrada(salida, "Tel. " + doc.negocio().telefono());
+		// Encabezado (spec §11.1/§11.2): CLIENTE lleva los datos de contacto
+		// del negocio (nombre, dirección, teléfono y lema) como la nota
+		// física; CONTROL conserva nombre y lema sin dirección ni teléfono
+		// del negocio; CANASTA no lleva encabezado del negocio —su primer
+		// elemento prominente es el folio—.
+		if (!canasta) {
+			agregarCentrada(salida, doc.negocio().nombre());
+			if (cliente) {
+				agregarCentrada(salida, doc.negocio().direccion());
+				if (!vacio(doc.negocio().telefono())) {
+					agregarCentrada(salida, "Tel. " + doc.negocio().telefono());
+				}
 			}
+			if (!vacio(doc.negocio().lema())) {
+				agregarCentrada(salida, '"' + doc.negocio().lema() + '"');
+			}
+			salida.add(linea(SEPARADOR.repeat(columnas)));
 		}
-		if (!vacio(doc.negocio().lema())) {
-			agregarCentrada(salida, '"' + doc.negocio().lema() + '"');
-		}
-		salida.add(linea(SEPARADOR.repeat(columnas)));
 
 		// Folio doble ancho en las tres copias (ADR-055): su texto viene sin
 		// relleno y lo centra el adaptador.

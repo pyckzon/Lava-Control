@@ -423,13 +423,17 @@
         </label>
     </fieldset>
 
-    <!-- Datos del cliente para la entrega (ADR-058): se completan aquí
-         mismo, antes de que el panel calcule el costo. Tras un teléfono
+    <!-- Datos del cliente para la entrega (ADR-058): siempre visibles con
+         cliente elegido, precargados con sus valores actuales —completarlos
+         si faltan o corregirlos sin salir a Clientes—. Tras un teléfono
          duplicado (ADR-047) el bloque sigue visible para confirmar. -->
-    <div th:if="${datosClientePendientes or datosClientePorConfirmar}" class="campo-completo">
+    <div th:if="${cliente != null}" class="campo-completo">
         <h3>Datos del cliente para la entrega</h3>
-        <p class="ayuda">El domicilio se cobra solo con estos dos datos:
+        <p class="ayuda" th:if="${datosClientePendientes}">El domicilio se cobra solo con estos dos datos:
             complételos y guarde; los kilómetros no se pierden.</p>
+        <p class="ayuda" th:unless="${datosClientePendientes}">Puede corregir el domicilio y el teléfono
+            del cliente aquí mismo; se guardan para la entrega y el ticket,
+            y los kilómetros no se pierden.</p>
         <div class="aviso aviso-info" role="alert" th:if="${datosClientePorConfirmar}">
             <p><strong>Ese teléfono ya está registrado.</strong> Puede guardar los datos
                 de todos modos; no se bloquea porque una familia comparte teléfono.</p>
