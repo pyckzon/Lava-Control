@@ -8,9 +8,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Renderizador de texto puro (spec §11.2 y §16.4): retícula de 48 columnas
- * con importes a la derecha, truncado con {@code ...} ASCII, las tres copias
- * con sus contenidos y el saneado a CP858. Sin I/O: todo se compara contra
+ * Renderizador de texto puro (spec §11.1, §11.2, §16.4 y ADR-055): goldens
+ * por copia —CLIENTE sin dirección ni teléfono y con el domicilio, CONTROL
+ * con los datos completos del cliente, CANASTA solo con nombre, servicios sin
+ * precios y folio—, retícula de48 columnas con importes a la derecha,
+ * truncado con {@code ...} ASCII, etiquetas «Carga N», aviso de mínimo,
+ * banner de tramos y el saneado a CP858. Sin I/O: todo se compara contra
  * texto esperado escrito a mano.
  */
 class TicketRendererTest {
@@ -22,82 +25,136 @@ class TicketRendererTest {
 	// ------------------------------------------------------------- golden
 
 	@Test
-	void laCopiaClienteRespetaLaRetriculaDe48ColumnasConAcentosEImportes() {
+	void laCopiaClienteVaSinDireccionNiTelefonoYConDomicilio() {
 		String esperado = String.join("\n",
 				" ".repeat(13) + "Lava Limpia Sintética",
-				" ".repeat(15) + "Calle Ejemplo #000",
-				" ".repeat(15) + "Tel. 000 000 0000",
 				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
 				"-".repeat(COLUMNAS),
-				"Folio: LAV-2026-000001",
+				"LAV-2026-000001",
 				"Fecha: 13/12/2026",
+				"Entrega: 15/12/2026",
 				"Cliente: María Fernández",
-				"Tel: 555 123 4567",
 				"-".repeat(COLUMNAS),
 				"Lavado 6.2 kg" + " ".repeat(17) + "  6.2 kg" + " " + "  $124.00",
+				"Servicio a domicilio" + " ".repeat(18) + " " + "   $81.00",
 				"-".repeat(COLUMNAS),
 				"Total" + " ".repeat(34) + "  $124.00",
 				"IVA incluido 16%: $19.84",
-				"Recoger con este ticket.");
+				"15 días después de la fecha de entrega no nos",
+				"hacemos responsables de sus pertenencias.");
 
-		assertThat(renderizador.texto(documentoEjemplo(), TicketCopy.CLIENTE))
-			.isEqualTo(esperado);
+		String texto = renderizador.texto(documentoEjemplo(), TicketCopy.CLIENTE);
+
+		assertThat(texto).isEqualTo(esperado);
+		// Sin dirección ni teléfono: ni del negocio ni del cliente (ADR-055).
+		assertThat(texto).doesNotContain("Calle Ejemplo #000")
+			.doesNotContain("0000000000")
+			.doesNotContain("Calle Sintética #10")
+			.doesNotContain("5551234567");
+		// El folio va a doble ancho en las tres copias.
+		List<TicketRenderer.Linea> lineas = renderizador.lineas(documentoEjemplo(),
+				TicketCopy.CLIENTE);
+		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(3).destacada()).isTrue();
 	}
 
 	@Test
-	void laCopiaControlAgregaOperadorHoraEstadoNotasYDetalleDePlanchado() {
+	void laCopiaControlTraeDatosCompletosOperadorEstadoYPlanchado() {
 		List<TicketRenderer.Linea> lineas = renderizador.lineas(documentoEjemplo(),
 				TicketCopy.CONTROL);
+		List<String> textos = textosDe(lineas);
 
-		assertThat(textosDe(lineas)).contains("Hora: 10:30", "Operador: Ana López",
-				"Estado: Recibida", "Notas: Recoger antes del viernes",
-				"Planchado: normal 3, grande 1, especial 0");
-		// Como la del cliente, pero sin la leyenda de recoger.
-		assertThat(textosDe(lineas)).contains("IVA incluido 16%: $19.84")
-			.doesNotContain("Recoger con este ticket.");
-		// El folio sale grande (plan §5.8) y sin relleno: lo centra el adaptador.
-		TicketRenderer.Linea folio = lineas.get(5);
-		assertThat(folio.destacada()).isTrue();
-		assertThat(folio.texto()).isEqualTo("Folio: LAV-2026-000001");
+		// Negocio completo y cliente completo (Nombre / Domicilio / Teléfono).
+		assertThat(textos).anySatisfy(t -> assertThat(t).contains("Calle Ejemplo #000"))
+			.anySatisfy(t -> assertThat(t).contains("Tel. 0000000000"))
+			.contains("Domicilio: Calle Sintética #10", "Tel: 5551234567",
+					"Cliente: María Fernández", "Hora: 10:30",
+					"Operador: Ana López", "Estado: Recibida",
+					"Planchado: normal 3, grande 1, especial 0");
+		// Folio resaltado y renglón de domicilio con su costo.
+		assertThat(lineas.get(5).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(5).destacada()).isTrue();
+		assertThat(String.join("\n", textos)).contains("Servicio a domicilio");
+		// Sin leyenda de recoger: es copia interna.
+		assertThat(textos).doesNotContain("15 días después de la fecha de entrega no nos");
 	}
 
 	@Test
-	void laCopiaCanastaNoImprimeNingunImporte() {
+	void laCopiaCanastaSoloTieneNombreServiciosYSinPrecios() {
 		List<TicketRenderer.Linea> lineas = renderizador.lineas(documentoEjemplo(),
 				TicketCopy.CANASTA);
-		String texto = String.join("\n", textosDe(lineas));
+		List<String> textos = textosDe(lineas);
+		String texto = String.join("\n", textos);
 
+		// Ni importes, ni total, ni IVA, ni costo de domicilio (ADR-055).
 		assertThat(texto).doesNotContain("$");
-		assertThat(texto).doesNotContain("Total");
-		assertThat(texto).doesNotContain("IVA");
-		// Sin fecha de creación, pero con la estimada y la casilla (§11.1).
-		assertThat(texto).doesNotContain("Fecha: 13/12/2026");
-		assertThat(textosDe(lineas)).contains("Fecha estimada: 15/12/2026",
-				"[ ] Entregado", "Observaciones: Sin manchas");
+		assertThat(texto).doesNotContain("Total").doesNotContain("IVA");
+		// Sin observaciones, sin fecha estimada ni casilla de entrega.
+		assertThat(texto).doesNotContain("Fecha estimada").doesNotContain("[ ] Entregado");
+		// Solo nombre del cliente, servicios sin precios y folio resaltado.
+		assertThat(textos).contains("Cliente: María Fernández", "Servicio a domicilio");
+		assertThat(textos).doesNotContain("Domicilio: Calle Sintética #10")
+			.doesNotContain("Tel: 5551234567");
+		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(3).destacada()).isTrue();
+		// La línea de servicio conserva la cantidad, sin importe.
+		assertThat(textos.get(6)).startsWith("Lavado 6.2 kg").hasSize(COLUMNAS);
+	}
 
-		// Folio a doble ancho, centrado por el adaptador (24 efectivas).
-		TicketRenderer.Linea folio = lineas.get(5);
-		assertThat(folio.destacada()).isTrue();
-		assertThat(folio.texto()).isEqualTo("LAV-2026-000001");
-		// El cliente y sus servicios siguen presentes, sin precio.
-		assertThat(textosDe(lineas)).contains("Cliente: María Fernández");
-		assertThat(textosDe(lineas).get(9)).startsWith("Lavado 6.2 kg").hasSize(48);
+	// ------------------------- secado pendiente y solo entrega (ADR-056)
+
+	@Test
+	void lasTresCopiasMarcanElSecadoPorPesarYElDomicilioSoloEntrega() {
+		TicketDoc doc = documentoPendiente();
+
+		// CLIENTE: golden completo —«Por pesar» en cantidad e importe, el
+		// domicilio de solo entrega en $41.00 y el total sin el secado.
+		String cliente = renderizador.texto(doc, TicketCopy.CLIENTE);
+		assertThat(cliente).isEqualTo(String.join("\n",
+				" ".repeat(13) + "Lava Limpia Sintética",
+				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
+				"-".repeat(COLUMNAS),
+				"LAV-2026-000001",
+				"Fecha: 13/12/2026",
+				"Entrega: 15/12/2026",
+				"Cliente: María Fernández",
+				"-".repeat(COLUMNAS),
+				"Lavado 6.2 kg" + " ".repeat(17) + "  6.2 kg" + " " + "  $124.00",
+				"Secado (por pesar en seco)   Por pesar Por pesar",
+				"Servicio a domicilio" + " ".repeat(18) + " " + "   $41.00",
+				"-".repeat(COLUMNAS),
+				"Total" + " ".repeat(34) + "  $165.00",
+				"IVA incluido 16%: $22.76",
+				"15 días después de la fecha de entrega no nos",
+				"hacemos responsables de sus pertenencias."));
+		assertThat(cliente).doesNotContain("Calle Sintética #10")
+			.doesNotContain("5551234567");
+
+		// CONTROL: mismas líneas con los datos completos del cliente.
+		List<String> control = textosDe(renderizador.lineas(doc, TicketCopy.CONTROL));
+		assertThat(String.join("\n", control))
+			.contains("Secado (por pesar en seco)   Por pesar Por pesar")
+			.contains("Servicio a domicilio")
+			.contains("$41.00")
+			.contains("Domicilio: Calle Sintética #10", "Tel: 5551234567");
+
+		// CANASTA: la línea y «Por pesar» siguen, sin un solo precio.
+		List<String> canasta = textosDe(renderizador.lineas(doc, TicketCopy.CANASTA));
+		String canastaTexto = String.join("\n", canasta);
+		assertThat(canastaTexto).contains("Secado (por pesar en seco)")
+			.contains("Por pesar")
+			.contains("Servicio a domicilio");
+		assertThat(canastaTexto).doesNotContain("$");
 	}
 
 	// -------------------------------------------------- truncado y alineación
 
 	@Test
 	void laDescripcionLargaSeTruncaConPuntosSinDesalinearElImporte() {
-		TicketDoc documento = documentoEjemplo();
-		TicketDoc conDescripcionLarga = new TicketDoc(documento.folio(), documento.fecha(),
-				documento.hora(), documento.negocio(), documento.clienteNombre(),
-				documento.clienteTelefono(), documento.operador(), documento.estado(),
-				List.of(new TicketDoc.Linea("Lavado de cobijas y sábanas muy grandes",
-						"6.2 kg", "$124.00")),
-				documento.total(), documento.iva(), null, null, null, null, null, 0);
+		TicketDoc documento = documentoConLinea(
+				"Lavado de cobijas y sábanas muy grandes", "6.2 kg", "$124.00");
 
-		String linea = renderizador.lineas(conDescripcionLarga, TicketCopy.CLIENTE).get(10)
-			.texto();
+		String linea = renderizador.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
 
 		// Ancho exacto de la retícula y los tres campos en su columna.
 		assertThat(linea).hasSize(COLUMNAS);
@@ -110,11 +167,13 @@ class TicketRendererTest {
 	void elTotalSeAlineaALaDerechaEnSuColumna() {
 		TicketDoc documento = documentoEjemplo();
 		TicketDoc caro = new TicketDoc(documento.folio(), documento.fecha(), documento.hora(),
-				documento.negocio(), documento.clienteNombre(), documento.clienteTelefono(),
-				documento.operador(), documento.estado(), documento.lineas(), "$1,234.50",
-				documento.iva(), null, null, null, null, null, 0);
+				documento.fechaEntrega(), documento.negocio(), documento.clienteNombre(),
+				documento.clienteTelefono(), documento.clienteDireccion(),
+				documento.operador(), documento.estado(),
+				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$1,234.50")),
+				"$1,234.50", documento.iva(), 0L, null, null, null, 0);
 
-		String total = renderizador.lineas(caro, TicketCopy.CLIENTE).get(12).texto();
+		String total = renderizador.lineas(caro, TicketCopy.CLIENTE).get(10).texto();
 
 		assertThat(total).hasSize(COLUMNAS).startsWith("Total").endsWith("$1,234.50");
 	}
@@ -123,31 +182,30 @@ class TicketRendererTest {
 
 	@Test
 	void losCaracteresFueraDeCp858SeSustituyenPorPregunta() {
-		TicketDoc documento = documentoEjemplo();
-		TicketDoc raro = new TicketDoc(documento.folio(), documento.fecha(), documento.hora(),
-				documento.negocio(), "Zoë 😀 “comillas” — guión…", documento.clienteTelefono(),
-				documento.operador(), documento.estado(), documento.lineas(), documento.total(),
-				documento.iva(), null, null, null, null, null, 0);
+		TicketDoc raro = new TicketDoc(documentoEjemplo().folio(), "13/12/2026", "10:30",
+				null, documentoEjemplo().negocio(),
+				"Zoë 😀 “comillas” — guión…", "5551234567", null,
+				"Ana López", "Recibida", documentoEjemplo().lineas(), "$124.00", "$19.84", 0L,
+				null, null, null, 0);
 
 		String texto = renderizador.texto(raro, TicketCopy.CLIENTE);
 
 		// Emoji (un solo signo), comillas curvas, guion largo y elipsis.
-		assertThat(texto).contains("Zoë ? ?comillas? ? guión?");
+		assertThat(texto).contains("Cliente: Zoë ? ?comillas? ? guión?");
 		assertThat(texto).doesNotContain("😀").doesNotContain("“").doesNotContain("—")
 			.doesNotContain("…");
-		// Lo representable se conserva: ë del cliente, acentos y lema.
-		assertThat(texto).contains("Zoë", "Sintética", "Nosotros lo hacemos por ti");
+		// Lo representable se conserva: lema y nombre del negocio.
+		assertThat(texto).contains("Sintética", "Nosotros lo hacemos por ti");
 	}
 
 	@Test
 	void normalizaNfcParaQueElAcentoSalgaCompuesto() {
-		TicketDoc documento = documentoEjemplo();
 		// "í" descompuesto: i + acento combinado U+0301.
 		String clienteDescompuesto = "Mar" + "i" + "\u0301" + "a";
-		TicketDoc descompuesto = new TicketDoc(documento.folio(), documento.fecha(),
-				documento.hora(), documento.negocio(), clienteDescompuesto,
-				documento.clienteTelefono(), documento.operador(), documento.estado(),
-				documento.lineas(), documento.total(), documento.iva(), null, null, null, null, null, 0);
+		TicketDoc descompuesto = new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30",
+				null, documentoEjemplo().negocio(), clienteDescompuesto, null, null,
+				"Ana López", "Recibida", documentoEjemplo().lineas(), "$124.00", "$19.84", 0L,
+				null, null, null, 0);
 
 		String texto = renderizador.texto(descompuesto, TicketCopy.CLIENTE);
 
@@ -162,15 +220,15 @@ class TicketRendererTest {
 	void lasColumnasGobiernanElAnchoDisponible() {
 		TicketDoc documento = documentoEjemplo();
 
-		// 64 columnas (Font B): la descripción crece de 29 a 45.
+		// 64 columnas (Font B): la descripción crece de29 a45.
 		TicketRenderer ancho = new TicketRenderer(64);
-		String en64 = ancho.lineas(documento, TicketCopy.CLIENTE).get(10).texto();
+		String en64 = ancho.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
 		assertThat(en64).hasSize(64);
 		assertThat(en64.substring(0, 45)).startsWith("Lavado 6.2 kg");
 		assertThat(en64.substring(46, 54)).isEqualTo("  6.2 kg");
 
-		// 48 (Font A): la descripción queda en 29, como manda §11.2.
-		String en48 = renderizador.lineas(documento, TicketCopy.CLIENTE).get(10).texto();
+		//48 (Font A): la descripción queda en29, como manda §11.2.
+		String en48 = renderizador.lineas(documento, TicketCopy.CLIENTE).get(8).texto();
 		assertThat(en48).hasSize(48);
 		assertThat(en48.substring(0, 29)).startsWith("Lavado 6.2 kg");
 
@@ -196,7 +254,7 @@ class TicketRendererTest {
 		}
 	}
 
-	// ------------------------------------------------------------- reimpresión
+	// ------------------------------------------------------------- extras
 
 	@Test
 	void laReimpresionSeMarcaEnLasTresCopias() {
@@ -210,21 +268,62 @@ class TicketRendererTest {
 			.doesNotContain("REIMPRESIÓN");
 	}
 
+	@Test
+	void elDomicilioNoSeMuestraCuandoElCargoEsCero() {
+		TicketDoc sinDomicilio = new TicketDoc(documentoEjemplo().folio(), "13/12/2026",
+				"10:30", null, documentoEjemplo().negocio(), "María Fernández", null, null,
+				"Ana López", "Recibida", documentoEjemplo().lineas(), "$124.00", "$19.84", 0L,
+				null, null, null, 0);
+
+		for (TicketCopy copia : TicketCopy.values()) {
+			assertThat(renderizador.texto(sinDomicilio, copia))
+				.doesNotContain("Servicio a domicilio");
+		}
+	}
+
 	// --------------------------------------------------------------- apoyo
 
 	private static List<String> textosDe(List<TicketRenderer.Linea> lineas) {
 		return lineas.stream().map(TicketRenderer.Linea::texto).toList();
 	}
 
-	/** Documento canónico con los tres planos y datos sintéticos. */
+	/** Documento canónico con los tres planos, domicilio y datos sintéticos. */
 	private static TicketDoc documentoEjemplo() {
-		return new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30",
+		return new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30", "15/12/2026",
 				new TicketDoc.Negocio("Lava Limpia Sintética", "Calle Ejemplo #000",
-						"000 000 0000", "Nosotros lo hacemos por ti"),
-				"María Fernández", "555 123 4567", "Ana López", "Recibida",
+						"0000000000", "Nosotros lo hacemos por ti"),
+				"María Fernández", "5551234567", "Calle Sintética #10", "Ana López",
+				"Recibida",
 				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$124.00")),
-				"$124.00", "$19.84", "Recoger antes del viernes",
-				new TicketDoc.Planchado(3, 1, 0), "Sin manchas", "15/12/2026", null, 0);
+				"$124.00", "$19.84", 8100L, null, new TicketDoc.Planchado(3, 1, 0), null, 0);
+	}
+
+	/** El mismo documento con otra línea de servicio, sin domicilio. */
+	private static TicketDoc documentoConLinea(String descripcion, String cantidad,
+			String subtotal) {
+		TicketDoc base = documentoEjemplo();
+		return new TicketDoc(base.folio(), base.fecha(), base.hora(), base.fechaEntrega(),
+				base.negocio(), base.clienteNombre(), null, null, base.operador(),
+				base.estado(),
+				List.of(new TicketDoc.Linea(descripcion, cantidad, subtotal)), base.total(),
+				base.iva(), 0L, null, null, null, 0);
+	}
+
+	/**
+	 * Documento con secado «por pesar en seco» y domicilio solo-entrega de
+	 *5 km (ADR-056): total12400 +4100 = $165.00, IVA roundHalfUp(16500 × 16,
+	 * 116) = $22.76.
+	 */
+	private static TicketDoc documentoPendiente() {
+		return new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30", "15/12/2026",
+				new TicketDoc.Negocio("Lava Limpia Sintética", "Calle Ejemplo #000",
+						"0000000000", "Nosotros lo hacemos por ti"),
+				"María Fernández", "5551234567", "Calle Sintética #10", "Ana López",
+				"Recibida",
+				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$124.00"),
+						new TicketDoc.Linea("Secado (por pesar en seco)", "Por pesar",
+								"Por pesar")),
+				"$165.00", "$22.76", 4100L, null, new TicketDoc.Planchado(0, 0, 0), null, 0);
 	}
 
 }

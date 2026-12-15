@@ -114,6 +114,13 @@ public enum EstadoOrden {
 				throw new ReglaNegocioException(
 						"La orden no tiene líneas: no puede pasar a LISTA.");
 			}
+			// ADR-056: el secado por pesar en seco espera la báscula antes
+			// de dar la orden por terminada.
+			if (guardas.secadoPendiente()) {
+				throw new ReglaNegocioException(
+						"Hay un secado por pesar en seco: capture los kilos antes de "
+								+ "marcar la orden como lista.");
+			}
 		}
 		if (this == LISTA && destino == ENTREGADA && guardas.saldoCentavos() != 0) {
 			throw new ReglaNegocioException(

@@ -4,27 +4,37 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Formulario de la captura de orden (UX §4): una sola página con el cliente,
- * las líneas ya agregadas como campos ocultos y la línea que se está
- * agregando. Los totales nunca viajan en el formulario: los calcula el
- * servidor con {@code CalculadoraOrden} en cada vista previa y al guardar.
+ * Formulario de la nota (UX §4, ADR-055): cliente, fecha de entrega, el
+ * domicilio adjunto y <strong>las filas de la nota como estado del
+ * formulario</strong> —cada fila viaja con sus campos reales
+ * ({@code lineas[0].servicioId}…)—. No hay línea «en curso»: lo que se
+ * teclea en las celdas es lo que se guarda o lo que se marca inválido, y
+ * los botones agregan filas contra {@code /ordenes/vista-previa}.
  *
- * <p>Las líneas usan índices ({@code lineas[0].servicioId}…); los campos
- * planos describen a la línea que se está agregando o la que se agregará con
- * el guardado.</p>
+ * <p>Los totales nunca viajan en el formulario: los calcula el servidor con
+ * {@code CalculadoraOrden} en cada vista previa y al guardar.</p>
+ *
+ * <p>Los campos numéricos viajan como texto —kilos y pesos— y los convierte
+ * {@link NotaBotones} con {@code shared.web.Captura}; el nombre del campo se
+ * conserva ({@code pesoGramos}, {@code montoCentavos}) por contrato con lo
+ * que ya guardan las pruebas y el dominio.</p>
  */
 public class FormularioOrden {
 
 	private Long clienteId;
-	private List<FormularioLinea> lineas = new ArrayList<>();
+	/** Fecha de entrega en ISO {@code yyyy-MM-dd}; vacío = sin fecha. */
+	private String fechaEntrega;
+	/**
+	 * Domicilio adjunto a la orden en km de ida (ADR-055): el valor que ya
+	 * se agregó; viaja oculto en la nota para que cada repinto lo conserve.
+	 */
+	private String domicilioKm = "";
+	/** Km tecleados en el panel, aún no agregados (ADR-055). */
+	private String km = "";
 
-	private Long servicioId;
-	private Long varianteId;
-	private String peso;
-	private String cantidad;
-	private String monto;
-	private String descripcion;
-	private String cargas;
+	/** Modo de entrega elegido en el panel: COMPLETO / SOLO_ENTREGA (ADR-056). */
+	private String domicilioModo = "";
+	private List<FormularioLinea> lineas = new ArrayList<>();
 
 	public FormularioOrden() {
 	}
@@ -37,68 +47,44 @@ public class FormularioOrden {
 		this.clienteId = clienteId;
 	}
 
+	public String getFechaEntrega() {
+		return this.fechaEntrega;
+	}
+
+	public void setFechaEntrega(String fechaEntrega) {
+		this.fechaEntrega = fechaEntrega;
+	}
+
+	public String getDomicilioKm() {
+		return this.domicilioKm;
+	}
+
+	public void setDomicilioKm(String domicilioKm) {
+		this.domicilioKm = domicilioKm == null ? "" : domicilioKm;
+	}
+
+	public String getKm() {
+		return this.km;
+	}
+
+	public void setKm(String km) {
+		this.km = km == null ? "" : km;
+	}
+
+	public String getDomicilioModo() {
+		return this.domicilioModo;
+	}
+
+	public void setDomicilioModo(String domicilioModo) {
+		this.domicilioModo = domicilioModo == null ? "" : domicilioModo;
+	}
+
 	public List<FormularioLinea> getLineas() {
 		return this.lineas;
 	}
 
 	public void setLineas(List<FormularioLinea> lineas) {
-		this.lineas = lineas;
-	}
-
-	public Long getServicioId() {
-		return this.servicioId;
-	}
-
-	public void setServicioId(Long servicioId) {
-		this.servicioId = servicioId;
-	}
-
-	public Long getVarianteId() {
-		return this.varianteId;
-	}
-
-	public void setVarianteId(Long varianteId) {
-		this.varianteId = varianteId;
-	}
-
-	public String getPeso() {
-		return this.peso;
-	}
-
-	public void setPeso(String peso) {
-		this.peso = peso;
-	}
-
-	public String getCantidad() {
-		return this.cantidad;
-	}
-
-	public void setCantidad(String cantidad) {
-		this.cantidad = cantidad;
-	}
-
-	public String getMonto() {
-		return this.monto;
-	}
-
-	public void setMonto(String monto) {
-		this.monto = monto;
-	}
-
-	public String getDescripcion() {
-		return this.descripcion;
-	}
-
-	public void setDescripcion(String descripcion) {
-		this.descripcion = descripcion;
-	}
-
-	public String getCargas() {
-		return this.cargas;
-	}
-
-	public void setCargas(String cargas) {
-		this.cargas = cargas;
+		this.lineas = lineas == null ? new ArrayList<>() : lineas;
 	}
 
 }

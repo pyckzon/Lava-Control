@@ -18,7 +18,10 @@ import java.util.Objects;
  * exige variante, porque de ahí sale el precio. {@code montoCentavos} es el
  * monto que captura el operador en costura —guardado como
  * {@code orden_item.precio_unitario_centavos}— y vale 0 en los demás tipos.
- * {@code multiplicador} es una propiedad de la línea (spec §7.1): 1 en Fase 1.</p>
+ * {@code multiplicador} es una propiedad de la línea (spec §7.1): 1 en Fase 1.
+ * {@code pendiente} marca el secado «por pesar en seco» (ADR-056): solo el
+ * servicio {@code SECADO} con peso 0 lo admite; con la marca el subtotal es
+ * 0 y la línea espera la báscula.</p>
  */
 public record LineaOrden(
 		Servicio servicio,
@@ -26,12 +29,19 @@ public record LineaOrden(
 		int cantidad,
 		Peso peso,
 		long montoCentavos,
-		int multiplicador) {
+		int multiplicador,
+		boolean pendiente) {
 
-	/** Línea con el multiplicador de Fase 1, que es 1. */
+	/** Línea con el multiplicador de Fase 1, sin pendiente. */
+	public LineaOrden(Servicio servicio, VarianteServicio variante, int cantidad, Peso peso,
+			long montoCentavos, int multiplicador) {
+		this(servicio, variante, cantidad, peso, montoCentavos, multiplicador, false);
+	}
+
+	/** Línea con el multiplicador de Fase 1 y su marca de pendiente. */
 	public LineaOrden(Servicio servicio, VarianteServicio variante, int cantidad, Peso peso,
 			long montoCentavos) {
-		this(servicio, variante, cantidad, peso, montoCentavos, 1);
+		this(servicio, variante, cantidad, peso, montoCentavos, 1, false);
 	}
 
 	public LineaOrden {

@@ -109,7 +109,7 @@ class SetupMockMvcTest {
 		// Límite: el administrador pide 8 (ADR-054); con 7 no se escribe nada,
 		// ni el usuario ni el negocio.
 		mockMvc.perform(post("/setup").with(csrf()).param("nombreNegocio", "Lava Limpia")
-			.param("direccion", "Calle 1 #2").param("telefono", "555 010 2030")
+			.param("direccion", "Calle 1 #2").param("telefono", "5550102030")
 			.param("lema", "").param("username", "duenio").param("password", "clave8a")
 			.param("confirmacion", "clave8a").param("nombre", "Dueño"))
 			.andExpect(status().isOk())
@@ -144,7 +144,7 @@ class SetupMockMvcTest {
 	@Order(4)
 	void postSetupSinCsrfResponde403SinEscribirNada() throws Exception {
 		mockMvc.perform(post("/setup").param("nombreNegocio", "Lava Limpia")
-			.param("direccion", "Calle 1 #2").param("telefono", "555 010 2030")
+			.param("direccion", "Calle 1 #2").param("telefono", "5550102030")
 			.param("lema", "").param("username", "duenio").param("password", CLAVE)
 			.param("confirmacion", CLAVE).param("nombre", "Dueño"))
 			.andExpect(status().isForbidden());
@@ -164,7 +164,7 @@ class SetupMockMvcTest {
 			barrera.await(10, TimeUnit.SECONDS);
 			return mockMvc.perform(post("/setup").with(csrf())
 				.param("nombreNegocio", "Lava Limpia").param("direccion", "Calle 1 #2")
-				.param("telefono", "555 010 2030").param("lema", "Tu ropa impecable")
+				.param("telefono", "5550102030").param("lema", "Tu ropa impecable")
 				.param("username", "duenio").param("password", CLAVE)
 				.param("confirmacion", CLAVE).param("nombre", "Dueño")).andReturn();
 		};
@@ -194,7 +194,7 @@ class SetupMockMvcTest {
 		assertThat(repositorio.contarTodos()).isOne();
 		assertThat(negocios.actual()).hasValueSatisfying(d -> {
 			assertThat(d.nombre()).isEqualTo("Lava Limpia");
-			assertThat(d.telefono()).isEqualTo("555 010 2030");
+			assertThat(d.telefono()).isEqualTo("5550102030");
 			assertThat(d.lema()).isEqualTo("Tu ropa impecable");
 		});
 		assertThat(auditoria.contar("USUARIO", "SETUP_ADMIN", null, null, null)).isOne();
@@ -212,12 +212,32 @@ class SetupMockMvcTest {
 	@Order(7)
 	void postSetupConUsuariosResponde404() throws Exception {
 		mockMvc.perform(post("/setup").with(csrf()).param("nombreNegocio", "Otro")
-			.param("direccion", "Calle 9 #9").param("telefono", "555 010 2030")
+			.param("direccion", "Calle 9 #9").param("telefono", "5550102030")
 			.param("lema", "").param("username", "otro.duenio").param("password", CLAVE)
 			.param("confirmacion", CLAVE).param("nombre", "Otro"))
 			.andExpect(status().isNotFound());
 
 		assertThat(repositorio.contarTodos()).isOne();
+	}
+
+	@Test
+	@Order(0)
+	void postSetupConTelefonoDeOnceODConEspaciosNoEscribeNada() throws Exception {
+		// ADR-058: el teléfono del negocio es exactamente 10 dígitos; ni 11
+		// ni con espacios, y en ninguno de los dos casos se escribe nada.
+		// Corre antes de cualquier setup válido, cuando aún no hay usuarios.
+		for (String invalido : new String[] { "55512345678", "555 010 2030" }) {
+			mockMvc.perform(post("/setup").with(csrf()).param("nombreNegocio", "Lava Limpia")
+				.param("direccion", "Calle 1 #2").param("telefono", invalido)
+				.param("lema", "").param("username", "duenio").param("password", CLAVE)
+				.param("confirmacion", CLAVE).param("nombre", "Dueño"))
+				.andExpect(status().isOk())
+				.andExpect(view().name("setup"))
+				.andExpect(model().attribute("errores", hasKey("telefono")));
+		}
+
+		assertThat(repositorio.contarTodos()).isZero();
+		assertThat(negocios.actual()).isEmpty();
 	}
 
 }

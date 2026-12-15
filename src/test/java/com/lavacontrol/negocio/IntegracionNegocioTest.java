@@ -66,7 +66,7 @@ class IntegracionNegocioTest {
 	void migracionesAplicanSinFilaInicialDeNegocio() {
 		assertThat(jdbc.sql("SELECT version FROM flyway_schema_history "
 				+ "WHERE success = 1 ORDER BY installed_rank").query(String.class).list())
-			.containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+			.containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 		assertThat(contarFilas()).isZero();
 	}
 
@@ -75,7 +75,7 @@ class IntegracionNegocioTest {
 	void configurarConBloqueInvalidoNoEscribeNiUsuarioNiNegocio() {
 		// Bloque de credenciales inválido (contraseña de 6 caracteres).
 		assertThatThrownBy(() -> configuracion.configurar(
-				new DatosNegocio("Lava Limpia", "Calle 1 #2", "555 010 2030", ""),
+				new DatosNegocio("Lava Limpia", "Calle 1 #2", "5550102030", ""),
 				"duenio", "corta", "corta", "Dueño"))
 			.isInstanceOf(ValidacionException.class);
 
@@ -94,7 +94,7 @@ class IntegracionNegocioTest {
 	@Order(3)
 	void configurarValidoDejaUnAdministradorYLaFilaDeNegocio() {
 		long adminId = configuracion.configurar(
-				new DatosNegocio("Lava Limpia", "Calle 1 #2", "555 010 2030",
+				new DatosNegocio("Lava Limpia", "Calle 1 #2", "5550102030",
 						"Tu ropa impecable"),
 				"duenio", CLAVE, CLAVE, "Dueño");
 
@@ -102,13 +102,13 @@ class IntegracionNegocioTest {
 		assertThat(usuarios.porId(adminId))
 			.hasValueSatisfying(u -> assertThat(u.rol().name()).isEqualTo("ADMINISTRADOR"));
 		assertThat(repositorio.actual()).contains(new DatosNegocio("Lava Limpia",
-				"Calle 1 #2", "555 010 2030", "Tu ropa impecable"));
+				"Calle 1 #2", "5550102030", "Tu ropa impecable"));
 		assertThat(contarFilas()).isOne();
 		assertThat(auditoria.contar("USUARIO", "SETUP_ADMIN", null, null, null)).isOne();
 
 		// Ya configurado: cualquier otro intento responde 404, no 409.
 		assertThatThrownBy(() -> configuracion.configurar(
-				new DatosNegocio("Otro", "Calle 9 #9", "555 010 2030", ""),
+				new DatosNegocio("Otro", "Calle 9 #9", "5550102030", ""),
 				"otro.duenio", CLAVE, CLAVE, "Otro"))
 			.isInstanceOf(NoEncontradoException.class);
 		assertThat(usuarios.contarTodos()).isOne();
@@ -118,11 +118,11 @@ class IntegracionNegocioTest {
 	@Order(4)
 	void guardarReemplazaLaUnicaFilaSinDuplicarla() {
 		repositorio.guardar(
-				new DatosNegocio("Lava Nueva", "Calle 2 #3", "555 010 9999", ""), AHORA);
+				new DatosNegocio("Lava Nueva", "Calle 2 #3", "5550109999", ""), AHORA);
 
 		assertThat(contarFilas()).isOne();
 		assertThat(repositorio.actual()).contains(
-				new DatosNegocio("Lava Nueva", "Calle 2 #3", "555 010 9999", ""));
+				new DatosNegocio("Lava Nueva", "Calle 2 #3", "5550109999", ""));
 		assertThat(jdbc.sql("SELECT actualizado_at FROM negocio WHERE id = 1")
 			.query(Long.class).single()).isEqualTo(AHORA.toEpochMilli());
 	}

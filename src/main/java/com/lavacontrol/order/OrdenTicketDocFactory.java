@@ -84,15 +84,14 @@ public class OrdenTicketDocFactory implements TicketDocuments {
 
 		return new TicketDoc(orden.folio(), FECHA.format(orden.creadoAt().atZone(zona)),
 				HORA.format(orden.creadoAt().atZone(zona)),
-				new TicketDoc.Negocio(datos.nombre(), datos.direccion(), datos.telefono(),
-						datos.lema()),
-				cliente.nombre(), cliente.telefono(), operador.nombre(),
-				orden.estado().etiqueta(), lineasDe(orden),
-				FORMATO.pesos(orden.total().centavos()), FORMATO.pesos(orden.iva().centavos()),
-				orden.notas(), planchadoDe(orden), observacionesDe(orden),
 				orden.fechaEntregaEstimada() == null ? null
 						: FECHA.format(orden.fechaEntregaEstimada()),
-				null, 0);
+				new TicketDoc.Negocio(datos.nombre(), datos.direccion(), datos.telefono(),
+						datos.lema()),
+				cliente.nombre(), cliente.telefono(), cliente.direccion(), operador.nombre(),
+				orden.estado().etiqueta(), lineasDe(orden),
+				FORMATO.pesos(orden.total().centavos()), FORMATO.pesos(orden.iva().centavos()),
+				orden.domicilio().centavos(), orden.notas(), planchadoDe(orden), null, 0);
 	}
 
 	/**
@@ -107,19 +106,23 @@ public class OrdenTicketDocFactory implements TicketDocuments {
 	/**
 	 * Las líneas con su cantidad de ticket: kg del peso facturable si la
 	 * línea pesa —lo que se cobró, igual que en el detalle— y si no
-	 * {@code × N}. El subtotal ya viene formateado; {@code CANASTA} no lo
-	 * imprimirá (spec §11.1).
+	 * {@code × N}; el secado «por pesar en seco» muestra «Por pesar» en
+	 * cantidad e importe (ADR-056). El subtotal ya viene formateado;
+	 * {@code CANASTA} no lo imprimirá (spec §11.1).
 	 */
 	private static List<TicketDoc.Linea> lineasDe(Orden orden) {
 		List<TicketDoc.Linea> lineas = new ArrayList<>(orden.items().size());
 		for (OrdenItem item : orden.items()) {
 			lineas.add(new TicketDoc.Linea(item.descripcion(), cantidadDe(item),
-					FORMATO.pesos(item.subtotal().centavos())));
+					porPesar(item) ? "Por pesar" : FORMATO.pesos(item.subtotal().centavos())));
 		}
 		return lineas;
 	}
 
 	private static String cantidadDe(OrdenItem item) {
+		if (porPesar(item)) {
+			return "Por pesar";
+		}
 		if (item.pesoFacturable().gramos() > 0) {
 			return FORMATO.kilogramos(item.pesoFacturable().gramos());
 		}
@@ -127,6 +130,16 @@ public class OrdenTicketDocFactory implements TicketDocuments {
 			return "× " + item.cantidad();
 		}
 		return null;
+	}
+
+	/**
+	 * Secado «por pesar en seco» (ADR-056): es la <strong>única</strong>
+	 * línea que puede persistir con peso 0 y subtotal 0 —el resto de los
+	 * tipos los rechaza la calculadora—, así que ese par identifica la línea
+	 * pendiente de la báscula.
+	 */
+	private static boolean porPesar(OrdenItem item) {
+		return item.peso().esCero() && item.subtotal().centavos() == 0;
 	}
 
 	/**
@@ -176,22 +189,6 @@ public class OrdenTicketDocFactory implements TicketDocuments {
 			.map(variante -> variante.nombre())
 			.findFirst()
 			.orElse("");
-	}
-
-	/** Observaciones de lavado agregadas para {@code CANASTA} (spec §11.1). */
-	private static String observacionesDe(Orden orden) {
-		StringBuilder texto = new StringBuilder();
-		for (OrdenItem item : orden.items()) {
-			String observaciones = item.observaciones();
-			if (observaciones == null || observaciones.isBlank()) {
-				continue;
-			}
-			if (texto.length() > 0) {
-				texto.append("; ");
-			}
-			texto.append(observaciones.trim());
-		}
-		return texto.isEmpty() ? null : texto.toString();
 	}
 
 }

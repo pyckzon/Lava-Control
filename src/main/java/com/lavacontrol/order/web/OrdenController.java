@@ -3,15 +3,15 @@ package com.lavacontrol.order.web;
 import com.lavacontrol.catalogo.CatalogoService;
 import com.lavacontrol.catalogo.Servicio;
 import com.lavacontrol.catalogo.TipoCalculo;
-import com.lavacontrol.catalogo.VarianteServicio;
 import com.lavacontrol.clientes.Cliente;
 import com.lavacontrol.clientes.ClienteService;
+import com.lavacontrol.clientes.TelefonoDuplicadoException;
 import com.lavacontrol.identity.Rol;
 import com.lavacontrol.identity.Usuario;
 import com.lavacontrol.identity.UsuarioRepository;
+import com.lavacontrol.order.CalculadoraDomicilio;
 import com.lavacontrol.order.EstadoOrden;
-import com.lavacontrol.order.LineaCalculada;
-import com.lavacontrol.order.LineaSolicitada;
+import com.lavacontrol.order.ModoDomicilio;
 import com.lavacontrol.order.Orden;
 import com.lavacontrol.order.OrdenCalculada;
 import com.lavacontrol.order.OrdenEnLista;
@@ -19,8 +19,9 @@ import com.lavacontrol.order.OrdenItem;
 import com.lavacontrol.order.OrdenService;
 import com.lavacontrol.shared.Dinero;
 import com.lavacontrol.shared.NoEncontradoException;
-import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
+import com.lavacontrol.shared.Telefono;
+import com.lavacontrol.shared.ValidacionException;
 import com.lavacontrol.shared.web.Captura;
 import com.lavacontrol.shared.web.Formato;
 import com.lavacontrol.ticket.ColaImpresion;
@@ -39,33 +40,41 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
-import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
- * Pantallas de órdenes (spec §14): captura en una sola página con cliente y
- * líneas en línea (ADR-047), búsqueda con filtros y detalle con las
- * acciones de estado de §9. Operador y administrador; Soporte queda fuera por
- * la matriz de {@code SecurityConfig} y el servicio vuelve a comprobarlo.
+ * Pantallas de órdenes (spec §14, ADR-055): la captura y la edición son una
+ * <strong>nota por botones</strong> —los botones se derivan del catálogo
+ * {@code vendible()} sin recompilar— y la nota resultante es estado del
+ * formulario: cada fila viaja como campos de su propia fila y agregar,
+ * quitar o editar la repinta con HTMX contra
+ * {@code POST /ordenes/vista-previa}, siempre con el total recalculado por
+ * el servidor. El domicilio se adelanta con su panel de km (ADR-055).
  *
- * <p>Nada de JS propio: las líneas se agregan con HTMX contra
- * {@code /ordenes/nueva/lineas} y el total siempre lo recalcula el servidor
- * con {@code CalculadoraOrden}; un total del navegador no viaja ni se acepta.
- * El guardado responde 422 con la nota repintada (patrón de
- * {@code CatalogoController}), y los errores de permiso o de regla que no se
- * capturan aquí los traduce {@code ErroresWeb} a 403/422.</p>
+ * <p>Nada de JS propio: el repinto restaura foco y cursor desde
+ * {@code lava.js}; los errores de celda se pintan junto a su campo y bloquean
+ * el guardado con 422 conservando lo capturado; los de regla los traduce
+ * {@code ErroresWeb} a 403/422.</p>
  */
 @Controller
 @RequestMapping("/ordenes")
 public class OrdenController {
 
-	/** Textos de las líneas capturadas; el formato de pantalla vive aquí. */
+	/** Sin ninguna fila con importe: el guardado se bloquea con este texto. */
+	private static final String SIN_SERVICIOS =
+			"Agregue al menos un servicio con los botones de arriba.";
+
 	private static final Formato FORMATO = new Formato();
 
 	private final OrdenService ordenes;
@@ -85,10 +94,11 @@ public class OrdenController {
 
 	// ----------------------------------------------------------- pantallas
 
-	/** Captura: una sola página con cliente, líneas y total (UX §4). */
+	/** Captura: nota vacía, botones del catálogo, cliente y total (UX §4). */
 	@GetMapping("/nueva")
 	public String nueva(Model modelo) {
-		pintarCaptura(modelo, new FormularioOrden(), Map.of(), null);
+		NotaBotones.Nota nota = nota().dePosteado(List.of());
+		pintar(modelo, new FormularioOrden(), nota, Map.of(), "", true, null, false);
 		return "ordenes/nueva";
 	}
 
@@ -121,7 +131,7 @@ public class OrdenController {
 		return "ordenes/lista";
 	}
 
-	/** Detalle con el snapshot de líneas, el total y las acciones de §9. */
+	/** Detalle con el snapshot de líneas, el total, tickets y acciones de §9. */
 	@GetMapping("/{folio}")
 	public String detalle(@PathVariable String folio,
 			@RequestParam(name = "aviso", required = false) String aviso,
@@ -136,142 +146,332 @@ public class OrdenController {
 				&& (((orden.estado() == EstadoOrden.RECIBIDA
 						|| orden.estado() == EstadoOrden.EN_PROCESO) && !pendiente)
 						|| (orden.estado() == EstadoOrden.LISTA && esAdmin));
+		List<TrabajoImpresion> trabajos = tickets.trabajosDe(orden.id());
 		modelo.addAttribute("orden", orden);
 		modelo.addAttribute("cliente", clienteDe(orden.clienteId()));
 		modelo.addAttribute("costuraPendiente", pendiente);
 		modelo.addAttribute("hayAccion", hayAccion);
-		modelo.addAttribute("tickets", vistasDeTickets(orden.id()));
+		modelo.addAttribute("tickets", vistasDeTickets(trabajos));
+		// Aviso de reimpresión (ADR-056): la orden cambió —edición o
+		// estado— después de la última impresión.
+		modelo.addAttribute("ticketsDesactualizados",
+				cambioDespuesDeImpresion(orden, trabajos));
+		modelo.addAttribute("lineasPorPesar", lineasPorPesar(orden));
 		modelo.addAttribute("aviso", aviso == null ? null : mensajeDe(aviso, orden.folio()));
 		return "ordenes/detalle";
+	}
+
+	/**
+	 * ¿La última impresión quedó por debajo del último cambio de la orden?
+	 * Cualquier edición o transición posterior a la impresión deja el papel
+	 * desactualizado —CONTROL hasta imprime el estado— y manda a reimprimir
+	 * (ADR-056). Sin trabajos impresos no hay nada que avisar.
+	 */
+	private static boolean cambioDespuesDeImpresion(Orden orden,
+			List<TrabajoImpresion> trabajos) {
+		long ultimaImpresion = trabajos.stream()
+			.map(TrabajoImpresion::impresoAt)
+			.filter(Objects::nonNull)
+			.mapToLong(Instant::toEpochMilli)
+			.max()
+			.orElse(-1L);
+		return ultimaImpresion >= 0
+				&& orden.actualizadoAt().toEpochMilli() > ultimaImpresion;
+	}
+
+	/**
+	 * Números de línea con secado «por pesar en seco» (ADR-056): el detalle
+	 * los muestra como «Por pesar» en vez de un kilaje o importe engañoso.
+	 */
+	private Set<Integer> lineasPorPesar(Orden orden) {
+		Set<Long> idsSecado = new HashSet<>();
+		for (Servicio servicio : catalogo.todos()) {
+			if ("SECADO".equals(servicio.codigo())) {
+				idsSecado.add(servicio.id());
+			}
+		}
+		Set<Integer> pendientes = new HashSet<>();
+		for (OrdenItem item : orden.items()) {
+			if (idsSecado.contains(item.servicioId()) && item.peso().esCero()) {
+				pendientes.add(item.linea());
+			}
+		}
+		return pendientes;
+	}
+
+	// ------------------------------------------------------- botones (§14)
+
+	/**
+	 * Nivel 2 o 3 de los botones (HTMX): con {@code grupo} muestra sus
+	 * servicios; con {@code servicio}, la gramática que le corresponde —panel
+	 * de kilos, panel de concepto y costo, o nivel 3 de variantes—. Sin
+	 * parámetros devuelve vacío: el nivel 1 ya está en la página.
+	 */
+	@GetMapping("/botones")
+	public String botones(@RequestParam(name = "grupo", required = false) String grupo,
+			@RequestParam(name = "servicio", required = false) Long servicioId, Model modelo) {
+		MenuBotones menu = menu();
+		if (servicioId != null) {
+			MenuBotones.ServicioMenu servicio = menu.servicio(servicioId);
+			modelo.addAttribute("servicioMenu", servicio);
+			modelo.addAttribute("errorMenu",
+					servicio == null ? "El servicio no está disponible para vender." : null);
+			return "fragments/orden :: nivelServicio";
+		}
+		modelo.addAttribute("servicios", grupo == null ? List.of() : menu.servicios(grupo));
+		return "fragments/orden :: nivelGrupo";
+	}
+
+	/** Vista previa del costo de domicilion para los km tecleados (ADR-055). */
+	@GetMapping("/domicilio")
+	public String costoDomicilio(@ModelAttribute("form") FormularioOrden form, Model modelo) {
+		modelo.addAttribute("costoDomicilio", textoCosto(form));
+		return "fragments/orden :: costoDomicilio";
+	}
+
+	/** El panel de domicilio cargado por el botón inferior (ADR-055). */
+	@GetMapping("/domicilio/panel")
+	public String panelDomicilio(@ModelAttribute("form") FormularioOrden form, Model modelo) {
+		atributosDePanel(modelo, form, null, false);
+		modelo.addAttribute("oob", false);
+		return "fragments/orden :: domicilio";
+	}
+
+	/**
+	 * Completa los datos del cliente <strong>desde el panel de domicilio</strong>
+	 * (ADR-058): dirección no vacía y teléfono exactamente de10 dígitos,
+	 * persistidos con {@link ClienteService#editar} —misma auditoría
+	 * {@code CLIENTE_EDITADO}— <strong>antes</strong> de calcular el costo.
+	 * Los km y el modo tecleados no se pierden: el panel vuelve con el cargo
+	 * y la tarjeta de la orden se repinta por OOB.
+	 */
+	@PostMapping("/domicilio/cliente")
+	public String guardarDatosCliente(@ModelAttribute("form") FormularioOrden form,
+			@RequestParam(name = "direccion", required = false) String direccion,
+			@RequestParam(name = "telefono", required = false) String telefono,
+			@RequestParam(name = "confirmar", required = false) String confirmar,
+			Authentication autenticacion, Model modelo) {
+		Map<String, String> errores = new LinkedHashMap<>();
+		Cliente cliente = clienteDe(form.getClienteId());
+		List<Cliente> coincidencias = List.of();
+		boolean guardado = false;
+		if (cliente == null) {
+			errores.put("clienteId", "Elija un cliente antes de completar sus datos.");
+		}
+		else {
+			// Validación de la entrega aquí mismo; el servicio revalida todo
+			// y persiste con su auditoría (ADR-058).
+			if (recortar(direccion).isEmpty()) {
+				errores.put("direccion", "Escriba el domicilio del cliente para enviar a domicilio.");
+			}
+			if (!Telefono.exactosDiez(telefono)) {
+				errores.put("telefono", Telefono.MENSAJE);
+			}
+			if (errores.isEmpty()) {
+				try {
+					clientes.editar(cliente.id(), cliente.nombre(), telefono, direccion,
+							cliente.notas(), "true".equals(confirmar), actor(autenticacion));
+					guardado = true;
+				}
+				catch (ValidacionException e) {
+					errores.putAll(e.errores());
+				}
+				catch (TelefonoDuplicadoException e) {
+					// Teléfono de otro cliente activo: no bloquea, pide
+					// confirmación explícita como en /clientes (ADR-047);
+					// el reenvío con confirmar=true guarda los datos.
+					coincidencias = e.coincidencias();
+				}
+			}
+		}
+		atributosDePanel(modelo, form, null, true);
+		// Con error o confirmación pendiente manda lo tecleado; al guardar,
+		// los datos ya persistidos del cliente.
+		if (!errores.isEmpty() || !coincidencias.isEmpty()) {
+			modelo.addAttribute("datoClienteDireccion", recortar(direccion));
+			modelo.addAttribute("datoClienteTelefono", recortar(telefono));
+		}
+		modelo.addAttribute("erroresDatosCliente", errores);
+		modelo.addAttribute("coincidenciasDatosCliente", coincidencias);
+		modelo.addAttribute("datosClientePorConfirmar", !coincidencias.isEmpty());
+		// La tarjeta OOB solo se repinta cuando los datos quedaron guardados
+		// (se relee de la base, ADR-058); con error o sin confirmar no cambia.
+		modelo.addAttribute("clienteGuardado",
+				guardado ? clienteDe(cliente.id()) : null);
+		modelo.addAttribute("oob", false);
+		return "fragments/orden :: datosClienteDomicilio";
 	}
 
 	// ------------------------------------------------------------ escrituras
 
 	/**
-	 * Guarda la orden con el actor autenticado. Cualquier regla incumplida
-	 * responde 422 con la nota repintada y <strong>no</strong> se crea nada
-	 * (spec §16.3); el total lo vuelve a calcular el servidor.
+	 * Guarda la orden con el actor autenticado. Cualquier celda inválida o
+	 * regla incumplida responde 422 con la nota repintada y <strong>no</strong>
+	 * se crea nada (spec §16.3); el total lo vuelve a calcular el servidor.
 	 */
 	@PostMapping("/nueva")
 	public String guardar(@ModelAttribute("form") FormularioOrden form,
 			Authentication autenticacion, Model modelo, HttpServletResponse respuesta) {
-		try {
-			if (form.getClienteId() == null) {
-				throw new ReglaNegocioException(
-						"Seleccione un cliente antes de guardar la orden.");
+		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
+		Map<String, String> errores = new LinkedHashMap<>(nota.errores());
+		LocalDate fechaEntrega = fechaDe(form.getFechaEntrega(), errores);
+		if (form.getClienteId() == null) {
+			errores.put("clienteId", "Seleccione un cliente antes de guardar la orden.");
+		}
+		if (errores.isEmpty() && nota.lineas().isEmpty()) {
+			errores.put("lineas", SIN_SERVICIOS);
+		}
+		String errorDomicilio = null;
+		if (errores.isEmpty()) {
+			Long domicilioMetros;
+			try {
+				domicilioMetros = metrosDe(form.getDomicilioKm());
 			}
-			String folio = ordenes.crear(form.getClienteId(), lineasDelFormulario(form), null,
-					null, actor(autenticacion));
-			return "redirect:/ordenes/" + folio + "?aviso=guardada";
+			catch (ReglaNegocioException ex) {
+				domicilioMetros = null;
+				errorDomicilio = ex.getMessage();
+			}
+			if (errorDomicilio == null) {
+				try {
+					String folio = ordenes.crear(form.getClienteId(), nota.lineas(),
+							fechaEntrega, null, domicilioMetros,
+							modoDe(form.getDomicilioModo()), actor(autenticacion));
+					return "redirect:/ordenes/" + folio + "?aviso=guardada";
+				}
+				catch (ReglaNegocioException e) {
+					errores.put(claveDe(e), e.getMessage());
+				}
+			}
 		}
-		catch (ReglaNegocioException e) {
-			respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
-			String clave = form.getClienteId() == null ? "clienteId" : "lineas";
-			pintarCaptura(modelo, form, Map.of(clave, e.getMessage()), null);
-			return "ordenes/nueva";
-		}
+		respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
+		pintar(modelo, form, nota, errores, form.getFechaEntrega(), true, errorDomicilio, false);
+		return "ordenes/nueva";
 	}
 
 	/**
-	 * Edición de líneas (spec §14): solo mientras la orden esté en
-	 * {@code RECIBIDA}. En cualquier otro estado el GET manda al detalle con
-	 * el aviso y el POST lo rechaza el dominio con 422. Las líneas se
-	 * precargan desde el snapshot persistido y se reutiliza la misma zona de
-	 * la captura, con sus ocultos {@code lineas[i].*}.
+	 * Edición de la nota (spec §14, ADR-056): solo mientras la orden esté en
+	 * {@code RECIBIDA} o {@code EN_PROCESO}. En cualquier otro estado el GET
+	 * manda al detalle con el aviso y el POST lo rechaza el dominio con 422.
+	 * Las filas se precargan desde el snapshot persistido y el resto (botones,
+	 * domicilio) es igual que en la captura.
 	 */
 	@GetMapping("/{folio}/editar")
 	public String editar(@PathVariable String folio, Authentication autenticacion,
 			Model modelo) {
 		Usuario actor = actor(autenticacion);
 		Orden orden = ordenes.porFolio(folio, actor);
-		if (orden.estado() != EstadoOrden.RECIBIDA) {
+		if (orden.estado() != EstadoOrden.RECIBIDA
+				&& orden.estado() != EstadoOrden.EN_PROCESO) {
 			return "redirect:/ordenes/" + orden.folio() + "?aviso=noEditable";
 		}
-		FormularioOrden form = aFormulario(orden);
-		pintarZona(modelo, form, null, null);
+		FormularioOrden form = formularioDe(orden);
+		NotaBotones.Nota nota = nota().deItems(orden.items());
+		pintar(modelo, form, nota, Map.of(), fechaDe(orden), false, null, false);
 		modelo.addAttribute("folio", orden.folio());
-		modelo.addAttribute("errores", Map.of());
 		return "ordenes/editar";
 	}
 
 	/**
-	 * Guarda la edición: mismas reglas que el alta —el total siempre lo
-	 * recalcula el servidor— y 422 con la nota repintada si algo no cumple
+	 * Guarda la edición: mismas reglas que la nota del alta —el total siempre
+	 * lo recalcula el servidor— y 422 con la nota repintada si algo no cumple
 	 * (por ejemplo, la orden ya no está en RECIBIDA).
 	 */
 	@PostMapping("/{folio}/editar")
 	public String guardarEdicion(@PathVariable String folio,
 			@ModelAttribute("form") FormularioOrden form, Authentication autenticacion,
 			Model modelo, HttpServletResponse respuesta) {
-		try {
-			Orden editada = ordenes.editar(folio, lineasDelFormulario(form),
-					actor(autenticacion));
-			return "redirect:/ordenes/" + editada.folio() + "?aviso=editada";
+		Usuario actor = actor(autenticacion);
+		Orden orden = ordenes.porFolio(folio, actor);
+		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
+		Map<String, String> errores = new LinkedHashMap<>(nota.errores());
+		if (errores.isEmpty() && nota.lineas().isEmpty()) {
+			errores.put("lineas", SIN_SERVICIOS);
 		}
-		catch (ReglaNegocioException e) {
-			respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
-			pintarZona(modelo, form, null, null);
-			modelo.addAttribute("folio", folio);
-			modelo.addAttribute("errores", Map.of("lineas", e.getMessage()));
-			return "ordenes/editar";
-		}
-	}
-
-	/**
-	 * Quita una línea de la zona y la repinta con el total recalculado
-	 * (HTMX): mismo flujo que el alta, sin guardar todavía. Es estado sin
-	 * servidor: funciona igual en la captura y en la edición.
-	 */
-	@PostMapping("/quitar-linea")
-	public String quitarLinea(@RequestParam(name = "quitar", required = false) Integer indice,
-			@ModelAttribute("form") FormularioOrden form, Model modelo) {
-		try {
-			if (indice == null || indice < 0 || indice >= form.getLineas().size()) {
-				throw new ReglaNegocioException("La línea a quitar no existe.");
+		String errorDomicilio = null;
+		if (errores.isEmpty()) {
+			Long domicilioMetros;
+			try {
+				domicilioMetros = metrosDe(form.getDomicilioKm());
 			}
-			form.getLineas().remove(indice.intValue());
-			pintarZona(modelo, form, null, null);
+			catch (ReglaNegocioException ex) {
+				domicilioMetros = null;
+				errorDomicilio = ex.getMessage();
+			}
+			if (errorDomicilio == null) {
+				try {
+					Orden editada = ordenes.editar(folio, nota.lineas(), domicilioMetros,
+							modoDe(form.getDomicilioModo()), actor);
+					return "redirect:/ordenes/" + editada.folio() + "?aviso=editada";
+				}
+				catch (ReglaNegocioException e) {
+					errores.put(claveDe(e), e.getMessage());
+				}
+			}
 		}
-		catch (ReglaNegocioException | NoEncontradoException e) {
-			pintarZona(modelo, form, e.getMessage(), null);
-		}
-		return "fragments/orden :: zonaLineas";
+		respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
+		pintar(modelo, form, nota, errores, fechaEntregaDe(folio, actor), false, errorDomicilio,
+				false);
+		modelo.addAttribute("folio", folio);
+		return "ordenes/editar";
 	}
 
 	/**
-	 * Agrega una línea a la nota sin guardar la orden (HTMX): valida con la
-	 * misma resolución que el guardado y devuelve la zona completa —filas,
-	 * alta y resumen— para reemplazarla. Los fallos se muestran en la propia
-	 * zona con 200, porque HTMX solo intercambia respuestas 2xx: ahí entran
-	 * las reglas de negocio y también un servicio que ya no existe.
+	 * Repinto de la nota por HTMX: aplica la acción que traiga —agregar fila
+	 * (botones), quitar fila, agregar/actualizar/quitar domicilio— y devuelve
+	 * la nota recalculada; si hubo acción de domicilio, el panel llega como
+	 * OOB para actualizarse sin tocar el resto de la página. Los errores de
+	 * celda van junto a su campo y no bloquean el intercambio (200), porque
+	 * HTMX solo cambia respuestas 2xx.
+	 *
+	 * @param folio presente solo desde la edición: la siguiente URL de repinto
 	 */
-	@PostMapping("/nueva/lineas")
-	public String agregarLinea(@ModelAttribute("form") FormularioOrden form, Model modelo) {
-		try {
-			LineaSolicitada nueva = nuevaLinea(form);
-			List<LineaSolicitada> completas = new ArrayList<>(aLineas(form));
-			completas.add(nueva);
-			// Una sola carga y cálculo: esta vista previa también valida, y su
-			// resultado se repinta tal cual, sin calcular dos veces.
-			OrdenCalculada calculada = ordenes.previsualizar(completas);
-			form.getLineas().add(aFila(nueva));
-			limpiarLineaNueva(form);
-			pintarZona(modelo, form, null, calculada);
-		}
-		catch (ReglaNegocioException | NoEncontradoException e) {
-			pintarZona(modelo, form, e.getMessage(), null);
-		}
-		return "fragments/orden :: zonaLineas";
-	}
+	@PostMapping("/vista-previa")
+	public String vistaPrevia(@ModelAttribute("form") FormularioOrden form,
+			@RequestParam(name = "folio", required = false) String folio,
+			@RequestParam(name = "agregar", required = false) String agregar,
+			@RequestParam(name = "variante", required = false) String variante,
+			@RequestParam(name = "peso", required = false) String peso,
+			@RequestParam(name = "cargas", required = false) String cargas,
+			@RequestParam(name = "cantidad", required = false) String cantidad,
+			@RequestParam(name = "concepto", required = false) String concepto,
+			@RequestParam(name = "costo", required = false) String costo,
+			@RequestParam(name = "pendiente", required = false) String pendiente,
+			@RequestParam(name = "quitar", required = false) Integer quitar,
+			@RequestParam(name = "domicilio", required = false) String accionDomicilio,
+			Authentication autenticacion, Model modelo) {
+		boolean edicion = folio != null && !folio.isBlank();
+		String fecha = edicion
+				? fechaDe(ordenes.porFolio(folio, actor(autenticacion)))
+				: form.getFechaEntrega();
+		Map<String, String> acciones = new LinkedHashMap<>();
+		boolean repintarPanel = false;
+		String errorDomicilio = null;
 
-	/** Campos de la línea según el tipo de servicio (HTMX). */
-	@GetMapping("/nueva/campos")
-	public String campos(@RequestParam(name = "servicioId", required = false) Long servicioId,
-			Model modelo) {
-		modelo.addAttribute("servicio",
-				servicioId == null ? null : catalogo.porId(servicioId).orElse(null));
-		modelo.addAttribute("form", new FormularioOrden());
-		return "fragments/orden :: camposLinea";
+		if (accionDomicilio != null) {
+			repintarPanel = true;
+			try {
+				aplicarDomicilio(form, accionDomicilio);
+			}
+			catch (ReglaNegocioException ex) {
+				errorDomicilio = ex.getMessage();
+			}
+		}
+		if (quitar != null) {
+			quitarFila(form, quitar, acciones);
+		}
+		if (agregar != null) {
+			agregarFila(form, agregar, variante, peso, cargas, cantidad, concepto, costo,
+					"true".equals(pendiente), acciones);
+		}
+
+		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
+		Map<String, String> errores = new LinkedHashMap<>(nota.errores());
+		errores.putAll(acciones);
+		pintar(modelo, form, nota, errores, fecha, !edicion, errorDomicilio, repintarPanel);
+		// El folio viaja como oculto de la nota: la siguiente repinta —y los
+		// botones— lo reenvían sin llevarlo en la URL.
+		modelo.addAttribute("folio", edicion ? folio : null);
+		return "fragments/orden :: repinta";
 	}
 
 	/** RECIBIDA → EN_PROCESO (operador y administrador, §9). */
@@ -323,245 +523,373 @@ public class OrdenController {
 
 	// ------------------------------------------------------------ apoyo
 
-	/**
-	 * Pinta la captura completa: zona de líneas (con la vista previa del
-	 * total), el error del resumen, el cliente ya elegido y el servicio
-	 * seleccionado para repintar sus campos.
-	 */
-	private void pintarCaptura(Model modelo, FormularioOrden form,
-			Map<String, String> errores, String errorLinea) {
-		pintarZona(modelo, form, errorLinea, null);
-		modelo.addAttribute("errores", errores);
-		modelo.addAttribute("cliente", clienteDe(form.getClienteId()));
+	/** La nota, armada con el catálogo de esta petición. */
+	private NotaBotones nota() {
+		return new NotaBotones(catalogo.todos());
+	}
+
+	/** Los botones, derivados del catálogo vendible de esta petición. */
+	private MenuBotones menu() {
+		return new MenuBotones(catalogo.todos());
 	}
 
 	/**
-	 * Pinta la zona de líneas con la vista previa del cálculo: subtotales por
-	 * línea, total e IVA. {@code calculadaPrevia} viene del alta cuando ya se
-	 * calculó (una sola carga por petición); si hay que calcular y las líneas
-	 * ya capturadas dejan de hacerlo —por ejemplo, un precio que cambió— se
-	 * muestran sin subtotal y el error queda arriba.
+	 * Pinta la nota con sus importes, los extras de los botones y el panel de
+	 * domicilio. Si las líneas activas no se pueden calcular —por ejemplo, un
+	 * precio que cambió— se pintan sin importe y el motivo queda en el
+	 * resumen de la nota.
 	 */
-	private void pintarZona(Model modelo, FormularioOrden form, String errorLinea,
-			OrdenCalculada calculadaPrevia) {
-		List<Dinero> subtotales = null;
-		Dinero total = null;
-		Dinero iva = null;
-		List<LineaSolicitada> lineas = aLineas(form);
-		if (lineas.isEmpty()) {
-			subtotales = List.of();
-			total = Dinero.CERO;
-			iva = Dinero.CERO;
+	private void pintar(Model modelo, FormularioOrden form, NotaBotones.Nota nota,
+			Map<String, String> errores, String fechaEntrega, boolean diaEditable,
+			String errorDomicilio, boolean repintarPanel) {
+		// Copia mutable: los errores llegan como Map.of() desde el GET y aquí
+		// puede sumarse el motivo de la vista previa.
+		Map<String, String> pintados = new LinkedHashMap<>(errores);
+		NotaBotones botones = nota();
+		List<Dinero> importes = new ArrayList<>(
+				Collections.nCopies(nota.filas().size(), (Dinero) null));
+		Dinero total = Dinero.CERO;
+		Dinero iva = Dinero.CERO;
+		Map<Integer, String> avisos = new LinkedHashMap<>();
+		String bannerTramo = botones.bannerTramo(List.of());
+		Long domicilioMetros = metrosSeguros(form.getDomicilioKm());
+		// ADR-058: sin los datos completos del cliente no hay cargo que
+		// mostrar ni que sumar al total; el panel pide los datos primero.
+		if (domicilioMetros != null
+				&& avisoClienteDomicilio(clienteDe(form.getClienteId())) != null) {
+			domicilioMetros = null;
 		}
-		else if (calculadaPrevia != null) {
-			subtotales = calculadaPrevia.lineas().stream().map(LineaCalculada::subtotal).toList();
-			total = calculadaPrevia.total();
-			iva = calculadaPrevia.iva();
-		}
-		else {
+		if (!nota.lineas().isEmpty()) {
 			try {
-				OrdenCalculada calculada = ordenes.previsualizar(lineas);
-				subtotales = calculada.lineas().stream().map(LineaCalculada::subtotal).toList();
+				OrdenCalculada calculada = ordenes.previsualizar(nota.lineas(),
+						domicilioMetros, modoDe(form.getDomicilioModo()));
+				for (int i = 0; i < nota.activas().size(); i++) {
+					importes.set(nota.activas().get(i),
+							calculada.lineas().get(i).subtotal());
+				}
 				total = calculada.total();
 				iva = calculada.iva();
+				avisos = botones.avisos(nota, calculada);
+				bannerTramo = botones.bannerTramo(nota.lineas());
 			}
 			catch (ReglaNegocioException | NoEncontradoException ex) {
-				// Se deja el resumen sin montos: el error se muestra arriba.
+				pintados.putIfAbsent("lineas", ex.getMessage());
 			}
 		}
-		Servicio servicio = null;
-		if (form.getServicioId() != null) {
-			servicio = catalogo.porId(form.getServicioId()).orElse(null);
-		}
-		modelo.addAttribute("form", form);
-		modelo.addAttribute("servicios", catalogo.vendibles());
-		modelo.addAttribute("servicio", servicio);
-		modelo.addAttribute("subtotales", subtotales);
+		modelo.addAttribute("filas", nota.filas());
+		modelo.addAttribute("importes", importes);
+		modelo.addAttribute("porPesar", botones.porPesar(nota));
+		modelo.addAttribute("etiquetas", nota.etiquetas());
+		modelo.addAttribute("avisos", avisos);
+		modelo.addAttribute("bannerTramo", bannerTramo);
 		modelo.addAttribute("total", total);
 		modelo.addAttribute("iva", iva);
-		modelo.addAttribute("errorLinea", errorLinea);
+		modelo.addAttribute("errores", pintados);
+		modelo.addAttribute("form", form);
+		modelo.addAttribute("cliente", clienteDe(form.getClienteId()));
+		modelo.addAttribute("fechaEntrega", fechaEntrega == null ? "" : fechaEntrega);
+		modelo.addAttribute("dia", diaDe(fechaEntrega));
+		// Base de las casillas (ADR-057): hoy en la zona del negocio, con el
+		// mismo reloj que valida el servidor, y el id del express que decide
+		// si hoy está permitido.
+		modelo.addAttribute("hoyEntrega", ordenes.hoy().toString());
+		modelo.addAttribute("servicioExpress", servicioExpress());
+		modelo.addAttribute("diaEditable", diaEditable);
+		modelo.addAttribute("menu", menu().grupos());
+		modelo.addAttribute("domicilioDisponible", domicilioVendible());
+		modelo.addAttribute("oob", repintarPanel);
+		// La nota se repinta contra sí misma; el folio viaja como oculto.
+		modelo.addAttribute("vistaPrevia", "/ordenes/vista-previa");
+		atributosDePanel(modelo, form, errorDomicilio, repintarPanel);
+	}
+
+	/** Los atributos del panel de domicilio (ADR-055, ADR-056 y ADR-058). */
+	private void atributosDePanel(Model modelo, FormularioOrden form, String errorDomicilio,
+			boolean abierto) {
+		Long metros = metrosSeguros(form.getDomicilioKm());
+		ModoDomicilio modo = modoDe(form.getDomicilioModo());
+		Cliente cliente = clienteDe(form.getClienteId());
+		// ADR-058: sin cliente el panel avisa; con datos incompletos muestra
+		// los campos para completarlos ahí mismo y no calcula costo.
+		String aviso = avisoClienteDomicilio(cliente);
+		modelo.addAttribute("domicilioKm", recortar(form.getDomicilioKm()));
+		modelo.addAttribute("domicilioAdjunto", metros != null);
+		modelo.addAttribute("domicilioModo", modo.name());
+		modelo.addAttribute("domicilioSinCliente", cliente == null);
+		modelo.addAttribute("datosClientePendientes",
+				cliente != null && !cliente.listoParaDomicilio());
+		modelo.addAttribute("datoClienteDireccion",
+				cliente == null ? "" : recortar(cliente.direccion()));
+		modelo.addAttribute("datoClienteTelefono",
+				cliente == null ? "" : recortar(cliente.telefono()));
+		modelo.addAttribute("erroresDatosCliente", Map.of());
+		modelo.addAttribute("coincidenciasDatosCliente", List.of());
+		modelo.addAttribute("datosClientePorConfirmar", false);
+		String monto = "—";
+		if (metros != null && aviso == null) {
+			CalculadoraDomicilio.Resultado resultado = ordenes.domicilioPrevisualizado(metros,
+					modo);
+			monto = FORMATO.pesos(resultado.costoCentavos())
+					+ (resultado.minimoAplicado() ? " (mínimo)" : "");
+		}
+		// El panel muestra «Costo a cobrar: …» solo cuando hay costo real;
+		// con el aviso del cliente no hay nada que cobrar aún (ADR-058).
+		modelo.addAttribute("costoAdjunto",
+				aviso == null ? "Costo a cobrar: " + monto : null);
+		modelo.addAttribute("domicilioImporte", monto);
+		modelo.addAttribute("costoDomicilio", textoCosto(form));
+		modelo.addAttribute("errorDomicilio", errorDomicilio);
+		modelo.addAttribute("km", recortar(form.getKm()));
+		modelo.addAttribute("panelDomicilio", metros != null || errorDomicilio != null || abierto);
 	}
 
 	/**
-	 * La línea nueva, como {@link LineaSolicitada}: el texto se convierte aquí
-	 * (kg → gramos, pesos → centavos) y las reglas —incluida la conversión de
-	 * la descripción de costura— las aplica el dominio en la vista previa y en
-	 * el guardado, nunca JS.
+	 * El aviso del panel cuando el domicilio todavía no puede calcularse
+	 * (ADR-058): primero el cliente, después sus datos. {@code null} = el
+	 * cliente está listo y el costo se calcula como siempre.
 	 */
-	private LineaSolicitada nuevaLinea(FormularioOrden form) {
-		if (form.getServicioId() == null) {
-			throw new ReglaNegocioException("Elija un servicio para agregar la línea.");
+	private static String avisoClienteDomicilio(Cliente cliente) {
+		if (cliente == null) {
+			return "Elija un cliente para calcular el domicilio.";
 		}
-		Servicio servicio = catalogo.porId(form.getServicioId())
-			.orElseThrow(() -> new NoEncontradoException("Servicio no encontrado."));
-		VarianteServicio variante = null;
-		if (form.getVarianteId() != null) {
-			variante = servicio.variantes().stream()
-				.filter(opcion -> opcion.id() == form.getVarianteId())
-				.findFirst()
-				.orElseThrow(() -> new NoEncontradoException("Variante no encontrada."));
+		if (!cliente.listoParaDomicilio()) {
+			return "Complete los datos del cliente (domicilio y teléfono de 10 dígitos) "
+					+ "para calcular el costo.";
 		}
-
-		long pesoGramos = 0;
-		int cantidad = 1;
-		int cargas = 1;
-		long montoCentavos = 0;
-		String descripcion;
-		if (servicio.tipo() == TipoCalculo.POR_KG) {
-			pesoGramos = gramos(form.getPeso());
-			cargas = entero(form.getCargas(), "Las cargas");
-			descripcion = servicio.nombre() + " " + FORMATO.kilogramos(pesoGramos);
-		}
-		else if (servicio.tipo() == TipoCalculo.PRECIO_VARIABLE) {
-			montoCentavos = centavos(form.getMonto());
-			descripcion = form.getDescripcion();
-		}
-		else {
-			cantidad = entero(form.getCantidad(), "La cantidad");
-			descripcion = servicio.nombre() + (variante != null ? " " + variante.nombre() : "")
-					+ " x " + cantidad;
-		}
-		return new LineaSolicitada(servicio.id(), variante == null ? null : variante.id(),
-				cantidad, pesoGramos, cargas, descripcion, null, montoCentavos);
-	}
-
-	/** Las filas ocultas de la nota, ya en unidades de dominio. */
-	private static List<LineaSolicitada> aLineas(FormularioOrden form) {
-		List<LineaSolicitada> lineas = new ArrayList<>(form.getLineas().size());
-		for (FormularioLinea fila : form.getLineas()) {
-			lineas.add(new LineaSolicitada(
-					fila.getServicioId() == null ? 0 : fila.getServicioId(),
-					fila.getVarianteId(),
-					fila.getCantidad() == null ? 0 : fila.getCantidad(),
-					fila.getPesoGramos() == null ? 0 : fila.getPesoGramos(),
-					fila.getCargas() == null ? 0 : fila.getCargas(),
-					fila.getDescripcion(), null,
-					fila.getMontoCentavos() == null ? 0 : fila.getMontoCentavos()));
-		}
-		return lineas;
+		return null;
 	}
 
 	/**
-	 * Las líneas del formulario como pide guardar: si el bloque «Agregar
-	 * línea» tiene un servicio elegido es que la línea empezó pero no se
-	 * agregó —el total mostrado no la incluía— y se rechaza en lugar de
-	 * guardarla a escondidas (paridad entre lo mostrado y lo guardado). La
-	 * línea ya agregada viaja en los ocultos {@code lineas[i].*}.
+	 * «Costo a cobrar: $X» para los km del panel, con «(mínimo)» cuando
+	 * aplica; el motivo si los km no son válidos (ADR-055). Sin km, un guion.
+	 * El modo define el factor (ADR-056). Sin cliente —o con datos
+	 * incompletos— devuelve el aviso en vez del costo (ADR-058).
 	 */
-	private List<LineaSolicitada> lineasDelFormulario(FormularioOrden form) {
-		if (form.getServicioId() != null) {
+	private String textoCosto(FormularioOrden form) {
+		String aviso = avisoClienteDomicilio(clienteDe(form.getClienteId()));
+		return aviso == null ? textoCosto(form.getKm(), modoDe(form.getDomicilioModo())) : aviso;
+	}
+
+	/**
+	 * «Costo a cobrar: $X» para unos km ya validados (ADR-055 y ADR-056).
+	 */
+	private String textoCosto(String km, ModoDomicilio modo) {
+		Long metros;
+		try {
+			metros = metrosDe(km);
+		}
+		catch (ReglaNegocioException ex) {
+			return ex.getMessage();
+		}
+		if (metros == null) {
+			return "Costo a cobrar: —";
+		}
+		CalculadoraDomicilio.Resultado resultado = ordenes.domicilioPrevisualizado(metros, modo);
+		return "Costo a cobrar: " + FORMATO.pesos(resultado.costoCentavos())
+				+ (resultado.minimoAplicado() ? " (mínimo)" : "");
+	}
+
+	/**
+	 * Modo de entrega del formulario: vacío o desconocido = recoger y entregar
+	 * (ADR-056); el panel solo envía {@code COMPLETO} o {@code SOLO_ENTREGA}.
+	 */
+	private static ModoDomicilio modoDe(String valor) {
+		return "SOLO_ENTREGA".equals(valor) ? ModoDomicilio.SOLO_ENTREGA
+				: ModoDomicilio.COMPLETO;
+	}
+
+	/** La acción del panel de domicilio sobre el valor adjunto (ADR-055). */
+	private static void aplicarDomicilio(FormularioOrden form, String accion) {
+		switch (accion) {
+			case "agregar", "actualizar" -> {
+				if (recortar(form.getKm()).isEmpty()) {
+					throw new ReglaNegocioException("Escriba los kilómetros de ida.");
+				}
+				metrosDe(form.getKm());
+				form.setDomicilioKm(recortar(form.getKm()));
+			}
+			case "quitar" -> form.setDomicilioKm("");
+			default -> throw new ReglaNegocioException("Acción de domicilio no reconocida.");
+		}
+	}
+
+	/** Quita la fila de la nota; sin confirmación (ADR-055). */
+	private static void quitarFila(FormularioOrden form, int indice,
+			Map<String, String> errores) {
+		if (indice < 0 || indice >= form.getLineas().size()) {
+			errores.put("lineas", "La línea a quitar no existe.");
+			return;
+		}
+		form.getLineas().remove(indice);
+	}
+
+	/**
+	 * Agrega una fila a la nota con lo que mandó el botón o el panel. Los
+	 * campos vacíos quedan {@code null} y la conversión de la nota —con sus
+	 * errores junto a la celda— es la que decide si produce línea. Piezas,
+	 * tamaños y planchado repetidos <strong>suman</strong> en la misma fila;
+	 * el precio variable y el kilo nunca se unen: cada Agregar es una línea
+	 * aparte (ADR-055). El secado puede agregarse marcado «Aún no lo peso»
+	 * (ADR-056).
+	 */
+	private void agregarFila(FormularioOrden form, String agregar, String variante,
+			String peso, String cargas, String cantidad, String concepto, String costo,
+			boolean pendiente, Map<String, String> errores) {
+		Long servicioId = enteroLargo(agregar);
+		if (servicioId == null) {
+			errores.put("lineas", "Servicio no encontrado.");
+			return;
+		}
+		Servicio servicio = catalogo.porId(servicioId).orElse(null);
+		if (servicio == null || !servicio.vendible()) {
+			errores.put("lineas", "Servicio no encontrado.");
+			return;
+		}
+		Long varianteId = enteroLargo(variante);
+		if (servicio.tipo() != TipoCalculo.PRECIO_VARIABLE
+				&& servicio.tipo() != TipoCalculo.POR_KG
+				&& sumarEnExistente(form, servicioId, varianteId)) {
+			return;
+		}
+		FormularioLinea fila = new FormularioLinea();
+		fila.setServicioId(String.valueOf(servicioId));
+		fila.setVarianteId(varianteId == null ? null : String.valueOf(varianteId));
+		fila.setPesoGramos(texto(peso));
+		fila.setCargas(texto(cargas));
+		fila.setCantidad(cantidad == null || cantidad.isBlank() ? "1" : cantidad.trim());
+		fila.setMontoCentavos(texto(costo));
+		fila.setDescripcion(texto(concepto));
+		fila.setPendiente(pendiente);
+		form.getLineas().add(fila);
+	}
+
+	/** Suma +1 a la fila existente de ese servicio y variante, si la hay. */
+	private static boolean sumarEnExistente(FormularioOrden form, long servicioId,
+			Long varianteId) {
+		for (FormularioLinea existente : form.getLineas()) {
+			Long sid = enteroLargo(existente.getServicioId());
+			Long vid = enteroLargo(existente.getVarianteId());
+			if (sid != null && sid == servicioId && Objects.equals(vid, varianteId)) {
+				int actual = entero(existente.getCantidad());
+				existente.setCantidad(String.valueOf(actual + 1));
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Km capturados → metros, con máximo 3 decimales (plan §5.1.3). */
+	private static Long metrosDe(String km) {
+		Captura.Resultado capturado = Captura.aGramos(km);
+		if (capturado.sinDato()) {
+			return null;
+		}
+		if (capturado.fallo() != Captura.Fallo.NINGUNO || capturado.valor() <= 0) {
 			throw new ReglaNegocioException(
-					"Agregue la línea con el botón Agregar línea antes de guardar.");
+					"Los kilómetros deben ser un número positivo con hasta 3 decimales.");
 		}
-		return aLineas(form);
+		return capturado.valor();
 	}
 
-	/**
-	 * Las líneas persistidas de una orden, como filas precargadas de la
-	 * edición. El monto capturado solo se emite cuando el servicio es
-	 * {@code PRECIO_VARIABLE} —el tipo se resuelve del catálogo, no se infiere
-	 * de la variante—; en los demás tipos viaja en 0 (spec §7).
-	 */
-	private FormularioOrden aFormulario(Orden orden) {
-		Map<Long, TipoCalculo> tipos = new LinkedHashMap<>();
-		for (Servicio servicio : catalogo.todos()) {
-			tipos.put(servicio.id(), servicio.tipo());
+	/** Como {@link #metrosDe}, pero sin rechazar: para repintar la nota. */
+	private static Long metrosSeguros(String km) {
+		try {
+			return metrosDe(km);
 		}
+		catch (ReglaNegocioException ex) {
+			return null;
+		}
+	}
+
+	/** ¿El servicio de domicilio está vendible tras la migración V9? (ADR-055) */
+	private boolean domicilioVendible() {
+		return catalogo.vendibles()
+			.stream()
+			.anyMatch(servicio -> servicio.tipo() == TipoCalculo.DOMICILIO_KM);
+	}
+
+	/** La orden como formulario de edición: cliente, fecha y domicilio. */
+	private static FormularioOrden formularioDe(Orden orden) {
 		FormularioOrden form = new FormularioOrden();
-		for (OrdenItem item : orden.items()) {
-			FormularioLinea fila = new FormularioLinea();
-			fila.setServicioId(item.servicioId());
-			fila.setVarianteId(item.varianteId());
-			fila.setCantidad(item.cantidad());
-			fila.setPesoGramos(item.peso().gramos());
-			fila.setCargas(item.cargas());
-			fila.setDescripcion(item.descripcion());
-			fila.setMontoCentavos(
-					tipos.get(item.servicioId()) == TipoCalculo.PRECIO_VARIABLE
-							? item.precioUnitario().centavos() : 0);
-			form.getLineas().add(fila);
+		form.setClienteId(orden.clienteId());
+		form.setFechaEntrega(orden.fechaEntregaEstimada() == null ? ""
+				: orden.fechaEntregaEstimada().toString());
+		if (orden.domicilioMetros() != null) {
+			form.setDomicilioKm(FORMATO.kilos(orden.domicilioMetros()));
+			// El modo guardado en el snapshot (ADR-056): si la orden no lo
+			// trae —creadas antes de los modos— se asume recoger y entregar.
+			form.setDomicilioModo(modoGuardado(orden.domicilioDetalle()));
 		}
 		return form;
 	}
 
-	/** La línea recién validada, como fila oculta de la nota. */
-	private static FormularioLinea aFila(LineaSolicitada linea) {
-		FormularioLinea fila = new FormularioLinea();
-		fila.setServicioId(linea.servicioId());
-		fila.setVarianteId(linea.varianteId());
-		fila.setCantidad(linea.cantidad());
-		fila.setPesoGramos(linea.pesoGramos());
-		fila.setMontoCentavos(linea.montoCentavos());
-		fila.setDescripcion(linea.descripcion());
-		fila.setCargas(linea.cargas());
-		return fila;
+	/** El modo del snapshot {@code domicilio_detalle}; sin dato, COMPLETO. */
+	private static String modoGuardado(String detalle) {
+		if (detalle == null || !detalle.contains("\"modo\"")) {
+			return ModoDomicilio.COMPLETO.name();
+		}
+		return detalle.contains(ModoDomicilio.SOLO_ENTREGA.name())
+				? ModoDomicilio.SOLO_ENTREGA.name()
+				: ModoDomicilio.COMPLETO.name();
 	}
 
-	private static void limpiarLineaNueva(FormularioOrden form) {
-		form.setServicioId(null);
-		form.setVarianteId(null);
-		form.setPeso(null);
-		form.setCantidad(null);
-		form.setMonto(null);
-		form.setDescripcion(null);
-		form.setCargas(null);
+	/** La fecha de la orden en texto ISO, para repintar el día elegido. */
+	private static String fechaDe(Orden orden) {
+		return orden.fechaEntregaEstimada() == null ? ""
+				: orden.fechaEntregaEstimada().toString();
 	}
 
-	/** Peso en kg como texto → gramos; vacío = 0, que lo rechaza el dominio. */
-	private static long gramos(String texto) {
-		String limpio = texto == null ? "" : texto.trim();
-		if (limpio.isEmpty()) {
-			return 0;
-		}
-		BigDecimal kilos;
-		try {
-			kilos = new BigDecimal(limpio);
-		}
-		catch (NumberFormatException ex) {
-			throw new ReglaNegocioException("El peso debe ser un número.");
+	private String fechaEntregaDe(String folio, Usuario actor) {
+		return fechaDe(ordenes.porFolio(folio, actor));
+	}
+
+	/** Fecha de entrega del formulario; vacío = sin fecha (dominio: null). */
+	private static LocalDate fechaDe(String texto, Map<String, String> errores) {
+		if (texto == null || texto.isBlank()) {
+			return null;
 		}
 		try {
-			return Peso.deKilogramos(kilos).gramos();
+			return LocalDate.parse(texto);
 		}
-		catch (IllegalArgumentException ex) {
-			throw new ReglaNegocioException(
-					"El peso debe ser un número positivo con hasta 3 decimales.");
+		catch (DateTimeParseException ex) {
+			errores.put("fechaEntrega", "La fecha de entrega no es válida.");
+			return null;
 		}
 	}
 
 	/**
-	 * Monto en pesos como texto → centavos; vacío = 0, que lo rechaza el
-	 * dominio. La lectura es la misma que en el catálogo
-	 * ({@link com.lavacontrol.shared.web.Captura}): {@code $} opcional, comas
-	 * de miles y hasta 2 decimales (revisión L3); el texto de error sigue
-	 * siendo el de esta pantalla.
+	 * Dónde pintar el rechazo de una regla (ADR-057): el de la fecha de
+	 * entrega va junto a su campo; los demás siguen en el resumen de la nota.
 	 */
-	private static long centavos(String texto) {
-		Captura.Resultado capturado = Captura.aCentavos(texto);
-		if (capturado.sinDato()) {
-			return 0;
-		}
-		return switch (capturado.fallo()) {
-			case NO_NUMERICO -> throw new ReglaNegocioException("El monto debe ser un número.");
-			case DECIMALES -> throw new ReglaNegocioException(
-					"El monto admite como máximo 2 decimales.");
-			case NEGATIVO -> throw new ReglaNegocioException("El monto no puede ser negativo.");
-			case RANGO -> throw new ReglaNegocioException("El monto está fuera de rango.");
-			default -> capturado.valor();
-		};
+	private static String claveDe(ReglaNegocioException regla) {
+		return OrdenService.ENTREGA_HOY_SIN_EXPRESS.equals(regla.getMessage())
+				? "fechaEntrega" : "lineas";
 	}
 
-	/** Número entero como texto; vacío = 0, que lo rechaza el dominio. */
-	private static int entero(String texto, String campo) {
-		String limpio = texto == null ? "" : texto.trim();
-		if (limpio.isEmpty()) {
-			return 0;
+	/**
+	 * Id del lavado express del catálogo para la regla de entrega hoy
+	 * (ADR-057); {@code null} si el servicio ya no existe, en cuyo caso la
+	 * casilla siempre salta a la próxima semana.
+	 */
+	private Long servicioExpress() {
+		return catalogo.todos()
+			.stream()
+			.filter(servicio -> OrdenService.CODIGO_EXPRESS.equals(servicio.codigo()))
+			.map(Servicio::id)
+			.findFirst()
+			.orElse(null);
+	}
+
+	/** Día de la semana que marca la casilla (1 = lunes … 7 = domingo). */
+	private static Integer diaDe(String fecha) {
+		if (fecha == null || fecha.isBlank()) {
+			return null;
 		}
 		try {
-			return Integer.parseInt(limpio);
+			return LocalDate.parse(fecha).getDayOfWeek().getValue();
 		}
-		catch (NumberFormatException ex) {
-			throw new ReglaNegocioException(campo + " debe ser un número entero.");
+		catch (DateTimeParseException ex) {
+			return null;
 		}
 	}
 
@@ -572,11 +900,11 @@ public class OrdenController {
 	 * (spec §11.4). Sin trabajos (por ejemplo, costura pendiente) no hay
 	 * filas y la sección no se muestra.
 	 */
-	private List<TicketVista> vistasDeTickets(long ordenId) {
+	private List<TicketVista> vistasDeTickets(List<TrabajoImpresion> trabajos) {
 		Map<TicketCopy, TrabajoImpresion> originales = new EnumMap<>(TicketCopy.class);
 		Map<TicketCopy, TrabajoImpresion> ultimos = new EnumMap<>(TicketCopy.class);
 		Map<TicketCopy, Integer> reimpresiones = new EnumMap<>(TicketCopy.class);
-		for (TrabajoImpresion trabajo : tickets.trabajosDe(ordenId)) {
+		for (TrabajoImpresion trabajo : trabajos) {
 			ultimos.put(trabajo.copia(), trabajo);
 			if (trabajo.esOriginal()) {
 				originales.put(trabajo.copia(), trabajo);
@@ -619,7 +947,8 @@ public class OrdenController {
 		return switch (clave) {
 			case "guardada" -> "La orden " + folio + " se guardó correctamente.";
 			case "editada" -> "La orden " + folio + " se actualizó correctamente.";
-			case "noEditable" -> "Solo se pueden editar las órdenes en estado Recibida.";
+			case "noEditable" -> "Solo se pueden modificar las órdenes en estado Recibida "
+					+ "o en proceso.";
 			case "procesada" -> "La orden pasó a EN_PROCESO.";
 			case "lista" -> "La orden cambió a LISTA.";
 			case "reproceso" -> "La orden volvió a EN_PROCESO.";
@@ -627,6 +956,37 @@ public class OrdenController {
 			case "reimpresion" -> "La reimpresión se envió a la impresora.";
 			default -> null;
 		};
+	}
+
+	private static String texto(String valor) {
+		return valor == null ? "" : valor.trim();
+	}
+
+	/** Identificador numérico del envío; vacío o ilegible = sin identificar. */
+	private static Long enteroLargo(String valor) {
+		String limpio = texto(valor);
+		if (limpio.isEmpty()) {
+			return null;
+		}
+		try {
+			return Long.parseLong(limpio);
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	/** Cantidad entera del envío; vacío, ilegible o fuera de rango = cero. */
+	private static int entero(String valor) {
+		Long numero = enteroLargo(valor);
+		if (numero == null || numero > Integer.MAX_VALUE || numero < Integer.MIN_VALUE) {
+			return 0;
+		}
+		return numero.intValue();
+	}
+
+	private static String recortar(String valor) {
+		return valor == null ? "" : valor.trim();
 	}
 
 	private Usuario actor(Authentication autenticacion) {

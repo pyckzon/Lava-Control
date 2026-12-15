@@ -10,6 +10,7 @@ import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 /**
@@ -46,6 +47,10 @@ public class SecurityConfig {
 						"/favicon.ico")
 				.permitAll()
 				.requestMatchers("/actuator/health")
+				.permitAll()
+				// Página de error amigable: accesible sin sesión, solo lee los
+				// atributos que pone el contenedor en el dispatch (ADR-059).
+				.requestMatchers("/error/amigable")
 				.permitAll()
 				.requestMatchers("/soporte/**")
 				.hasAnyRole("SOPORTE", "ADMINISTRADOR")
@@ -87,7 +92,19 @@ public class SecurityConfig {
 				.maxSessionsPreventsLogin(false)
 				.expiredUrl("/login?expired")
 				.sessionRegistry(registroDeSesiones));
-		return http.build();
+		SecurityFilterChain cadena = http.build();
+		// ADR-059: el CsrfFilter usa su PROPIO accessDeniedHandler y nunca
+		// llega a ExceptionTranslationFilter; sin este registro, un token
+		// rancio se resolvía con sendError(403) → página de error de Boot
+		// (JSON con status999 en el prototipo). El token sigue rechazándose:
+		// el manejador solo cambia la respuesta por un redirect al login.
+		ManejadorCsrfCaducado manejoCsrf = new ManejadorCsrfCaducado();
+		for (jakarta.servlet.Filter filtro : cadena.getFilters()) {
+			if (filtro instanceof CsrfFilter csrf) {
+				csrf.setAccessDeniedHandler(manejoCsrf);
+			}
+		}
+		return cadena;
 	}
 
 	/** BCrypt con fuerza 12 (spec §6). */

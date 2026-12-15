@@ -26,8 +26,9 @@ import java.util.Objects;
  * <li>{@code POR_KG}: cantidad 1; peso facturable = máximo entre el
  * capturado y el mínimo en gramos; bruto redondeado mitad hacia arriba sobre
  * 1000; subtotal = máximo entre bruto y el mínimo en centavos.
- * <strong>Cero kilos se rechaza</strong>, incluso en secado, aunque el mínimo
- * sea por monto.</li>
+ * <strong>Cero kilos se rechaza</strong>, salvo el <strong>secado marcado
+ * como pendiente</strong> («por pesar en seco», ADR-056), que entra con
+ * subtotal 0 y espera la báscula.</li>
  * <li>Tamaños y piezas: precio de la variante × cantidad × multiplicador,
  * con mínimo en centavos; sin peso.</li>
  * <li>Servicio con tramos (planchado): el tramo se elige con la suma de
@@ -129,7 +130,9 @@ public final class CalculadoraOrden {
 			}
 		}
 		for (int i = 0; i < subtotales.length; i++) {
-			if (subtotales[i] <= 0) {
+			// El secado pendiente tiene subtotal 0 por diseño (ADR-056): no
+			// cuenta para el total y no se rechaza por el mínimo.
+			if (subtotales[i] <= 0 && !esPendiente(lineas.get(i))) {
 				throw new ReglaNegocioException(
 						"El subtotal de la línea " + (i + 1) + " debe ser mayor que cero.");
 			}
@@ -161,9 +164,13 @@ public final class CalculadoraOrden {
 	/**
 	 * Subtotal de una línea que no depende de la tabla de tramos (spec §7.1).
 	 * La variante ya fue exigida y sus precios ya se validaron en
-	 * {@link #validarLinea}.
+	 * {@link #validarLinea}. El secado pendiente (ADR-056) cuesta 0: espera
+	 * la báscula y no genera importe.
 	 */
 	private static long subtotalIndividual(LineaOrden linea) {
+		if (esPendiente(linea)) {
+			return 0L;
+		}
 		Servicio servicio = linea.servicio();
 		long minimo = servicio.minimoCentavos();
 		return switch (servicio.tipo()) {
@@ -224,6 +231,11 @@ public final class CalculadoraOrden {
 
 	/** Peso facturable en gramos: solo en {@code POR_KG}; 0 en los demás. */
 	private static long pesoFacturableGramos(LineaOrden linea) {
+		if (esPendiente(linea)) {
+			// El secado por pesar en seco aún no tiene kilos que facturar
+			// (ADR-056).
+			return 0L;
+		}
 		Servicio servicio = linea.servicio();
 		return servicio.tipo() == TipoCalculo.POR_KG
 				? Math.max(linea.peso().gramos(), servicio.minimoGramos())
@@ -243,6 +255,11 @@ public final class CalculadoraOrden {
 	 */
 	private static Dinero comisionDe(LineaOrden linea) {
 		if (linea.servicio().tipo() == TipoCalculo.PRECIO_VARIABLE) {
+			return Dinero.CERO;
+		}
+		if (esPendiente(linea)) {
+			// Una línea que todavía no se cobra no comisiona (ADR-056): la
+			// comisión se genera cuando la báscula define los kilos.
 			return Dinero.CERO;
 		}
 		// La validación exige variante en todo tipo cobrado por precio y la
@@ -276,9 +293,24 @@ public final class CalculadoraOrden {
 		return !servicio.tramos().isEmpty();
 	}
 
+	/**
+	 * Secado «por pesar en seco» (ADR-056): la marca puesta y el peso en 0.
+	 * {@link #validarLinea} ya garantiza que la marca solo puede venir en el
+	 * servicio {@code SECADO}; con peso capturado la línea es normal.
+	 */
+	private static boolean esPendiente(LineaOrden linea) {
+		return linea.pendiente() && linea.peso().esCero();
+	}
+
 	/** Validaciones obligatorias por línea de la spec §7.1.1. */
 	private static void validarLinea(LineaOrden linea, int posicion) {
 		Servicio servicio = linea.servicio();
+		if (linea.pendiente() && !"SECADO".equals(servicio.codigo())) {
+			// La marca es exclusiva del secado (ADR-056): ningún otro tipo,
+			// ni siquiera otro POR_KG, puede entrar con ella.
+			throw new ReglaNegocioException(
+					"La marca de secado pendiente solo aplica al servicio Secado.");
+		}
 		if (!servicio.activo()) {
 			throw new ReglaNegocioException("El servicio \"" + servicio.nombre()
 					+ "\" está desactivado y no se puede agregar a la orden.");
@@ -329,7 +361,10 @@ public final class CalculadoraOrden {
 					throw new ReglaNegocioException("El servicio \"" + servicio.nombre()
 							+ "\" se cobra por kilo: la cantidad debe ser 1.");
 				}
-				if (linea.peso().gramos() <= 0) {
+				// Secado «por pesar en seco» (ADR-056): sin peso espera la
+				// báscula; con peso capturado la línea es normal y cae en la
+				// regla de siempre.
+				if (linea.peso().gramos() <= 0 && !linea.pendiente()) {
 					throw new ReglaNegocioException("El servicio \"" + servicio.nombre()
 							+ "\" requiere un peso mayor que cero.");
 				}

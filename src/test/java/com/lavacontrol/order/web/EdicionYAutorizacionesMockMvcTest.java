@@ -38,12 +38,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -66,13 +70,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 /**
- * Subcorte 3B: edición de líneas solo en RECIBIDA (spec §14) y cola de
- * autorizaciones de costura (spec §10, §13 y UX §5.6), con MockMvc contra
- * SQLite. Prueba el round-trip con los ocultos que renderiza el servidor, el
- * recálculo y el reemplazo de ítems con su auditoría, el rechazo en estados
- * distintos de RECIBIDA, el conflicto optimista (409), y la cola: 403 para
- * operador y soporte, firma sin cambiar monto, rechazo con motivo que deja la
- * línea pendiente y sin doble auditoría. Reloj congelado para determinismo.
+ * Subcorte 3B + ADR-056: modificación de líneas en `RECIBIDA` y `EN_PROCESO`
+ * (spec §14) y cola de autorizaciones de costura (spec §10, §13 y UX §5.6),
+ * con MockMvc contra SQLite. Prueba el round-trip con los ocultos que
+ * renderiza el servidor, el recálculo y el reemplazo de ítems con su
+ * auditoría, el rechazo en estados no editables, el monto de variable solo
+ * para el administrador (403), el conflicto optimista (409), y la cola: 403
+ * para operador y soporte, firma que se conserva si el monto no cambia,
+ * rechazo con motivo que deja la línea pendiente y sin doble auditoría.
+ * Reloj congelado para determinismo.
  */
 @SpringBootTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -152,7 +158,7 @@ class EdicionYAutorizacionesMockMvcTest {
 			operadorId = usuarios.porUsername("operadora.uno").orElseThrow().id();
 		}
 		if (clientes.coincidencias("5551234567").isEmpty()) {
-			clienteId = clientes.crear("Cliente de Prueba", "555 123 4567", "", "", false,
+			clienteId = clientes.crear("Cliente de Prueba", "5551234567", "", "", false,
 					operador());
 		}
 		else {
@@ -176,10 +182,11 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andExpect(content().string(containsString("Guardar cambios")))
 			.andReturn().getResponse().getContentAsString();
 		assertThat(precargada).contains("name=\"lineas[0].servicioId\"");
-		assertThat(parametro(precargada, "lineas[0].pesoGramos")).isEqualTo("6200");
+		// La matriz pinta el peso en kilos, como lo captura el mostrador.
+		assertThat(parametro(precargada, "lineas[0].pesoGramos")).isEqualTo("6.200");
 
-		// Round-trip: se reenvían los ocultos (con el peso corregido a 5 kg),
-		// como haría el navegador tras «Agregar/Quitar» y «Guardar cambios».
+		// Round-trip: se reenvían los campos de la fila (con el peso corregido
+		// a 5 kg), como haría el navegador tras repintar la nota y guardar.
 		var guardar = post("/ordenes/" + folio + "/editar")
 			.with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf());
@@ -187,7 +194,7 @@ class EdicionYAutorizacionesMockMvcTest {
 			String nombre = "lineas[0]." + campo;
 			String valor = parametro(precargada, nombre);
 			if (campo.equals("pesoGramos")) {
-				valor = "5000";
+				valor = "5";
 			}
 			if (campo.equals("descripcion")) {
 				valor = "Lavado de ropa 5 kg";
@@ -216,62 +223,44 @@ class EdicionYAutorizacionesMockMvcTest {
 		assertThat(eventos.get(0).evento().despues()).contains("10000");
 		assertThat(cadena.verificarCadena()).isEmpty();
 
-		// El detalle muestra los cambios y el enlace de edición.
+		// El detalle muestra los cambios y el enlace de modificación.
 		mockMvc.perform(get("/ordenes/" + folio + "?aviso=editada")
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("$100.00")))
 			.andExpect(content().string(containsString("se actualizó correctamente")))
-			.andExpect(content().string(containsString("Editar líneas")));
+			.andExpect(content().string(containsString("Modificar orden")));
 	}
 
 	@Test
 	@Order(2)
-	void laZonaDeEdicionQuitaLineasYElGuardadoLasRespeta() throws Exception {
+	void vaciarUnaFilaLaDejaFueraDelTotalYDelGuardado() throws Exception {
 		String folio = crearOrdenDosLineas();
 
+		// La nota viene precargada con las filas del snapshot persistido.
 		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 
-		// Quitar la segunda línea (HTMX): la zona se repinta sin ella y con
-		// el total ya recalculado por el servidor.
-		var quitar = post("/ordenes/quitar-linea")
+		// Vista previa con la segunda fila vacía: solo cuenta la primera
+		// (las filas en cero no cuentan, reporte UX §3).
+		var previa = post("/ordenes/vista-previa")
 			.with(user("operadora.uno").roles("OPERADOR"))
-			.with(csrf())
-			.param("quitar", "1");
-		for (String campo : CAMPOS_LINEA) {
-			String nombre = "lineas[0]." + campo;
-			quitar.param(nombre, parametro(precargada, nombre));
-		}
-		for (String campo : CAMPOS_LINEA) {
-			String nombre = "lineas[1]." + campo;
-			quitar.param(nombre, parametro(precargada, nombre));
-		}
-		String sinSegunda = mockMvc.perform(quitar)
+			.with(csrf());
+		pegarFila(previa, precargada, 0, true);
+		pegarFila(previa, precargada, 1, false);
+		mockMvc.perform(previa)
 			.andExpect(status().isOk())
-			.andReturn().getResponse().getContentAsString();
-		assertThat(sinSegunda).contains("name=\"lineas[0].servicioId\"");
-		assertThat(sinSegunda).doesNotContain("name=\"lineas[1].servicioId\"");
-		assertThat(sinSegunda).contains("$124.00");
+			.andExpect(content().string(containsString("$124.00")))
+			.andExpect(content().string(not(containsString("$324.00"))));
 
-		// El índice inexistente se rechaza en la propia zona.
-		mockMvc.perform(post("/ordenes/quitar-linea")
-				.with(user("operadora.uno").roles("OPERADOR"))
-				.with(csrf())
-				.param("quitar", "99"))
-			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("La línea a quitar no existe")));
-
-		// Guardar conserva solo la línea que quedó.
+		// Guardar con esa misma nota: solo se persiste la línea con importe.
 		var guardar = post("/ordenes/" + folio + "/editar")
 			.with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf());
-		for (String campo : CAMPOS_LINEA) {
-			String nombre = "lineas[0]." + campo;
-			guardar.param(nombre, parametro(precargada, nombre));
-		}
+		pegarFila(guardar, precargada, 0, true);
+		pegarFila(guardar, precargada, 1, false);
 		mockMvc.perform(guardar)
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
@@ -293,7 +282,13 @@ class EdicionYAutorizacionesMockMvcTest {
 		ordenes.cambiarEstado(cancelada, EstadoOrden.CANCELADA, "Motivo de prueba",
 				administrador());
 
-		for (String folio : new String[] { enProceso, enLista, cancelada }) {
+		// EN_PROCESO sí es editable (ADR-056): el GET abre la nota.
+		mockMvc.perform(get("/ordenes/" + enProceso + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(view().name("ordenes/editar"));
+
+		for (String folio : new String[] { enLista, cancelada }) {
 			// El GET manda al detalle con el aviso, sin formulario editable.
 			mockMvc.perform(get("/ordenes/" + folio + "/editar")
 					.with(user("operadora.uno").roles("OPERADOR")))
@@ -303,15 +298,25 @@ class EdicionYAutorizacionesMockMvcTest {
 					.with(user("operadora.uno").roles("OPERADOR")))
 				.andExpect(status().isOk())
 				.andExpect(content().string(containsString(
-						"Solo se pueden editar las órdenes en estado Recibida.")))
-				.andExpect(content().string(not(containsString("Editar líneas"))));
+						"Solo se pueden modificar las órdenes en estado Recibida "
+								+ "o en proceso.")))
+				.andExpect(content().string(not(containsString("Modificar orden"))));
 
-			// El POST lo rechaza el dominio con 422.
+			// El POST lo rechaza el dominio con 422; la fila viaja como en
+			// el navegador real (ADR-055), que siempre manda las de la nota.
 			mockMvc.perform(post("/ordenes/" + folio + "/editar")
 					.with(user("operadora.uno").roles("OPERADOR"))
-					.with(csrf()))
+					.with(csrf())
+					.param("lineas[0].servicioId", String.valueOf(servicio("LAVADO").id()))
+					.param("lineas[0].varianteId",
+							String.valueOf(variante(servicio("LAVADO"), "Normal").id()))
+					.param("lineas[0].cantidad", "1")
+					.param("lineas[0].pesoGramos", "6.2")
+					.param("lineas[0].cargas", "2")
+					.param("lineas[0].montoCentavos", "0")
+					.param("lineas[0].descripcion", "Lavado 6.2 kg"))
 				.andExpect(status().isUnprocessableEntity())
-				.andExpect(content().string(containsString("estado RECIBIDA")));
+				.andExpect(content().string(containsString("RECIBIDA o EN_PROCESO")));
 		}
 
 		// Folio inexistente:404 en GET y en POST.
@@ -326,7 +331,7 @@ class EdicionYAutorizacionesMockMvcTest {
 
 	@Test
 	@Order(4)
-	void edicionDeCosturaAutorizadaVuelveAPendienteYBloqueaEnProceso() throws Exception {
+	void laEdicionConservaLaCosturaAutorizadaSiElMontoNoCambia() throws Exception {
 		String folio = crearOrdenConCostura();
 		// Se autoriza desde la cola: la línea queda firmada.
 		mockMvc.perform(post("/autorizaciones/" + folio + "/1/autorizar")
@@ -335,7 +340,9 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andExpect(status().is3xxRedirection());
 		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isFalse();
 
-		// La edición vuelve a dejar la costura pendiente (ADR-051).
+		// Editar sin tocar el monto conserva la firma (ADR-056): una edición
+		// no debe reabrir una autorización ya dada, o una orden en proceso
+		// quedaría bloqueada para siempre.
 		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
@@ -351,7 +358,74 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
 
-		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isTrue();
+		Orden editada = ordenes.porFolio(folio, operador());
+		assertThat(ordenes.costuraPendiente(editada)).isFalse();
+		assertThat(editada.items().get(0).autorizadoPor()).isEqualTo(adminId);
+
+		// Sin pendientes, la orden avanza a EN_PROCESO sin trabas.
+		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.EN_PROCESO);
+	}
+
+	@Test
+	@Order(41)
+	void cambiarElMontoDeLaCosturaAutorizadaLaVuelveAPendiente() throws Exception {
+		String folio = crearOrdenConCostura();
+		mockMvc.perform(post("/autorizaciones/" + folio + "/1/autorizar")
+				.with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isFalse();
+
+		// El operador no puede cambiar el monto de la costura:403 de dominio
+		// y la orden queda intacta.
+		String comoOperadora = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		var operadorGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			String valor = campo.equals("montoCentavos") ? "120.00"
+					: parametro(comoOperadora, nombre);
+			operadorGuarda.param(nombre, valor);
+		}
+		mockMvc.perform(operadorGuarda)
+			.andExpect(status().isForbidden())
+			.andExpect(content().string(containsString(
+					"Solo el administrador puede cambiar el monto")));
+		assertThat(ordenes.porFolio(folio, operador()).total().centavos()).isEqualTo(15000);
+
+		// El administrador cambia el monto (150.00 → 120.00): la línea vuelve
+		// a la cola (ADR-056) y la orden no puede avanzar.
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		var guardar = post("/ordenes/" + folio + "/editar")
+			.with(user("duenio").roles("ADMINISTRADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			String valor = campo.equals("montoCentavos") ? "120.00"
+					: parametro(precargada, nombre);
+			guardar.param(nombre, valor);
+		}
+		mockMvc.perform(guardar)
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+
+		Orden editada = ordenes.porFolio(folio, operador());
+		assertThat(ordenes.costuraPendiente(editada)).isTrue();
+		assertThat(editada.items().get(0).autorizadoPor()).isNull();
+		assertThat(editada.total().centavos()).isEqualTo(12000);
+
 		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf()))
@@ -359,6 +433,181 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andExpect(content().string(containsString("pendientes de autorización")));
 		assertThat(ordenes.porFolio(folio, operador()).estado())
 			.isEqualTo(EstadoOrden.RECIBIDA);
+	}
+
+	@Test
+	@Order(42)
+	void elOperadorNoPuedeCambiarElMontoDeUnaLineaVariable() throws Exception {
+		// Tintorería (sin autorización, ADR-055): el operador puede editar
+		// la orden, pero cambiar el monto es del administrador (403).
+		Servicio tintoreria = servicio("TINTORERIA");
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1, "Traje de lana",
+						null, 15000)),
+				null, null, operador());
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		var operadorGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			String valor = campo.equals("montoCentavos") ? "120.00"
+					: parametro(precargada, nombre);
+			operadorGuarda.param(nombre, valor);
+		}
+		mockMvc.perform(operadorGuarda)
+			.andExpect(status().isForbidden())
+			.andExpect(content().string(containsString(
+					"Solo el administrador puede cambiar el monto")));
+
+		// Nada cambió: ni el monto ni el total.
+		Orden conservada = ordenes.porFolio(folio, operador());
+		assertThat(conservada.items().get(0).precioUnitario().centavos()).isEqualTo(15000);
+		assertThat(conservada.total().centavos()).isEqualTo(15000);
+
+		// Mismo cambio con el administrador: sí pasa.
+		var adminGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("duenio").roles("ADMINISTRADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			String valor = campo.equals("montoCentavos") ? "120.00"
+					: parametro(precargada, nombre);
+			adminGuarda.param(nombre, valor);
+		}
+		mockMvc.perform(adminGuarda)
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+		Orden corregida = ordenes.porFolio(folio, operador());
+		assertThat(corregida.items().get(0).precioUnitario().centavos()).isEqualTo(12000);
+		assertThat(corregida.total().centavos()).isEqualTo(12000);
+	}
+
+	@Test
+	@Order(43)
+	void editarEnProcesoAgregaServiciosYConservaFolioEstadoYAuditoria() throws Exception {
+		String folio = crearOrdenBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+
+		// Round-trip en patrón3A sobre la orden en proceso: la nota viene
+		// precargada con las filas del snapshot y el operador agrega un
+		// cobertor con el botón del catálogo (ADR-056).
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(view().name("ordenes/editar"))
+			.andReturn().getResponse().getContentAsString();
+
+		Servicio cobertor = servicio("COBERTOR");
+		var agregar = post("/ordenes/vista-previa")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf())
+			.param("folio", folio)
+			.param("agregar", String.valueOf(cobertor.id()))
+			.param("variante", String.valueOf(variante(cobertor, "Individual").id()));
+		filaRenderizada(precargada, 0).forEach((nombre, valor) -> agregar.param(nombre, valor));
+		String conNueva = mockMvc.perform(agregar)
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		long editadasAntes = auditoria.contar("ORDEN", "ORDEN_EDITADA", null, null, null);
+		var guardar = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		filaRenderizada(conNueva, 0).forEach((nombre, valor) -> guardar.param(nombre, valor));
+		filaRenderizada(conNueva, 1).forEach((nombre, valor) -> guardar.param(nombre, valor));
+		mockMvc.perform(guardar)
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+
+		// Folio y estado de proceso conservados; la línea nueva persiste y
+		// el total se recalcula (12400 del lavado + 8000 del cobertor).
+		Orden editada = ordenes.porFolio(folio, operador());
+		assertThat(editada.folio()).isEqualTo(folio);
+		assertThat(editada.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(editada.items()).hasSize(2);
+		assertThat(editada.items().get(1).servicioId()).isEqualTo(cobertor.id());
+		assertThat(editada.total().centavos()).isEqualTo(12400 + 8000);
+		assertThat(editada.version()).isGreaterThan(0);
+
+		// Auditoría de la edición con el total nuevo y sin romper la cadena.
+		assertThat(auditoria.contar("ORDEN", "ORDEN_EDITADA", null, null, null))
+			.isEqualTo(editadasAntes + 1);
+		var eventos = auditoria.buscar("ORDEN", "ORDEN_EDITADA", null, null, null, 50, 0);
+		assertThat(eventos.get(0).evento().despues()).contains("20400");
+		assertThat(cadena.verificarCadena()).isEmpty();
+	}
+
+	// --------------------------------- entrega hoy solo con express (ADR-057)
+
+	@Test
+	@Order(44)
+	void editarSinExpressRechazaLaEntregaHoyYConExpressConserva() throws Exception {
+		Servicio lavado = servicio("LAVADO");
+		Servicio express = servicio("EXPRESS");
+		LocalDate hoy = LocalDate.parse("2026-06-15");
+
+		// Creada con entrega hoy y express: la regla del alta la dejó pasar.
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+						6200, 2, "Lavado de 6.2 kg"),
+						new LineaSolicitada(express.id(), variante(express, "Normal").id(), 1,
+								6200, 1, "Lavado express 6.2 kg")),
+				hoy, null, operador());
+		Orden creada = ordenes.porFolio(folio, operador());
+		int version = creada.version();
+		long total = creada.total().centavos();
+
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// Quitar el express de la nota:422 con el motivo junto al campo de
+		// fecha (la fecha de la orden no cambia al editar, §14) y la orden
+		// queda intacta: ni ítems, ni total, ni versión.
+		var sinExpress = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			sinExpress.param(nombre, parametro(precargada, nombre));
+		}
+		String rechazada = mockMvc.perform(sinExpress)
+			.andExpect(status().isUnprocessableEntity())
+			.andExpect(content().string(containsString(
+					"La entrega hoy solo aplica si la orden incluye lavado express.")))
+			.andReturn().getResponse().getContentAsString();
+		assertThat(rechazada).contains("id=\"fecha-entrega-error\"");
+
+		Orden intacta = ordenes.porFolio(folio, operador());
+		assertThat(intacta.items()).hasSize(2);
+		assertThat(intacta.total().centavos()).isEqualTo(total);
+		assertThat(intacta.version()).isEqualTo(version);
+		assertThat(intacta.fechaEntregaEstimada()).isEqualTo(hoy);
+
+		// Con express en la nota: la edición guarda y conserva la fecha.
+		var conExpress = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		for (int fila = 0; fila < 2; fila++) {
+			for (String campo : CAMPOS_LINEA) {
+				String nombre = "lineas[" + fila + "]." + campo;
+				conExpress.param(nombre, parametro(precargada, nombre));
+			}
+		}
+		mockMvc.perform(conExpress)
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+
+		Orden editada = ordenes.porFolio(folio, operador());
+		assertThat(editada.fechaEntregaEstimada()).isEqualTo(hoy);
+		assertThat(editada.items()).hasSize(2);
+		assertThat(editada.version()).isGreaterThan(version);
 	}
 
 	@Test
@@ -399,7 +648,7 @@ class EdicionYAutorizacionesMockMvcTest {
 	@Order(6)
 	void editarRechazaClienteInactivo() throws Exception {
 		String folio = crearOrdenBasica();
-		long bajaId = clientes.crear("Cliente Baja Edición", "555 987 6543", "", "", false,
+		long bajaId = clientes.crear("Cliente Baja Edición", "5559876543", "", "", false,
 				operador());
 		clientes.desactivar(bajaId, administrador());
 		// Se reasigna la orden al cliente inactivo por SQL: es el estado que
@@ -592,7 +841,8 @@ class EdicionYAutorizacionesMockMvcTest {
 				.param("motivo", "Motivo"))
 			.andExpect(status().isNotFound());
 
-		// La cola solo opera sobre órdenes en RECIBIDA: autorizar y rechazar.
+		// La cola solo opera mientras la orden es editable (RECIBIDA o
+		// EN_PROCESO): autorizar y rechazar sobre una cancelada se rechaza.
 		String folio = crearOrdenConCostura();
 		ordenes.cambiarEstado(folio, EstadoOrden.CANCELADA, "Motivo de prueba",
 				administrador());
@@ -600,13 +850,15 @@ class EdicionYAutorizacionesMockMvcTest {
 				.with(user("duenio").roles("ADMINISTRADOR"))
 				.with(csrf()))
 			.andExpect(status().isUnprocessableEntity())
-			.andExpect(content().string(containsString("solo opera sobre órdenes en RECIBIDA")));
+			.andExpect(content().string(containsString(
+					"solo opera sobre órdenes en RECIBIDA o EN_PROCESO")));
 		mockMvc.perform(post("/autorizaciones/" + folio + "/1/rechazar")
 				.with(user("duenio").roles("ADMINISTRADOR"))
 				.with(csrf())
 				.param("motivo", "Motivo"))
 			.andExpect(status().isUnprocessableEntity())
-			.andExpect(content().string(containsString("solo opera sobre órdenes en RECIBIDA")));
+			.andExpect(content().string(containsString(
+					"solo opera sobre órdenes en RECIBIDA o EN_PROCESO")));
 		assertThat(auditoria.contar("ORDEN", "COSTURA_AUTORIZADA", null, null, null))
 			.isEqualTo(autorizadasAntes);
 	}
@@ -628,8 +880,10 @@ class EdicionYAutorizacionesMockMvcTest {
 				.param("motivo", "Motivo"))
 			.andExpect(status().isForbidden());
 
-		mockMvc.perform(post("/ordenes/quitar-linea")
-				.with(user("operadora.uno").roles("OPERADOR")))
+		mockMvc.perform(post("/ordenes/vista-previa")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.param("lineas[0].servicioId", String.valueOf(servicio("LAVADO").id()))
+				.param("lineas[0].pesoGramos", "6.2"))
 			.andExpect(status().isForbidden());
 	}
 
@@ -673,7 +927,8 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andReturn().getResponse().getContentAsString();
 		assertThat(parametro(precargada, "lineas[0].varianteId"))
 			.isEqualTo(String.valueOf(varianteId));
-		assertThat(parametro(precargada, "lineas[0].montoCentavos")).isEqualTo("15000");
+		// El monto precargado se pinta en pesos, como lo captura el mostrador.
+		assertThat(parametro(precargada, "lineas[0].montoCentavos")).isEqualTo("150.00");
 
 		// Round-trip: el monto capturado sobrevive al guardado.
 		var guardar = post("/ordenes/" + folio + "/editar")
@@ -711,7 +966,7 @@ class EdicionYAutorizacionesMockMvcTest {
 			String nombre = "lineas[0]." + campo;
 			String valor = parametro(precargada, nombre);
 			if (campo.equals("pesoGramos")) {
-				valor = "5000";
+				valor = "5";
 			}
 			if (campo.equals("descripcion")) {
 				valor = "Lavado de ropa 5 kg";
@@ -760,46 +1015,43 @@ class EdicionYAutorizacionesMockMvcTest {
 
 	@Test
 	@Order(17)
-	void guardarSinAgregarLaLineaResponde422YConservaLoTecleado() throws Exception {
+	void guardarConLaMatrizVaciaResponde422SinCrearOrden() throws Exception {
 		long ordenesAntes = contarOrdenes();
-		Servicio lavado = servicio("LAVADO");
-		VarianteServicio normal = variante(lavado, "Normal");
 
-		// Servicio elegido en el bloque «Agregar línea», pero sin agregarlo:
-		// el total mostrado no incluía la línea y no se guarda a escondidas.
+		// Ninguna fila con importe: el guardado se bloquea con un mensaje
+		// claro, sin consumir folio (reporte UX §4).
 		MvcResult resultado = mockMvc.perform(post("/ordenes/nueva")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
-				.param("clienteId", String.valueOf(clienteId))
-				.param("servicioId", String.valueOf(lavado.id()))
-				.param("varianteId", String.valueOf(normal.id()))
-				.param("peso", "6.2")
-				.param("cargas", "2"))
+				.param("clienteId", String.valueOf(clienteId)))
 			.andExpect(status().isUnprocessableEntity())
 			.andExpect(view().name("ordenes/nueva"))
 			.andExpect(content().string(containsString(
-					"Agregue la línea con el botón Agregar línea antes de guardar")))
+					"Agregue al menos un servicio con los botones de arriba.")))
 			.andReturn();
 
-		// Nada se creó y lo tecleado sigue en la nota.
+		// Nada se creó y la nota se repinta completa con el cliente elegido y
+		// el estado vacío de la nota por botones (ADR-055).
 		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
 		String repintada = resultado.getResponse().getContentAsString();
-		assertThat(parametro(repintada, "peso")).isEqualTo("6.2");
 		assertThat(parametro(repintada, "clienteId")).isEqualTo(String.valueOf(clienteId));
-		assertThat(repintada).contains("selected=\"selected\"");
+		assertThat(repintada).contains("Elija un servicio con los botones de arriba");
 	}
 
 	@Test
 	@Order(18)
 	void elTotalMostradoEsIgualAlTotalGuardado() throws Exception {
 		Servicio lavado = servicio("LAVADO");
-		String previa = mockMvc.perform(post("/ordenes/nueva/lineas")
+		String previa = mockMvc.perform(post("/ordenes/vista-previa")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
-				.param("servicioId", String.valueOf(lavado.id()))
-				.param("varianteId", String.valueOf(variante(lavado, "Normal").id()))
-				.param("peso", "6.2")
-				.param("cargas", "2"))
+				.param("lineas[0].servicioId", String.valueOf(lavado.id()))
+				.param("lineas[0].varianteId", String.valueOf(variante(lavado, "Normal").id()))
+				.param("lineas[0].cantidad", "1")
+				.param("lineas[0].pesoGramos", "6.2")
+				.param("lineas[0].cargas", "2")
+				.param("lineas[0].montoCentavos", "0")
+				.param("lineas[0].descripcion", ""))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 		String totalPrevio = totalEn(previa);
@@ -834,35 +1086,38 @@ class EdicionYAutorizacionesMockMvcTest {
 		assertThat(ordenes.porFolio(folio, operador()).items().get(0).autorizadoPor())
 			.isEqualTo(operadorId);
 
-		// El administrador agrega una línea de tenis desde la edición.
+		// El administrador agrega una línea de tenis desde la edición con el
+		// botón del catálogo (ADR-055): la nota resultante trae las dos
+		// filas y de ahí se guarda el round-trip.
 		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
 				.with(user("duenio").roles("ADMINISTRADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 		Servicio tenis = servicio("TENIS");
-		var agregar = post("/ordenes/nueva/lineas")
+		// La nota de edición precarga las filas persistidas y trae los
+		// mismos botones que la captura (ADR-055).
+		assertThat(filaRenderizada(precargada, 0)).containsKey("lineas[0].servicioId");
+		assertThat(precargada).contains(">Lavado</button>", ">Costura</button>",
+				">+ Servicio a Domicilio</button>");
+
+		var agregar = post("/ordenes/vista-previa")
 			.with(user("duenio").roles("ADMINISTRADOR"))
-			.with(csrf());
-		for (String campo : CAMPOS_LINEA) {
-			String nombre = "lineas[0]." + campo;
-			agregar.param(nombre, parametro(precargada, nombre));
-		}
-		agregar.param("servicioId", String.valueOf(tenis.id()))
-			.param("varianteId", String.valueOf(variante(tenis, "Único").id()))
-			.param("cantidad", "2");
-		String completa = mockMvc.perform(agregar)
+			.with(csrf())
+			.param("folio", folio)
+			.param("agregar", String.valueOf(tenis.id()))
+			.param("variante", String.valueOf(variante(tenis, "Único").id()));
+		filaRenderizada(precargada, 0).forEach((nombre, valor) -> agregar.param(nombre, valor));
+		String conNueva = mockMvc.perform(agregar)
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 
 		var guardar = post("/ordenes/" + folio + "/editar")
 			.with(user("duenio").roles("ADMINISTRADOR"))
 			.with(csrf());
-		for (int fila = 0; fila < 2; fila++) {
-			for (String campo : CAMPOS_LINEA) {
-				String nombre = "lineas[" + fila + "]." + campo;
-				guardar.param(nombre, parametro(completa, nombre));
-			}
-		}
+		filaRenderizada(conNueva, 0).forEach((nombre, valor) -> guardar.param(nombre, valor));
+		Map<String, String> filaNueva = filaRenderizada(conNueva, 1);
+		filaNueva.put("lineas[1].cantidad", "2");
+		filaNueva.forEach((nombre, valor) -> guardar.param(nombre, valor));
 		mockMvc.perform(guardar)
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
@@ -928,20 +1183,20 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andReturn().getResponse().getContentAsString();
 		assertThat(totalEn(precargada)).isEqualTo("$124.00");
 
-		// Bajo el mínimo: 4999 g → peso facturable 5000 g → $100.00.
-		guardarLineaEditada(folio, precargada, "4999", "Lavado de ropa 4.999 kg");
+		// Bajo el mínimo: 4.999 kg → peso facturable 5000 g → $100.00.
+		guardarLineaEditada(folio, precargada, "4.999", "Lavado de ropa 4.999 kg");
 		Orden editada = ordenes.porFolio(folio, operador());
 		assertThat(editada.items().get(0).peso().gramos()).isEqualTo(4999);
 		assertThat(editada.items().get(0).pesoFacturable().gramos()).isEqualTo(5000);
 		assertThat(editada.total().centavos()).isEqualTo(10000);
 
-		// Medio centavo: 6201 g → $124.02.
+		// Medio centavo: 6.201 kg → $124.02.
 		String otro = crearOrdenBasica();
 		String otroPrecargada = mockMvc.perform(get("/ordenes/" + otro + "/editar")
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
-		guardarLineaEditada(otro, otroPrecargada, "6201", "Lavado de ropa 6.201 kg");
+		guardarLineaEditada(otro, otroPrecargada, "6.201", "Lavado de ropa 6.201 kg");
 		assertThat(ordenes.porFolio(otro, operador()).total().centavos()).isEqualTo(12402);
 	}
 
@@ -987,14 +1242,21 @@ class EdicionYAutorizacionesMockMvcTest {
 	@Test
 	@Order(23)
 	void laEdicionRechazaLineasVaciasYAlSoporte() throws Exception {
-		// Cero líneas:422 y la orden conserva lo que tenía.
+		// Cero líneas con importe: 422 y la orden conserva lo que tenía.
 		String folio = crearOrdenBasica();
 		Orden antes = ordenes.porFolio(folio, operador());
-		mockMvc.perform(post("/ordenes/" + folio + "/editar")
-				.with(user("operadora.uno").roles("OPERADOR"))
-				.with(csrf()))
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		var guardar = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		pegarFila(guardar, precargada, 0, false);
+		mockMvc.perform(guardar)
 			.andExpect(status().isUnprocessableEntity())
-			.andExpect(content().string(containsString("al menos una línea")));
+			.andExpect(content().string(containsString(
+					"Agregue al menos un servicio con los botones de arriba.")));
 		Orden despues = ordenes.porFolio(folio, operador());
 		assertThat(despues.items()).hasSize(antes.items().size());
 		assertThat(despues.total()).isEqualTo(antes.total());
@@ -1007,6 +1269,214 @@ class EdicionYAutorizacionesMockMvcTest {
 				.with(user("soporte.uno").roles("SOPORTE"))
 				.with(csrf()))
 			.andExpect(status().isForbidden());
+	}
+
+	// ------------------------- regresiones HIGH-1 y HIGH-2 de la revisión
+
+	@Test
+	@Order(45)
+	void laColaOperaSobreOrdenesEnProcesoConCosturaPendiente() throws Exception {
+		// Una orden en EN_PROCESO cuya costura vuelve a quedar pendiente por
+		// una edición del administrador debe verse y resolverse en la cola
+		// (HIGH-1); solo CANCELADA/LISTA quedan fuera.
+		String folio = crearOrdenConCostura();
+		mockMvc.perform(post("/autorizaciones/" + folio + "/1/autorizar")
+				.with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.EN_PROCESO);
+
+		Servicio costura = servicio("COSTURA");
+		ordenes.editar(folio,
+				List.of(new LineaSolicitada(costura.id(), null, 1, 0, 1,
+						"Ajuste de falda", null, 12000)),
+				administrador());
+		Orden enProceso = ordenes.porFolio(folio, operador());
+		assertThat(enProceso.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(ordenes.costuraPendiente(enProceso)).isTrue();
+
+		mockMvc.perform(get("/autorizaciones").with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(folio)))
+			.andExpect(content().string(containsString("$120.00")));
+
+		mockMvc.perform(post("/autorizaciones/" + folio + "/1/rechazar")
+				.with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf())
+				.param("motivo", "Monto por revisar"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/autorizaciones?aviso=rechazada"));
+		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isTrue();
+
+		mockMvc.perform(post("/autorizaciones/" + folio + "/1/autorizar")
+				.with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		Orden finalOrden = ordenes.porFolio(folio, operador());
+		assertThat(ordenes.costuraPendiente(finalOrden)).isFalse();
+		assertThat(finalOrden.items().get(0).autorizadoPor()).isEqualTo(adminId);
+		assertThat(finalOrden.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+	}
+
+	@Test
+	@Order(46)
+	void renombrarLaDescripcionNoEvadeElControlDelMontoVariable() throws Exception {
+		// HIGH-2: cambiar la descripción a la vez que el monto ya no escapa
+		// al control; el emparejamiento es por posición, servicio y variante.
+		Servicio tintoreria = servicio("TINTORERIA");
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1,
+						"Traje de lana", null, 15000)),
+				null, null, operador());
+		String precargada = mockMvc.perform(get("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		var operadorGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf());
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[0]." + campo;
+			String valor = parametro(precargada, nombre);
+			if (campo.equals("montoCentavos")) {
+				valor = "120.00";
+			}
+			if (campo.equals("descripcion")) {
+				valor = "Traje de lana (renombrado)";
+			}
+			operadorGuarda.param(nombre, valor);
+		}
+		mockMvc.perform(operadorGuarda)
+			.andExpect(status().isForbidden())
+			.andExpect(content().string(containsString(
+					"Solo el administrador puede cambiar el monto")));
+
+		Orden intacta = ordenes.porFolio(folio, operador());
+		assertThat(intacta.items().get(0).descripcion()).isEqualTo("Traje de lana");
+		assertThat(intacta.items().get(0).precioUnitario().centavos()).isEqualTo(15000);
+		assertThat(intacta.total().centavos()).isEqualTo(15000);
+	}
+
+	@Test
+	@Order(47)
+	void enProcesoElOperadorNoAgregaUnaLineaVariableNueva() throws Exception {
+		// HIGH-2: una línea variable nueva en EN_PROCESO fija un monto que
+		// el operador no puede decidir; en RECIBIDA sí puede (queda pendiente
+		// de autorización), pero aquí exige administrador.
+		String folio = crearOrdenBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+		Servicio lavado = servicio("LAVADO");
+		Servicio costura = servicio("COSTURA");
+
+		var operadorGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("operadora.uno").roles("OPERADOR"))
+			.with(csrf())
+			.param("lineas[0].servicioId", String.valueOf(lavado.id()))
+			.param("lineas[0].varianteId", String.valueOf(variante(lavado, "Normal").id()))
+			.param("lineas[0].cantidad", "1")
+			.param("lineas[0].pesoGramos", "6.2")
+			.param("lineas[0].cargas", "2")
+			.param("lineas[0].montoCentavos", "0")
+			.param("lineas[0].descripcion", "Lavado de ropa 6.2 kg")
+			.param("lineas[1].servicioId", String.valueOf(costura.id()))
+			.param("lineas[1].varianteId", "")
+			.param("lineas[1].cantidad", "1")
+			.param("lineas[1].pesoGramos", "0")
+			.param("lineas[1].cargas", "1")
+			.param("lineas[1].montoCentavos", "150.00")
+			.param("lineas[1].descripcion", "Ajuste nuevo");
+		mockMvc.perform(operadorGuarda)
+			.andExpect(status().isForbidden())
+			.andExpect(content().string(containsString(
+					"Solo el administrador puede cambiar el monto")));
+
+		Orden intacta = ordenes.porFolio(folio, operador());
+		assertThat(intacta.items()).hasSize(1);
+		assertThat(intacta.total().centavos()).isEqualTo(12400);
+
+		// El administrador sí agrega la línea; queda pendiente en la cola.
+		var adminGuarda = post("/ordenes/" + folio + "/editar")
+			.with(user("duenio").roles("ADMINISTRADOR"))
+			.with(csrf())
+			.param("lineas[0].servicioId", String.valueOf(lavado.id()))
+			.param("lineas[0].varianteId", String.valueOf(variante(lavado, "Normal").id()))
+			.param("lineas[0].cantidad", "1")
+			.param("lineas[0].pesoGramos", "6.2")
+			.param("lineas[0].cargas", "2")
+			.param("lineas[0].montoCentavos", "0")
+			.param("lineas[0].descripcion", "Lavado de ropa 6.2 kg")
+			.param("lineas[1].servicioId", String.valueOf(costura.id()))
+			.param("lineas[1].varianteId", "")
+			.param("lineas[1].cantidad", "1")
+			.param("lineas[1].pesoGramos", "0")
+			.param("lineas[1].cargas", "1")
+			.param("lineas[1].montoCentavos", "150.00")
+			.param("lineas[1].descripcion", "Ajuste nuevo");
+		mockMvc.perform(adminGuarda)
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+
+		Orden conCostura = ordenes.porFolio(folio, operador());
+		assertThat(conCostura.items()).hasSize(2);
+		assertThat(conCostura.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(ordenes.costuraPendiente(conCostura)).isTrue();
+	}
+
+	@Test
+	@Order(48)
+	void enRecibidaDesplazarUnaLineaVariableLaDejaPendienteDeAutorizacion() throws Exception {
+		// HIGH-2, caso límite: si el operador mueve posiciones en RECIBIDA
+		// para cambiar el monto de una costura ya autorizada, la línea nueva
+		// no coincide con su posición previa y queda pendiente (sin firma):
+		// la cola la muestra con el monto nuevo y solo el administrador puede
+		// autorizarla antes de avanzar la orden (ADR-051, §10).
+		String folio = crearOrdenConCostura();
+		mockMvc.perform(post("/autorizaciones/" + folio + "/1/autorizar")
+				.with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isFalse();
+
+		Servicio lavado = servicio("LAVADO");
+		Servicio costura = servicio("COSTURA");
+		mockMvc.perform(post("/ordenes/" + folio + "/editar")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf())
+				.param("lineas[0].servicioId", String.valueOf(lavado.id()))
+				.param("lineas[0].varianteId", String.valueOf(variante(lavado, "Normal").id()))
+				.param("lineas[0].cantidad", "1")
+				.param("lineas[0].pesoGramos", "6.2")
+				.param("lineas[0].cargas", "2")
+				.param("lineas[0].montoCentavos", "0")
+				.param("lineas[0].descripcion", "Lavado de ropa 6.2 kg")
+				.param("lineas[1].servicioId", String.valueOf(costura.id()))
+				.param("lineas[1].varianteId", "")
+				.param("lineas[1].cantidad", "1")
+				.param("lineas[1].pesoGramos", "0")
+				.param("lineas[1].cargas", "1")
+				.param("lineas[1].montoCentavos", "200.00")
+				.param("lineas[1].descripcion", "Ajuste de falda"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=editada"));
+
+		Orden editada = ordenes.porFolio(folio, operador());
+		assertThat(editada.items()).hasSize(2);
+		OrdenItem costuraEditada = editada.items().get(1);
+		assertThat(costuraEditada.linea()).isEqualTo(2);
+		assertThat(costuraEditada.precioUnitario().centavos()).isEqualTo(20000);
+		assertThat(costuraEditada.autorizadoPor()).isNull();
+		assertThat(ordenes.costuraPendiente(editada)).isTrue();
+
+		mockMvc.perform(get("/autorizaciones").with(user("duenio").roles("ADMINISTRADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(folio)))
+			.andExpect(content().string(containsString("$200.00")));
 	}
 
 	// ------------------------------------------------------------- apoyo
@@ -1051,6 +1521,32 @@ class EdicionYAutorizacionesMockMvcTest {
 			.filter(variante -> variante.nombre().equals(nombre))
 			.findFirst()
 			.orElseThrow();
+	}
+
+	/**
+	 * Pega en la petición los campos de una fila tal como los renderizó el
+	 * servidor. Con {@code llena=false} deja vacías las capturas —como si el
+	 * mostrador las hubiera borrado— pero conserva los identificadores, que
+	 * siempre viajan en la fila.
+	 */
+	private static void pegarFila(MockHttpServletRequestBuilder peticion, String html, int fila,
+			boolean llena) {
+		Map<String, String> campos = filaRenderizada(html, fila);
+		if (!llena) {
+			campos.replaceAll((nombre, valor) -> nombre.endsWith("servicioId")
+					|| nombre.endsWith("varianteId") ? valor : "");
+		}
+		campos.forEach((nombre, valor) -> peticion.param(nombre, valor));
+	}
+
+	/** Los campos de una fila renderizada, listos para reenviar o corregir. */
+	private static Map<String, String> filaRenderizada(String html, int fila) {
+		Map<String, String> campos = new LinkedHashMap<>();
+		for (String campo : CAMPOS_LINEA) {
+			String nombre = "lineas[" + fila + "]." + campo;
+			campos.put(nombre, parametro(html, nombre));
+		}
+		return campos;
 	}
 
 	/** Lee un campo renderizado en una respuesta HTML (patrón del 3A). */

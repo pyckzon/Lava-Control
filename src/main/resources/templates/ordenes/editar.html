@@ -8,22 +8,45 @@
 <main class="contenido">
     <h1 th:text="|Editar orden ${folio}|">Editar orden LAV-2026-000001</h1>
 
-    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
-
     <!--
-      Misma zona de líneas que la captura, precargada desde el snapshot
-      persistido: ocultos lineas[i].*, alta y quitar por HTMX, y el total
-      recalculado por el servidor. Solo guarda si la orden sigue en RECIBIDA.
+      Misma nota por botones que la captura (ADR-055), precargada desde el
+      snapshot persistido: las filas existentes primero y después los
+      botones agregan las que falten. Los totales los recalcula el servidor
+      en cada cambio y al guardar; solo guarda si la orden sigue en RECIBIDA
+      o EN_PROCESO (ADR-056).
     -->
     <form id="form-orden" class="formulario"
           th:action="@{/ordenes/{folio}/editar(folio=${folio})}" method="post">
         <section class="tarjeta">
-            <h2>Líneas</h2>
+            <h2>Servicios</h2>
+            <div class="botones-nivel" id="nivel1">
+                <button type="button" class="secundario" th:each="g : ${menu}"
+                        th:attr="hx-get=@{/ordenes/botones(grupo=${g.clave})}"
+                        hx-target="#nivel" hx-swap="innerHTML"
+                        th:text="${g.nombre}">Lavado</button>
+            </div>
+            <div id="nivel"><!-- Nivel 2/3: se carga con HTMX --></div>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Nota</h2>
             <p class="ayuda">
-                Los cambios se guardan solo si la orden sigue en Recibida. Al
-                guardar, el total se vuelve a calcular en el servidor.
+                Los cambios se guardan solo si la orden sigue en Recibida o en
+                proceso. Al guardar, el total se vuelve a calcular en el
+                servidor.
             </p>
-            <div th:replace="~{fragments/orden :: zonaLineas}"></div>
+            <div th:replace="~{fragments/orden :: nota}"></div>
+            <div th:replace="~{fragments/orden :: diaEntrega}"></div>
+        </section>
+
+        <section class="tarjeta" id="zona-domicilio"
+                 th:if="${domicilioDisponible or panelDomicilio}">
+            <h2 th:if="${!panelDomicilio}">Entrega</h2>
+            <button type="button" class="secundario"
+                    th:if="${domicilioDisponible and !panelDomicilio}"
+                    th:attr="hx-get=@{/ordenes/domicilio/panel}"
+                    hx-target="#zona-domicilio" hx-swap="innerHTML">+ Servicio a Domicilio</button>
+            <th:block th:if="${panelDomicilio}" th:replace="~{fragments/orden :: domicilio}"></th:block>
         </section>
 
         <button type="submit" class="primario" id="guardar">Guardar cambios</button>

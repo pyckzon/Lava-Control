@@ -4,30 +4,34 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Documento de ticket inmutable y ya resuelto (spec §11.3): solo datos
- * calculados y formateados por {@code order} —textos, importes como texto y
- * fechas ya convertidas a la zona del negocio—. Aquí no hay dinero que
- * calcular (ningún {@code Dinero} ni centavos sueltos) ni acceso a la base:
+ * Documento de ticket inmutable y ya resuelto (spec §11.3 y §11.1, ADR-055):
+ * solo datos calculados y formateados por {@code order} —textos, importes
+ * como texto, fechas ya convertidas a la zona del negocio y el cargo de
+ * domicilio en centavos—. Aquí no hay cálculo de dinero ni acceso a la base:
  * el módulo {@code ticket} imprime lo que recibe.
  *
  * <p>Una sola instancia sirve para las tres copias: quién imprime qué es
- * decisión del renderizador según {@link TicketCopy}.</p>
+ * decisión del renderizador según {@link TicketCopy} (CLIENTE sin dirección
+ * ni teléfono, CONTROL con los datos completos del cliente y CANASTA solo
+ * con nombre y servicios sin precios; ADR-055).</p>
  *
- * @param folio          formato {@code LAV-AAAA-000001}; aparece en las tres copias
+ * @param folio          formato {@code LAV-AAAA-000001}; doble ancho en las tres copias
  * @param fecha          fecha de creación ya formateada ({@code dd/MM/yyyy})
  * @param hora           hora de creación ya formateada ({@code HH:mm})
+ * @param fechaEntrega   fecha de entrega estimada; puede ser {@code null}
  * @param negocio        snapshot de la identidad del negocio (ADR-045)
  * @param clienteNombre  nombre del cliente
  * @param clienteTelefono teléfono del cliente; puede ser {@code null} o vacío
+ * @param clienteDireccion domicilio del cliente; puede ser {@code null} o vacío
  * @param operador       nombre de quien creó la orden; va en {@code CONTROL}
  * @param estado         estado de la orden en español (etiqueta de §9)
  * @param lineas         servicios con descripción, cantidad e importe
  * @param total          total ya formateado, por ejemplo {@code $124.00}
  * @param iva            IVA ya formateado; informativo (§11.2)
- * @param notas          notas internas; va en {@code CONTROL}
+ * @param domicilioCentavos cargo de entrega en centavos; 0 si el cliente
+ *                         recoge en el local (ADR-055)
+ * @param notas          notas internas; van en {@code CONTROL}
  * @param planchado      piezas de planchado normal/grande/especial; en {@code CONTROL}
- * @param observaciones  observaciones de lavado; en {@code CANASTA}
- * @param fechaEstimada  fecha de entrega estimada; en {@code CANASTA}
  * @param reimpresion    etiqueta {@code REIMPRESIÓN N.º X} o {@code null} en originales
  * @param numeroReimpresion número de reimpresión (0 en originales); con él el
  *                          PDF se llama {@code …-CLIENTE-R2.pdf} y no
@@ -37,18 +41,19 @@ public record TicketDoc(
 		String folio,
 		String fecha,
 		String hora,
+		String fechaEntrega,
 		Negocio negocio,
 		String clienteNombre,
 		String clienteTelefono,
+		String clienteDireccion,
 		String operador,
 		String estado,
 		List<Linea> lineas,
 		String total,
 		String iva,
+		long domicilioCentavos,
 		String notas,
 		Planchado planchado,
-		String observaciones,
-		String fechaEstimada,
 		String reimpresion,
 		int numeroReimpresion) {
 
@@ -60,6 +65,10 @@ public record TicketDoc(
 		Objects.requireNonNull(lineas, "las líneas no pueden ser nulas");
 		Objects.requireNonNull(total, "el total no puede ser nulo");
 		Objects.requireNonNull(iva, "el IVA no puede ser nulo");
+		if (domicilioCentavos < 0) {
+			throw new IllegalArgumentException(
+					"El cargo de domicilio no puede ser negativo: " + domicilioCentavos);
+		}
 		if (numeroReimpresion < 0) {
 			throw new IllegalArgumentException(
 					"El número de reimpresión no puede ser negativo: " + numeroReimpresion);
@@ -69,9 +78,9 @@ public record TicketDoc(
 
 	/** La misma copia marcada como reimpresión N.º {@code numero} (plan §5.8). */
 	public TicketDoc conReimpresion(String etiqueta, int numero) {
-		return new TicketDoc(folio, fecha, hora, negocio, clienteNombre, clienteTelefono,
-				operador, estado, lineas, total, iva, notas, planchado, observaciones,
-				fechaEstimada, etiqueta, numero);
+		return new TicketDoc(folio, fecha, hora, fechaEntrega, negocio, clienteNombre,
+				clienteTelefono, clienteDireccion, operador, estado, lineas, total, iva,
+				domicilioCentavos, notas, planchado, etiqueta, numero);
 	}
 
 	/** Identidad del negocio capturada en {@code /setup} (ADR-045). */

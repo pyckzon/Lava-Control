@@ -45,6 +45,14 @@ lava:
     columns: ${LAVA_TICKET_COLUMNS:48}
     # Impresora ESC/POS por nombre (javax.print); solo aplica en mode=escpos.
     printer-name: ${LAVA_PRINTER_NAME:}
+  domicilio:
+    # Costo de entrega (plan §5.1.3, ADR-055): valores por defecto; el
+    # operador no los cambia desde la pantalla y cada orden guarda su
+    # snapshot en domicilio_detalle.
+    rendimiento-km-l: ${LAVA_DOMICILIO_RENDIMIENTO:8}
+    precio-litro-centavos: ${LAVA_DOMICILIO_PRECIO_LITRO:2400}
+    margen-por-ciento: ${LAVA_DOMICILIO_MARGEN:35}
+    minimo-centavos: ${LAVA_DOMICILIO_MINIMO:3000}
 
 management:
   endpoints:

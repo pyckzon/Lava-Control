@@ -68,13 +68,20 @@ public record Servicio(
 
 	/**
 	 * ¿Se le puede cobrar, sin mirar si está activo? Al menos una variante
-	 * activa con precio positivo, o tipo {@code PRECIO_VARIABLE} (costura):
-	 * esa variante se cobra lo que acuerde el administrador. También sirve un
-	 * servicio con tramos: el planchado no tiene precio propio en sus
-	 * variantes, el precio lo pone la tabla de tramos (ADR-049).
+	 * activa con precio positivo, o tipo {@code PRECIO_VARIABLE} (costura y
+	 * tintorería, ADR-055): esa variante se cobra lo que acuerde el
+	 * operador. También sirve un servicio con tramos: el planchado no tiene
+	 * precio propio en sus variantes, el precio lo pone la tabla de tramos
+	 * (ADR-049). El domicilio ({@code DOMICILIO_KM}, ADR-055) es cobrable
+	 * aunque no tenga variante: su costo lo pone el panel de km de la
+	 * captura y esta fila solo gatea el botón «+ Servicio a Domicilio»; como
+	 * línea de orden lo sigue rechazando la calculadora (spec §7.1.1).
 	 */
 	public boolean cobrable() {
 		if (tipo == TipoCalculo.PRECIO_VARIABLE) {
+			return true;
+		}
+		if (tipo == TipoCalculo.DOMICILIO_KM) {
 			return true;
 		}
 		if (variantes.stream().anyMatch(VarianteServicio::vendible)) {

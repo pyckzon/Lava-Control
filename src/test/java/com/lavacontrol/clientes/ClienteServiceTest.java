@@ -15,6 +15,7 @@ import org.springframework.security.access.AccessDeniedException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,9 +49,9 @@ class ClienteServiceTest {
 
 	@Test
 	void buscarSinConsultaDevuelveLosActivosYConConsultaFiltra() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
-		repositorio.sembrar(2, "Pedro Ruiz", "555 987 6543", true);
-		repositorio.sembrar(3, "Cliente Inactivo", "555 000 0000", false);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
+		repositorio.sembrar(2, "Pedro Ruiz", "5559876543", true);
+		repositorio.sembrar(3, "Cliente Inactivo", "5550000000", false);
 
 		assertThat(servicio.buscar(null)).extracting(Cliente::nombre)
 			.containsExactly("María Fernández", "Pedro Ruiz");
@@ -63,7 +64,7 @@ class ClienteServiceTest {
 
 	@Test
 	void coincidenciasPorTelefonoIgnoraLaFormaDeEscribirlo() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
 		assertThat(servicio.coincidencias("(555) 123-4567")).hasSize(1);
 		assertThat(servicio.coincidencias("")).isEmpty();
@@ -72,7 +73,7 @@ class ClienteServiceTest {
 
 	@Test
 	void buscarConComodinesDeLikeNoDevuelveClientes() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
 		// Un `%` o `_` tecleado en el mostrador es texto literal, no comodín
 		// (ADR-048): no debe devolver el listado arbitrariamente.
@@ -93,13 +94,13 @@ class ClienteServiceTest {
 
 	@Test
 	void crearGuardaElClienteNormalizadoYAuditaElAlta() {
-		long id = servicio.crear("  María   Fernández ", " 555 123 4567 ", " Calle 1 #2 ",
+		long id = servicio.crear("  María   Fernández ", "5551234567", " Calle 1 #2 ",
 				" Tocar timbre ", false, administrador());
 
 		Cliente creado = repositorio.porId(id).orElseThrow();
 		assertThat(creado.nombre()).isEqualTo("María   Fernández");
 		assertThat(creado.nombreNormalizado()).isEqualTo("maria fernandez");
-		assertThat(creado.telefono()).isEqualTo("555 123 4567");
+		assertThat(creado.telefono()).isEqualTo("5551234567");
 		assertThat(creado.telefonoNormalizado()).isEqualTo("5551234567");
 		assertThat(creado.direccion()).isEqualTo("Calle 1 #2");
 		assertThat(creado.notas()).isEqualTo("Tocar timbre");
@@ -117,16 +118,16 @@ class ClienteServiceTest {
 
 	@Test
 	void operadorTambienPuedeCrearClientes() {
-		long id = servicio.crear("Pedro Ruiz", "555 987 6543", "", "", false, operador());
+		long id = servicio.crear("Pedro Ruiz", "5559876543", "", "", false, operador());
 
 		assertThat(repositorio.porId(id)).isPresent();
 	}
 
 	@Test
 	void crearConTelefonoDuplicadoSinConfirmarAvisaYNoEscribe() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
-		assertThatThrownBy(() -> servicio.crear("Otra Persona", "555 123 4567", "", "", false,
+		assertThatThrownBy(() -> servicio.crear("Otra Persona", "5551234567", "", "", false,
 				operador()))
 			.isInstanceOf(TelefonoDuplicadoException.class)
 			.satisfies(e -> assertThat(((TelefonoDuplicadoException) e).coincidencias())
@@ -138,9 +139,9 @@ class ClienteServiceTest {
 
 	@Test
 	void crearConTelefonoDuplicadoConfirmadoSiEscribePorqueUnaCasaComparteNumero() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
-		long id = servicio.crear("José Fernández", "555 123 4567", "", "", true, operador());
+		long id = servicio.crear("José Fernández", "5551234567", "", "", true, operador());
 
 		assertThat(repositorio.porId(id)).isPresent();
 		assertThat(repositorio.insercionesPorTelefono("5551234567")).isEqualTo(2);
@@ -148,7 +149,7 @@ class ClienteServiceTest {
 
 	@Test
 	void soporteNoPuedeCrearClientes() {
-		assertThatThrownBy(() -> servicio.crear("Alguien", "555 123 4567", "", "", false,
+		assertThatThrownBy(() -> servicio.crear("Alguien", "5551234567", "", "", false,
 				soporte())).isInstanceOf(AccessDeniedException.class);
 
 		assertThat(repositorio.insertados()).isZero();
@@ -156,7 +157,7 @@ class ClienteServiceTest {
 
 	@Test
 	void crearConDatosInvalidosNoEscribe() {
-		assertThatThrownBy(() -> servicio.crear("", "555 123 4567", "", "", false, operador()))
+		assertThatThrownBy(() -> servicio.crear("", "5551234567", "", "", false, operador()))
 			.isInstanceOf(ValidacionException.class)
 			.satisfies(e -> assertThat(((ValidacionException) e).errores())
 				.containsKey("nombre"));
@@ -164,13 +165,64 @@ class ClienteServiceTest {
 		assertThat(repositorio.insertados()).isZero();
 	}
 
+	// ------------------------------------- teléfono y campos opcionales (ADR-058)
+
+	@Test
+	void crearSinTelefonoNiDireccionSeGuardaVacio() {
+		// Solo el nombre es obligatorio: sin teléfono no hay duplicado que
+		// consultar y la dirección vacía se guarda vacía.
+		long id = servicio.crear("Sin Contacto", "", "", "", false, operador());
+
+		Cliente creado = repositorio.porId(id).orElseThrow();
+		assertThat(creado.nombre()).isEqualTo("Sin Contacto");
+		assertThat(creado.telefono()).isEmpty();
+		assertThat(creado.telefonoNormalizado()).isEmpty();
+		assertThat(creado.direccion()).isEmpty();
+		assertThat(auditoria.todasPorOrdenDeId()).singleElement()
+			.satisfies(evento -> assertThat(evento.accion()).isEqualTo("CLIENTE_CREADO"));
+	}
+
+	@Test
+	void crearConTelefonoInvalidoSeRechazaSinPersistir() {
+		// ADR-058:9 o11 dígitos y cualquier letra, espacio, guion o
+		// paréntesis se rechazan; no se escribe nada, ni el nombre.
+		String motivo = "Escriba un teléfono de 10 dígitos, sin espacios ni símbolos.";
+		for (String invalido : List.of("123456789", "12345678901", "555123456X",
+				"555 1234567", "555-123-4567", "(555)1234567")) {
+			assertThatThrownBy(() -> servicio.crear("Cliente Mal Telefonado", invalido,
+					"", "", false, operador()))
+				.isInstanceOf(ValidacionException.class)
+				.satisfies(e -> assertThat(((ValidacionException) e).errores())
+					.containsEntry("telefono", motivo));
+		}
+
+		assertThat(repositorio.insertados()).isZero();
+		assertThat(auditoria.todasPorOrdenDeId()).isEmpty();
+	}
+
+	@Test
+	void editarAVacioBorraElTelefonoSinConsultarDuplicados() {
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
+		repositorio.sembrar(2, "Pedro Ruiz", "5559876543", true);
+
+		// Vaciar el teléfono no es duplicado de nadie: se borra y se audita.
+		servicio.editar(1, "María Fernández", "", "Calle Nueva #1", "", false, operador());
+
+		Cliente editado = repositorio.porId(1).orElseThrow();
+		assertThat(editado.telefono()).isEmpty();
+		assertThat(editado.telefonoNormalizado()).isEmpty();
+		assertThat(editado.direccion()).isEqualTo("Calle Nueva #1");
+		assertThat(auditoria.todasPorOrdenDeId()).singleElement()
+			.satisfies(evento -> assertThat(evento.accion()).isEqualTo("CLIENTE_EDITADO"));
+	}
+
 	// -------------------------------------------------------------- editar
 
 	@Test
 	void editarCambiaLosDatosYAuditaElAntesYElDespues() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
-		servicio.editar(1, "María F. López", "555 765 4321", "Calle 9 #9", "Nueva nota",
+		servicio.editar(1, "María F. López", "5557654321", "Calle 9 #9", "Nueva nota",
 				false, operador());
 
 		Cliente editado = repositorio.porId(1).orElseThrow();
@@ -179,34 +231,34 @@ class ClienteServiceTest {
 
 		assertThat(auditoria.todasPorOrdenDeId()).singleElement().satisfies(evento -> {
 			assertThat(evento.accion()).isEqualTo("CLIENTE_EDITADO");
-			assertThat(evento.antes()).contains("\"telefono\":\"555 123 4567\"");
-			assertThat(evento.despues()).contains("\"telefono\":\"555 765 4321\"");
+			assertThat(evento.antes()).contains("\"telefono\":\"5551234567\"");
+			assertThat(evento.despues()).contains("\"telefono\":\"5557654321\"");
 		});
 	}
 
 	@Test
 	void editarConDatosInvalidosNoEscribeNiAudita() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
 		assertThatThrownBy(() -> servicio.editar(1, "María", "123", "", "", false, operador()))
 			.isInstanceOf(ValidacionException.class);
 
-		assertThat(repositorio.porId(1).orElseThrow().telefono()).isEqualTo("555 123 4567");
+		assertThat(repositorio.porId(1).orElseThrow().telefono()).isEqualTo("5551234567");
 		assertThat(auditoria.todasPorOrdenDeId()).isEmpty();
 	}
 
 	@Test
 	void editarUnClienteInexistenteLanzaNoEncontrado() {
-		assertThatThrownBy(() -> servicio.editar(99, "María", "555 123 4567", "", "",
+		assertThatThrownBy(() -> servicio.editar(99, "María", "5551234567", "", "",
 				false, operador())).isInstanceOf(NoEncontradoException.class);
 	}
 
 	@Test
 	void editarHaciaElTelefonoDeOtroClienteAvisaSinConfirmarYNoEscribe() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
-		repositorio.sembrar(2, "Pedro Ruiz", "555 987 6543", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
+		repositorio.sembrar(2, "Pedro Ruiz", "5559876543", true);
 
-		assertThatThrownBy(() -> servicio.editar(1, "María Fernández", "555 987 6543", "", "",
+		assertThatThrownBy(() -> servicio.editar(1, "María Fernández", "5559876543", "", "",
 				false, operador()))
 			.isInstanceOf(TelefonoDuplicadoException.class)
 			.satisfies(e -> assertThat(((TelefonoDuplicadoException) e).coincidencias())
@@ -219,10 +271,10 @@ class ClienteServiceTest {
 
 	@Test
 	void editarHaciaUnTelefonoDuplicadoConfirmadoSiActualiza() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
-		repositorio.sembrar(2, "Pedro Ruiz", "555 987 6543", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
+		repositorio.sembrar(2, "Pedro Ruiz", "5559876543", true);
 
-		servicio.editar(1, "María Fernández", "(555) 987-6543", "", "", true, operador());
+		servicio.editar(1, "María Fernández", "5559876543", "", "", true, operador());
 
 		assertThat(repositorio.porId(1).orElseThrow().telefonoNormalizado())
 			.isEqualTo("5559876543");
@@ -230,9 +282,9 @@ class ClienteServiceTest {
 
 	@Test
 	void editarHaciaUnTelefonoLibreNoLanzaAunqueNoSeConfirme() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
-		servicio.editar(1, "María Fernández", "555 000 0000", "", "", false, operador());
+		servicio.editar(1, "María Fernández", "5550000000", "", "", false, operador());
 
 		assertThat(repositorio.porId(1).orElseThrow().telefonoNormalizado())
 			.isEqualTo("5550000000");
@@ -242,10 +294,10 @@ class ClienteServiceTest {
 	void editarManteniendoElMismoTelefonoNoConsultaDuplicados() {
 		// Dos clientes comparten el número: si se consultara, el propio id
 		// quedaría excluido y este cambio no debería avisar igualmente.
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
-		repositorio.sembrar(2, "Pedro Ruiz", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
+		repositorio.sembrar(2, "Pedro Ruiz", "5551234567", true);
 
-		servicio.editar(1, "María F. López", " 555 123 4567 ", "", "", false, operador());
+		servicio.editar(1, "María F. López", "5551234567", "", "", false, operador());
 
 		Cliente editado = repositorio.porId(1).orElseThrow();
 		assertThat(editado.nombreNormalizado()).isEqualTo("maria f. lopez");
@@ -254,19 +306,19 @@ class ClienteServiceTest {
 
 	@Test
 	void soporteNoPuedeEditarClientes() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
-		assertThatThrownBy(() -> servicio.editar(1, "María", "555 765 4321", "", "", false,
+		assertThatThrownBy(() -> servicio.editar(1, "María", "5557654321", "", "", false,
 				soporte())).isInstanceOf(AccessDeniedException.class);
 
-		assertThat(repositorio.porId(1).orElseThrow().telefono()).isEqualTo("555 123 4567");
+		assertThat(repositorio.porId(1).orElseThrow().telefono()).isEqualTo("5551234567");
 	}
 
 	// ---------------------------------------------------------- desactivar
 
 	@Test
 	void soloElAdministradorPuedeDesactivarYQuedaAuditado() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", true);
+		repositorio.sembrar(1, "María Fernández", "5551234567", true);
 
 		assertThatThrownBy(() -> servicio.desactivar(1, operador()))
 			.isInstanceOf(AccessDeniedException.class);
@@ -283,7 +335,7 @@ class ClienteServiceTest {
 
 	@Test
 	void desactivarUnClienteYaInactivoNoDuplicaEventos() {
-		repositorio.sembrar(1, "María Fernández", "555 123 4567", false);
+		repositorio.sembrar(1, "María Fernández", "5551234567", false);
 
 		servicio.desactivar(1, administrador());
 
@@ -294,33 +346,43 @@ class ClienteServiceTest {
 
 	@Test
 	void validarNombreEnSuLimiteDeOchentaEsValidoYElOchentaYUnoNo() {
-		assertThat(servicio.validar("n".repeat(80), "555 123 4567", "", "")).isEmpty();
-		assertThat(servicio.validar("n".repeat(81), "555 123 4567", "", ""))
+		assertThat(servicio.validar("n".repeat(80), "5551234567", "", "")).isEmpty();
+		assertThat(servicio.validar("n".repeat(81), "5551234567", "", ""))
 			.containsKey("nombre");
 	}
 
 	@Test
-	void validarTelefonoEnSusLimitesDeSieteYVeinteCaracteres() {
-		assertThat(servicio.validar("María", "1234567", "", "")).isEmpty();
-		assertThat(servicio.validar("María", "+52 (55) 0102-0301", "", "")).isEmpty();
-		assertThat(servicio.validar("María", "123456", "", "")).containsKey("telefono");
-		assertThat(servicio.validar("María", "+52 (55) 0102-03017X", "", ""))
-			.containsKey("telefono");
-	}
+	void validarTelefonoOVacioEsValidoYElFormatoIncorrectoSeRechaza() {
+		// ADR-058: opcional; si viene, exactamente10 dígitos.
+		assertThat(servicio.validar("María", "", "", "")).isEmpty();
+		assertThat(servicio.validar("María", null, "", "")).isEmpty();
+		assertThat(servicio.validar("María", "5551234567", "", "")).isEmpty();
 
-	@Test
-	void validarTelefonoConMenosDeSieteDigitosSeRechazaAunqueTengaVeinteCaracteres() {
-		assertThat(servicio.validar("María", "1 2 3 4 5 6", "", ""))
-			.containsEntry("telefono", "El teléfono debe tener al menos 7 dígitos.");
+		// El motivo es único, va junto al campo y no se corrige en silencio.
+		String motivo = "Escriba un teléfono de 10 dígitos, sin espacios ni símbolos.";
+		assertThat(servicio.validar("María", "123456789", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "12345678901", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "555123456X", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "555 1234567", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "555-123-4567", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "(555)1234567", "", ""))
+			.containsEntry("telefono", motivo);
+		assertThat(servicio.validar("María", "5551234567 ", "", ""))
+			.containsEntry("telefono", motivo);
 	}
 
 	@Test
 	void validarDireccionYNotasEnSusLimites() {
-		assertThat(servicio.validar("María", "555 123 4567", "d".repeat(120), "n".repeat(300)))
+		assertThat(servicio.validar("María", "5551234567", "d".repeat(120), "n".repeat(300)))
 			.isEmpty();
-		assertThat(servicio.validar("María", "555 123 4567", "d".repeat(121), ""))
+		assertThat(servicio.validar("María", "5551234567", "d".repeat(121), ""))
 			.containsKey("direccion");
-		assertThat(servicio.validar("María", "555 123 4567", "", "n".repeat(301)))
+		assertThat(servicio.validar("María", "5551234567", "", "n".repeat(301)))
 			.containsKey("notas");
 	}
 
@@ -328,9 +390,10 @@ class ClienteServiceTest {
 	void validarCamposObligatoriosNulos() {
 		Map<String, String> errores = servicio.validar(null, null, null, null);
 
-		assertThat(errores).containsOnlyKeys("nombre", "telefono");
-		assertThat(errores.values()).allSatisfy(m -> assertThat(m)
-			.isEqualTo("Este campo es obligatorio."));
+		// Solo el nombre es obligatorio: teléfono y dirección son opcionales
+		// (ADR-058), así que un teléfono nulo no es un error.
+		assertThat(errores).containsOnlyKeys("nombre");
+		assertThat(errores.get("nombre")).isEqualTo("Este campo es obligatorio.");
 	}
 
 	// ---------------------------------------------------------- normalizar

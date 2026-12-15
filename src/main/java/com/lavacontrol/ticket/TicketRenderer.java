@@ -1,5 +1,7 @@
 package com.lavacontrol.ticket;
 
+import com.lavacontrol.shared.web.Formato;
+
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
 import java.text.Normalizer;
@@ -37,6 +39,14 @@ public final class TicketRenderer {
 	/** El separador del ticket: guiones, exacto al ancho de las columnas. */
 	private static final String SEPARADOR = "-";
 
+	/** Leyenda de la copia del cliente (spec §11.1, ADR-055). */
+	private static final String LEYENDA_QUINCE_DIAS =
+			"15 días después de la fecha de entrega no nos hacemos responsables "
+					+ "de sus pertenencias.";
+
+	/** Formato de los importes que llegan en centavos (el cargo de domicilio). */
+	private static final Formato FORMATO = new Formato();
+
 	/** Columnas mínimas para que quepan descripción, cantidad e importe. */
 	private static final int MINIMO_COLUMNAS = 24;
 
@@ -65,40 +75,66 @@ public final class TicketRenderer {
 		Objects.requireNonNull(copia, "la copia no puede ser nula");
 
 		List<Linea> salida = new ArrayList<>();
+		boolean canasta = copia == TicketCopy.CANASTA;
+		boolean control = copia == TicketCopy.CONTROL;
 
-		// Encabezado del negocio (spec §11.2), centrado y truncado al ancho.
+		// Encabezado (spec §11.2, ADR-055): el nombre siempre; dirección y
+		// teléfono del negocio solo en CONTROL —CLIENTE y CANASTA van sin
+		// dirección ni teléfono, ni del negocio ni del cliente—.
 		agregarCentrada(salida, doc.negocio().nombre());
-		agregarCentrada(salida, doc.negocio().direccion());
-		if (!vacio(doc.negocio().telefono())) {
-			agregarCentrada(salida, "Tel. " + doc.negocio().telefono());
+		if (control) {
+			agregarCentrada(salida, doc.negocio().direccion());
+			if (!vacio(doc.negocio().telefono())) {
+				agregarCentrada(salida, "Tel. " + doc.negocio().telefono());
+			}
 		}
 		if (!vacio(doc.negocio().lema())) {
 			agregarCentrada(salida, '"' + doc.negocio().lema() + '"');
 		}
 		salida.add(linea(SEPARADOR.repeat(columnas)));
 
-		boolean canasta = copia == TicketCopy.CANASTA;
-		boolean folioGrande = copia != TicketCopy.CLIENTE;
-		String etiquetaFolio = canasta ? doc.folio() : "Folio: " + doc.folio();
-		salida.add(new Linea(acortar(limpiar(etiquetaFolio), anchoDeFolio(folioGrande)),
-				folioGrande));		if (!vacio(doc.reimpresion())) {
+		// Folio doble ancho en las tres copias (ADR-055): su texto viene sin
+		// relleno y lo centra el adaptador.
+		salida.add(new Linea(acortar(limpiar(doc.folio()), anchoDeFolio(true)), true));
+		if (!vacio(doc.reimpresion())) {
 			salida.add(linea(doc.reimpresion()));
 		}
 		if (!canasta) {
-			// CANASTA no lleva fecha de creación (spec §11.1).
 			salida.add(linea("Fecha: " + doc.fecha()));
-			if (copia == TicketCopy.CONTROL) {
+			if (control) {
 				salida.add(linea("Hora: " + doc.hora()));
+			}
+			if (!vacio(doc.fechaEntrega())) {
+				salida.add(linea("Entrega: " + doc.fechaEntrega()));
 			}
 		}
 		salida.add(linea("Cliente: " + doc.clienteNombre()));
-		if (!vacio(doc.clienteTelefono())) {
-			salida.add(linea("Tel: " + doc.clienteTelefono()));
+		if (control) {
+			// CONTROL con los datos completos del cliente (ADR-055).
+			if (!vacio(doc.clienteDireccion())) {
+				salida.add(linea("Domicilio: " + doc.clienteDireccion()));
+			}
+			if (!vacio(doc.clienteTelefono())) {
+				salida.add(linea("Tel: " + doc.clienteTelefono()));
+			}
 		}
 		salida.add(linea(SEPARADOR.repeat(columnas)));
 
 		for (TicketDoc.Linea item : doc.lineas()) {
 			salida.add(lineaServicio(item, canasta));
+		}
+		// Servicio a domicilio (ADR-055): renglón con su costo en CLIENTE y
+		// CONTROL; en CANASTA solo el texto del servicio.
+		if (doc.domicilioCentavos() > 0) {
+			if (canasta) {
+				salida.add(linea("Servicio a domicilio"));
+			}
+			else {
+				salida.add(lineaServicio(
+						new TicketDoc.Linea("Servicio a domicilio", null,
+								FORMATO.pesos(doc.domicilioCentavos())),
+						false));
+			}
 		}
 		salida.add(linea(SEPARADOR.repeat(columnas)));
 
@@ -108,9 +144,12 @@ public final class TicketRenderer {
 		}
 
 		switch (copia) {
-			case CLIENTE -> salida.add(linea("Recoger con este ticket."));
+			// Leyenda de15 días en la copia del cliente (ADR-055).
+			case CLIENTE -> agregarEnvuelta(salida, LEYENDA_QUINCE_DIAS);
 			case CONTROL -> agregarControl(salida, doc);
-			case CANASTA -> agregarCanasta(salida, doc);
+			// CANASTA: solo nombre, servicios sin precios y folio (ADR-055).
+			case CANASTA -> {
+			}
 		}
 
 		return conAnchoLimitado(salida);
@@ -194,17 +233,6 @@ public final class TicketRenderer {
 			salida.add(linea("Planchado: normal " + p.normal() + ", grande " + p.grande()
 					+ ", especial " + p.especial()));
 		}
-	}
-
-	/** Extras de {@code CANASTA}: observaciones, fecha estimada y entrega (§11.1). */
-	private void agregarCanasta(List<Linea> salida, TicketDoc doc) {
-		if (!vacio(doc.observaciones())) {
-			agregarEnvuelta(salida, "Observaciones: " + doc.observaciones());
-		}
-		if (!vacio(doc.fechaEstimada())) {
-			salida.add(linea("Fecha estimada: " + doc.fechaEstimada()));
-		}
-		salida.add(linea("[ ] Entregado"));
 	}
 
 	/** Una línea de texto normal: saneada y nunca más ancha que el ticket. */

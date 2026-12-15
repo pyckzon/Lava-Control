@@ -18,6 +18,8 @@ import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
 import com.lavacontrol.shared.Reloj;
+import com.lavacontrol.shared.LavaDomicilioProperties;
+import com.lavacontrol.ticket.TicketDoc;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -107,6 +109,14 @@ class IntegracionOrdenTest {
 	@Autowired
 	private JdbcClient jdbc;
 
+	/** Parámetros de la fórmula: una prueba los cambia y los restaura. */
+	@Autowired
+	private LavaDomicilioProperties domicilio;
+
+	/** Fábrica del documento de ticket: se lee lo que se imprimiría (§11.3). */
+	@Autowired
+	private OrdenTicketDocFactory tickets;
+
 	private long adminId;
 	private long operadorId;
 	private long soporteId;
@@ -128,7 +138,7 @@ class IntegracionOrdenTest {
 			soporteId = usuarios.porUsername("soporte.uno").orElseThrow().id();
 		}
 		if (clientes.coincidencias("5551234567").isEmpty()) {
-			clienteId = clientes.crear("Cliente de Prueba", "555 123 4567", "", "", false,
+			clienteId = clientes.crear("Cliente de Prueba", "5551234567", "", "", false,
 					operador());
 		}
 		else {
@@ -583,7 +593,7 @@ class IntegracionOrdenTest {
 	@Test
 	@Order(16)
 	void unClienteInactivoNoAceptaOrdenesNuevas() {
-		long bajaId = clientes.crear("Cliente Baja", "555 987 6543", "", "", false, operador());
+		long bajaId = clientes.crear("Cliente Baja", "5559876543", "", "", false, operador());
 		clientes.desactivar(bajaId, administrador());
 		Servicio lavado = servicio("LAVADO");
 
@@ -714,6 +724,371 @@ class IntegracionOrdenTest {
 			.isEqualTo(EstadoOrden.RECIBIDA);
 	}
 
+	@Test
+	@Order(22)
+	void crearConDomicilioCobraUnaVezYGuardaElSnapshot() {
+		long conDomicilio = clientes.crear("Cliente con Domicilio", "5554443333",
+				"Calle Sintética #10", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+
+		String folio = ordenes.crear(conDomicilio,
+				List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+						6200, 2, "Lavado 6.2 kg")),
+				null, null, 5000L, operador());
+
+		Orden orden = ordenes.porFolio(folio, operador());
+		//5 km → $81.00; total = subtotal + domicilio (spec §7.1) y el IVA
+		// calculado sobre ese total: roundHalfUp(20500 × 16, 116) = 2828.
+		assertThat(orden.domicilio().centavos()).isEqualTo(8100);
+		assertThat(orden.domicilioMetros()).isEqualTo(5000L);
+		assertThat(orden.total().centavos()).isEqualTo(20500);
+		assertThat(orden.iva().centavos()).isEqualTo(2828);
+
+		// El snapshot guarda km, parámetros y desglose para siempre (ADR-055).
+		assertThat(orden.domicilioDetalle()).contains("\"metros_ida\":5000")
+			.contains("\"costo_centavos\":8100")
+			.contains("\"precio_litro_centavos\":2400")
+			.contains("\"factor_viaje\":4")
+			.contains("\"minimo_aplicado\":false");
+		// Una sola vez por orden: el cargo vive en la orden, no en las líneas.
+		assertThat(orden.items()).hasSize(1);
+	}
+
+	@Test
+	@Order(23)
+	void unClienteSinDireccionOtelefonoNoPuedeRecibirDomicilio() {
+		Servicio lavado = servicio("LAVADO");
+		LineaSolicitada linea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado 6.2 kg");
+
+		// El cliente de prueba no tiene dirección: rechazo claro y sin folio.
+		long ordenesAntes = contarOrdenes();
+		assertThatThrownBy(() -> ordenes.crear(clienteId, List.of(linea), null, null, 5000L,
+				operador()))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("dirección y teléfono");
+		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
+
+		// Con dirección pero sin teléfono, tampoco: el teléfono lo limpia
+		// esta prueba por SQL porque el alta lo exige como obligatorio.
+		long sinTelefono = clientes.crear("Cliente Sin Teléfono", "5550001112",
+				"Calle Uno #1", "", false, operador());
+		jdbc.sql("UPDATE cliente SET telefono = '', telefono_normalizado = '' WHERE id = :id")
+			.param("id", sinTelefono)
+			.update();
+		assertThatThrownBy(() -> ordenes.crear(sinTelefono, List.of(linea), null, null, 5000L,
+				operador()))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("dirección y teléfono");
+		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
+	}
+
+	@Test
+	@Order(24)
+	void elSnapshotDelDomicilioNoCambiaSiSubeLaGasolina() {
+		long conDomicilio = clientes.crear("Cliente Estable", "5555551212",
+				"Calle Dos #2", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		LineaSolicitada linea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado 6.2 kg");
+
+		String vieja = ordenes.crear(conDomicilio, List.of(linea), null, null, 5000L,
+				operador());
+		assertThat(ordenes.porFolio(vieja, operador()).domicilio().centavos()).isEqualTo(8100);
+
+		// Sube la gasolina: la orden nueva cobra con el parámetro nuevo.
+		domicilio.setPrecioLitroCentavos(2600);
+		try {
+			String nueva = ordenes.crear(conDomicilio, List.of(linea), null, null, 5000L,
+					operador());
+			assertThat(ordenes.porFolio(nueva, operador()).domicilio().centavos())
+				.isEqualTo(8800);
+
+			// …y la vieja conserva su snapshot con el precio con el que se
+			// calculó: la subida no reescribe órdenes históricas.
+			Orden historica = ordenes.porFolio(vieja, operador());
+			assertThat(historica.domicilio().centavos()).isEqualTo(8100);
+			assertThat(historica.domicilioDetalle())
+				.contains("\"precio_litro_centavos\":2400");
+		}
+		finally {
+			domicilio.setPrecioLitroCentavos(2400);
+		}
+	}
+
+	@Test
+	@Order(25)
+	void editarPuedeQuitarYRestablecerElDomicilio() {
+		long conDomicilio = clientes.crear("Cliente Que Cambia", "5556667788",
+				"Calle Tres #3", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		LineaSolicitada linea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado 6.2 kg");
+
+		String folio = ordenes.crear(conDomicilio, List.of(linea), null, null, 5000L,
+				operador());
+
+		// El cliente recoge en el local: quitar el domicilio baja el total.
+		Orden sinDomicilio = ordenes.editar(folio, List.of(linea), null, operador());
+		assertThat(sinDomicilio.domicilio().centavos()).isZero();
+		assertThat(sinDomicilio.domicilioMetros()).isNull();
+		assertThat(sinDomicilio.domicilioDetalle()).isNull();
+		assertThat(sinDomicilio.total().centavos()).isEqualTo(12400);
+
+		// Vuelve la entrega con otros km:3 km → $49.00 (ceil a peso).
+		Orden conOtra = ordenes.editar(folio, List.of(linea), 3000L, operador());
+		assertThat(conOtra.domicilio().centavos()).isEqualTo(4900);
+		assertThat(conOtra.domicilioMetros()).isEqualTo(3000L);
+		assertThat(conOtra.total().centavos()).isEqualTo(17300);
+	}
+
+	@Test
+	@Order(26)
+	void previsualizarIncluyeElDomicilioComoElGuardado() {
+		Servicio lavado = servicio("LAVADO");
+		List<LineaSolicitada> lineas = List.of(new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado 6.2 kg"));
+
+		// Paridad: lo que muestra la vista previa es lo que guarda el alta.
+		assertThat(ordenes.previsualizar(lineas).total().centavos()).isEqualTo(12400);
+		assertThat(ordenes.previsualizar(lineas, 5000L).total().centavos()).isEqualTo(20500);
+		assertThat(ordenes.previsualizar(lineas, 5000L).domicilio().centavos())
+			.isEqualTo(8100);
+	}
+
+	@Test
+	@Order(27)
+	void laTintoreriaNoBloqueaNiRetieneTicketsYElAdminCorrigeElMonto() {
+		Servicio tintoreria = servicio("TINTORERIA");
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1, "Traje de lana",
+						null, 15000)),
+				null, null, operador());
+
+		// Sin bloqueo de autorización (ADR-055): no queda pendiente…
+		assertThat(ordenes.costuraPendiente(ordenes.porFolio(folio, operador()))).isFalse();
+		// …las tres copias se encolaron y salieron impresas…
+		assertThat(contarTrabajos(folio)).isEqualTo(3);
+		// …y la orden avanza sin trabas.
+		Orden enProceso = ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null,
+				operador());
+		assertThat(enProceso.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+
+		// El administrador corrige el monto en edición (cambiar el monto de
+		// una variable es solo suyo, ADR-056); la orden sigue en RECIBIDA
+		// porque la cola de §10 solo opera ahí.
+		String corregible = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1, "Traje de lana",
+						null, 15000)),
+				null, null, operador());
+		Orden corregida = ordenes.editar(corregible,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1, "Traje de lana",
+						null, 12000)),
+				administrador());
+		assertThat(corregida.items().get(0).precioUnitario().centavos()).isEqualTo(12000);
+		assertThat(corregida.total().centavos()).isEqualTo(12000);
+
+		// El operador, en cambio, no puede cambiar ese mismo monto.
+		assertThatThrownBy(() -> ordenes.editar(corregible,
+				List.of(new LineaSolicitada(tintoreria.id(), null, 1, 0, 1, "Traje de lana",
+						null, 13000)),
+				operador()))
+			.isInstanceOf(AccesoDenegadoException.class)
+			.hasMessageContaining("cambiar el monto");
+	}
+
+	@Test
+	@Order(28)
+	void elSecadoPendienteAvanzaAProcesoPeroNoAListaHastaPesarlo() {
+		Servicio lavado = servicio("LAVADO");
+		Servicio secado = servicio("SECADO");
+		String folio = ordenes.crear(clienteId,
+				List.of(
+						new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1, 6200,
+								2, "Lavado de 6.2 kg"),
+						new LineaSolicitada(secado.id(), variante(secado, "Normal").id(), 1, 0, 1,
+								"Secado (por pesar en seco)", null, 0, true)),
+				null, null, operador());
+
+		// El secado no aporta importe: el total es solo el lavado y la línea
+		// queda con su precio unitario del catálogo, esperando la báscula.
+		Orden creada = ordenes.porFolio(folio, operador());
+		assertThat(creada.total().centavos()).isEqualTo(12400);
+		OrdenItem pendiente = item(creada, 2);
+		assertThat(pendiente.descripcion()).isEqualTo("Secado (por pesar en seco)");
+		assertThat(pendiente.subtotal().centavos()).isZero();
+		assertThat(pendiente.peso().gramos()).isZero();
+		assertThat(pendiente.pesoFacturable().gramos()).isZero();
+		assertThat(pendiente.precioUnitario().centavos()).isEqualTo(1500);
+
+		// Tampoco bloquea las tickets: las tres copias salieron impresas.
+		assertThat(contarTrabajos(folio)).isEqualTo(3);
+
+		// No bloquea el paso a EN_PROCESO…
+		Orden enProceso = ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null,
+				operador());
+		assertThat(enProceso.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+
+		// …pero sí el paso a LISTA hasta capturar los kilos.
+		assertThatThrownBy(() -> ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null,
+				operador()))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("Hay un secado por pesar en seco");
+
+		// Se capturan los kilos en la edición: la línea pasa a cálculo normal
+		// y cobra el mínimo de $75.00 (ADR-056).
+		Orden editada = ordenes.editar(folio,
+				List.of(
+						new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1, 6200,
+								2, "Lavado de 6.2 kg"),
+						new LineaSolicitada(secado.id(), variante(secado, "Normal").id(), 1, 4000,
+								1, "Secado 4 kg", null, 0, false)),
+				operador());
+		assertThat(editada.folio()).isEqualTo(folio);
+		assertThat(editada.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(editada.total().centavos()).isEqualTo(12400 + 7500);
+		OrdenItem pesada = item(editada, 2);
+		assertThat(pesada.peso().gramos()).isEqualTo(4000);
+		assertThat(pesada.subtotal().centavos()).isEqualTo(7500);
+
+		// Con los kilos capturados, la orden sí pasa a LISTA.
+		Orden lista = ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null, operador());
+		assertThat(lista.estado()).isEqualTo(EstadoOrden.LISTA);
+	}
+
+	@Test
+	@Order(29)
+	void elDomicilioSoloEntregaCobraLaMitadDelViajeYGuardaElModo() {
+		long conDomicilio = clientes.crear("Cliente Solo Entrega", "5553210099",
+				"Calle Cuatro #4", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		LineaSolicitada linea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado de 6.2 kg");
+
+		//5 km completos (factor4): $81.00.
+		String completo = ordenes.crear(conDomicilio, List.of(linea), null, null, 5000L,
+				ModoDomicilio.COMPLETO, operador());
+		Orden ordenCompleta = ordenes.porFolio(completo, operador());
+		assertThat(ordenCompleta.domicilio().centavos()).isEqualTo(8100);
+		assertThat(ordenCompleta.domicilioDetalle()).contains("\"modo\":\"COMPLETO\"")
+			.contains("\"factor_viaje\":4");
+
+		//5 km solo entrega (factor2): viaje10 km → $40.50 → ceil $41.00.
+		String solo = ordenes.crear(conDomicilio, List.of(linea), null, null, 5000L,
+				ModoDomicilio.SOLO_ENTREGA, operador());
+		Orden ordenSolo = ordenes.porFolio(solo, operador());
+		assertThat(ordenSolo.domicilio().centavos()).isEqualTo(4100);
+		assertThat(ordenSolo.total().centavos()).isEqualTo(12400 + 4100);
+		assertThat(ordenSolo.domicilioDetalle()).contains("\"modo\":\"SOLO_ENTREGA\"")
+			.contains("\"factor_viaje\":2")
+			.contains("\"viaje_metros\":10000");
+	}
+
+	@Test
+	@Order(30)
+	void sePuedeAgregarYQuitarElDomicilioEditandoEnProceso() {
+		long conDomicilio = clientes.crear("Cliente en Proceso", "5557770011",
+				"Calle Cinco #5", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		LineaSolicitada linea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado de 6.2 kg");
+		String folio = ordenes.crear(conDomicilio, List.of(linea), null, null, operador());
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+
+		// Agregar la entrega en proceso, en modo solo-entrega (ADR-056).
+		Orden conEnvio = ordenes.editar(folio, List.of(linea), 5000L,
+				ModoDomicilio.SOLO_ENTREGA, operador());
+		assertThat(conEnvio.folio()).isEqualTo(folio);
+		assertThat(conEnvio.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(conEnvio.domicilio().centavos()).isEqualTo(4100);
+		assertThat(conEnvio.total().centavos()).isEqualTo(12400 + 4100);
+		assertThat(conEnvio.domicilioDetalle()).contains("\"modo\":\"SOLO_ENTREGA\"");
+
+		// Quitarlo también: el total vuelve a ser solo el de las líneas.
+		Orden sinEnvio = ordenes.editar(folio, List.of(linea), null, null, operador());
+		assertThat(sinEnvio.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(sinEnvio.domicilio().centavos()).isZero();
+		assertThat(sinEnvio.domicilioMetros()).isNull();
+		assertThat(sinEnvio.total().centavos()).isEqualTo(12400);
+	}
+
+	@Test
+	@Order(31)
+	void elTicketDelSecadoPendienteYElDomicilioSoloEntregaLleganAlDocumento() {
+		long conDomicilio = clientes.crear("Cliente Ticket Pendiente", "5558880022",
+				"Calle Seis #6", "", false, operador());
+		Servicio lavado = servicio("LAVADO");
+		Servicio secado = servicio("SECADO");
+		LineaSolicitada lavadoLinea = new LineaSolicitada(lavado.id(),
+				variante(lavado, "Normal").id(), 1, 6200, 2, "Lavado de 6.2 kg");
+		LineaSolicitada secadoPendiente = new LineaSolicitada(secado.id(),
+				variante(secado, "Normal").id(), 1, 0, 1, "Secado (por pesar en seco)", null, 0,
+				true);
+		String folio = ordenes.crear(conDomicilio,
+				List.of(lavadoLinea, secadoPendiente), null, null, 5000L,
+				ModoDomicilio.SOLO_ENTREGA, operador());
+
+		// El documento lleva la línea «Por pesar» y el cargo de solo entrega.
+		TicketDoc doc = tickets.documentoPorFolio(folio);
+		assertThat(doc.lineas()).hasSize(2);
+		TicketDoc.Linea pendiente = doc.lineas().get(1);
+		assertThat(pendiente.descripcion()).isEqualTo("Secado (por pesar en seco)");
+		assertThat(pendiente.cantidad()).isEqualTo("Por pesar");
+		assertThat(pendiente.subtotal()).isEqualTo("Por pesar");
+		assertThat(doc.domicilioCentavos()).isEqualTo(4100);
+		assertThat(doc.total()).isEqualTo("$165.00");
+
+		// Al capturar los kilos, la reimpresión muestra el costo real.
+		LineaSolicitada secadoPesado = new LineaSolicitada(secado.id(),
+				variante(secado, "Normal").id(), 1, 4000, 1, "Secado 4 kg", null, 0, false);
+		ordenes.editar(folio, List.of(lavadoLinea, secadoPesado), 5000L,
+				ModoDomicilio.SOLO_ENTREGA, operador());
+
+		TicketDoc pesado = tickets.documentoPorFolio(folio);
+		assertThat(pesado.lineas().get(1).descripcion()).isEqualTo("Secado 4 kg");
+		assertThat(pesado.lineas().get(1).cantidad()).isEqualTo("4 kg");
+		assertThat(pesado.lineas().get(1).subtotal()).isEqualTo("$75.00");
+		assertThat(pesado.total()).isEqualTo("$240.00");
+	}
+
+	@Test
+	@Order(32)
+	void laEntregaHoyExigeLavadoExpressYNoConsumeFolio() {
+		Servicio lavado = servicio("LAVADO");
+		Servicio express = servicio("EXPRESS");
+		LocalDate hoy = LocalDate.parse("2026-06-15");
+		long ordenesAntes = contarOrdenes();
+		int foliosAntes = ultimoNumeroDeFolio(2026);
+
+		// Sin express: la regla del servidor rechaza ANTES de consumir folio.
+		assertThatThrownBy(() -> ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+						6200, 2, "Lavado de 6.2 kg")),
+				hoy, null, operador()))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining(
+					"La entrega hoy solo aplica si la orden incluye lavado express");
+		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
+		assertThat(ultimoNumeroDeFolio(2026)).isEqualTo(foliosAntes);
+
+		// Con express (kilos > 0): se guarda con la fecha de hoy.
+		String conExpress = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(express.id(), variante(express, "Normal").id(), 1,
+						6200, 1, "Lavado express 6.2 kg")),
+				hoy, null, operador());
+		assertThat(ordenes.porFolio(conExpress, operador()).fechaEntregaEstimada())
+			.isEqualTo(hoy);
+		assertThat(ultimoNumeroDeFolio(2026)).isEqualTo(foliosAntes + 1);
+
+		// Una fecha distinta de hoy no necesita express (regla existente).
+		String otroDia = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+						6200, 2, "Lavado de 6.2 kg")),
+				LocalDate.parse("2026-06-20"), null, operador());
+		assertThat(ordenes.porFolio(otroDia, operador()).fechaEntregaEstimada())
+			.isEqualTo(LocalDate.parse("2026-06-20"));
+	}
+
 	// ------------------------------------------------------------- apoyo
 
 	private String crearOrdenBasica() {
@@ -787,6 +1162,18 @@ class IntegracionOrdenTest {
 			.query(Integer.class)
 			.optional()
 			.orElse(0);
+	}
+
+	/** Trabajos de impresión de una orden (spec §11.4). */
+	private long contarTrabajos(String folio) {
+		return jdbc.sql("""
+				SELECT COUNT(*) FROM ticket_impresion t
+				JOIN orden o ON o.id = t.orden_id
+				WHERE o.folio = :folio
+				""")
+			.param("folio", folio)
+			.query(Long.class)
+			.single();
 	}
 
 	private Usuario administrador() {

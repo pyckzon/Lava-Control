@@ -138,6 +138,27 @@ class EstadoOrdenTest {
 	}
 
 	@Test
+	void elSecadoPendienteBloqueaSoloElPasoALista() {
+		// ADR-056: el secado «por pesar en seco» no impide entrar a proceso…
+		GuardasOrden conSecadoPendiente = new GuardasOrden(false, true, true, 0);
+		assertThatCode(() -> EstadoOrden.RECIBIDA.exigirTransicion(EstadoOrden.EN_PROCESO,
+				Rol.OPERADOR, null, conSecadoPendiente))
+			.doesNotThrowAnyException();
+
+		// …pero sí impide marcarla como lista hasta capturar los kilos.
+		assertThatThrownBy(() -> EstadoOrden.EN_PROCESO.exigirTransicion(EstadoOrden.LISTA,
+				Rol.OPERADOR, null, conSecadoPendiente))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("Hay un secado por pesar en seco")
+			.hasMessageContaining("capture los kilos");
+
+		// Sin la marca, EN_PROCESO → LISTA vuelve a despejar.
+		assertThatCode(() -> EstadoOrden.EN_PROCESO.exigirTransicion(EstadoOrden.LISTA,
+				Rol.OPERADOR, null, new GuardasOrden(false, true, false, 0)))
+			.doesNotThrowAnyException();
+	}
+
+	@Test
 	void entregarExigeSaldoCero() {
 		// Límite: 0 entrega, 1 centavo pendiente no entrega (Fase 1 siempre
 		// tiene saldo porque anticipo = 0 y total > 0).

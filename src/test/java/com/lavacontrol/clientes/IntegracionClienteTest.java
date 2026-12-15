@@ -79,7 +79,7 @@ class IntegracionClienteTest {
 	@Test
 	@Order(1)
 	void elOperadorCreaYEncuentraAlClienteSinAcentos() {
-		long id = clientes.crear("María Fernández", "555 123 4567", "Calle 1 #2", "",
+		long id = clientes.crear("María Fernández", "5551234567", "Calle 1 #2", "",
 				false, operador());
 
 		assertThat(clientes.buscar("maria")).extracting(Cliente::nombre)
@@ -94,15 +94,15 @@ class IntegracionClienteTest {
 	@Test
 	@Order(2)
 	void elTelefonoDuplicadoSeAvisaYSePuedeConfirmar() {
-		long primero = clientes.crear("Pedro Ruiz", "555 987 6543", "", "", false, operador());
+		long primero = clientes.crear("Pedro Ruiz", "5559876543", "", "", false, operador());
 
-		assertThatThrownBy(() -> clientes.crear("Otra Persona", "555 987 6543", "", "", false,
+		assertThatThrownBy(() -> clientes.crear("Otra Persona", "5559876543", "", "", false,
 				operador()))
 			.isInstanceOf(TelefonoDuplicadoException.class)
 			.satisfies(e -> assertThat(((TelefonoDuplicadoException) e).coincidencias())
 				.extracting(Cliente::id).contains(primero));
 
-		long segundo = clientes.crear("José Ruiz", "555 987 6543", "", "", true, operador());
+		long segundo = clientes.crear("José Ruiz", "5559876543", "", "", true, operador());
 		assertThat(clientes.porId(segundo).id()).isEqualTo(segundo);
 		assertThat(clientes.coincidencias("5559876543")).hasSize(2);
 	}
@@ -110,9 +110,9 @@ class IntegracionClienteTest {
 	@Test
 	@Order(3)
 	void editarActualizaLaBusquedaYAuditaElAntesYElDespues() {
-		long id = clientes.crear("Ana López", "555 111 2222", "", "", false, operador());
+		long id = clientes.crear("Ana López", "5551112222", "", "", false, operador());
 
-		clientes.editar(id, "Ana López de Ruiz", "555 333 4444", "Calle 5 #5", "",
+		clientes.editar(id, "Ana López de Ruiz", "5553334444", "Calle 5 #5", "",
 				false, operador());
 
 		assertThat(clientes.buscar("lopez de ruiz")).extracting(Cliente::id).contains(id);
@@ -124,7 +124,7 @@ class IntegracionClienteTest {
 	@Test
 	@Order(4)
 	void desactivarLoRetiraDeLaBusquedaSinBorrarlo() {
-		long id = clientes.crear("Cliente Temporal", "555 777 8888", "", "", false, operador());
+		long id = clientes.crear("Cliente Temporal", "5557778888", "", "", false, operador());
 
 		clientes.desactivar(id, administrador());
 
@@ -149,7 +149,7 @@ class IntegracionClienteTest {
 	@Test
 	@Order(6)
 	void laBarraInvertidaSeBuscaComoTextoYNoComoEscape() {
-		clientes.crear("María Barra", "555 111 0001", "", "", false, operador());
+		clientes.crear("María Barra", "5551110001", "", "", false, operador());
 
 		assertThat(clientes.buscar("\\")).isEmpty();
 		assertThat(clientes.buscar("mar\\ia")).isEmpty();
@@ -161,7 +161,7 @@ class IntegracionClienteTest {
 	@Order(7)
 	void elBuscadorDevuelveComoMaximoVeinteResultados() {
 		for (int i = 1; i <= 25; i++) {
-			clientes.crear("Comun Cliente " + i, "555 900 " + String.format("%04d", i),
+			clientes.crear("Comun Cliente " + i, "555900" + String.format("%04d", i),
 					"", "", false, operador());
 		}
 

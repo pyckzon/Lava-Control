@@ -123,7 +123,7 @@ class TicketsWebMockMvcTest {
 					usuarios.porUsername("duenio").orElseThrow().id());
 		}
 		if (clientes.coincidencias("5551234567").isEmpty()) {
-			clienteId = clientes.crear("Cliente de Prueba", "555 123 4567", "", "", false,
+			clienteId = clientes.crear("Cliente de Prueba", "5551234567", "", "", false,
 					usuarios.porUsername("operadora.uno").orElseThrow());
 		}
 		else {
@@ -255,6 +255,48 @@ class TicketsWebMockMvcTest {
 			.andExpect(content().string(containsString("no se puede reimprimir ahora")));
 
 		assertThat(trabajosDe(folio)).hasSize(3);
+	}
+
+	// ------------------------------------------ aviso de cambio (ADR-056)
+
+	@Test
+	@Order(8)
+	void elDetalleAvisaQueLaOrdenCambioDespuesDeImprimir() throws Exception {
+		String folio = crearOrdenBasica();
+
+		// Recién creada: se imprimió al mismo tiempo, no hay aviso.
+		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(not(containsString(
+					"La orden cambió después de imprimir"))));
+
+		// Pasa el tiempo y la orden se modifica: el papel ya no coincide.
+		when(reloj.ahora()).thenReturn(AHORA.plusSeconds(60));
+		Servicio lavado = servicio("LAVADO");
+		com.lavacontrol.catalogo.VarianteServicio normal = lavado.variantes().stream()
+			.filter(variante -> variante.nombre().equals("Normal"))
+			.findFirst()
+			.orElseThrow();
+		ordenes.editar(folio,
+				List.of(new LineaSolicitada(lavado.id(), normal.id(), 1, 6000, 2,
+						"Lavado de 6 kg")),
+				operador());
+
+		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(
+					"La orden cambió después de imprimir. Reimprima los tickets.")));
+
+		// Reimprimir vuelve a sincronizar el papel con la orden.
+		mockMvc.perform(post("/ordenes/" + folio + "/tickets/CLIENTE/reimprimir")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection());
+
+		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(not(containsString(
+					"La orden cambió después de imprimir"))));
 	}
 
 	// --------------------------------------------------------------- apoyo

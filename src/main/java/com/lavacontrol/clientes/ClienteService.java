@@ -5,6 +5,7 @@ import com.lavacontrol.identity.Rol;
 import com.lavacontrol.identity.Usuario;
 import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Reloj;
+import com.lavacontrol.shared.Telefono;
 import com.lavacontrol.shared.ValidacionException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -14,10 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
- * Reglas de los clientes (ADR-047, spec §5.5).
+ * Reglas de los clientes (ADR-047, ADR-058, spec §5.5).
  *
  * <ul>
  *   <li>Operador y Administrador crean y editan; Soporte no los ve.</li>
@@ -25,6 +25,11 @@ import java.util.regex.Pattern;
  *       guarda en su propia transacción: si después no se guarda la orden, el
  *       cliente permanece. Un cliente sin órdenes es inofensivo; perder la
  *       captura en el mostrador, no.</li>
+ *   <li><strong>Teléfono opcional y exacto (ADR-058):</strong> solo el nombre
+ *       es obligatorio; el teléfono y la dirección pueden venir vacíos. Si el
+ *       teléfono viene, son exactamente10 dígitos sin espacios ni símbolos y
+ *       <strong>sin autocorrección</strong>. Vacío = sin teléfono y sin
+ *       chequeo de duplicado.</li>
  *   <li>Si el teléfono ya existe se avisa con las coincidencias y se exige
  *       confirmación; no se bloquea, porque una casa comparte número.</li>
  *   <li>Nada se borra: desactivar es solo del administrador y queda auditado.</li>
@@ -41,8 +46,6 @@ public class ClienteService {
 	static final int LIMITE_RESULTADOS = 20;
 	static final int LIMITE_LISTA = 50;
 
-	/** Los mismos caracteres que el teléfono del negocio (spec §6). */
-	private static final Pattern TELEFONO = Pattern.compile("[0-9+()\\- ]{7,20}");
 	private static final String OBLIGATORIO = "Este campo es obligatorio.";
 
 	private final ClienteRepository repositorio;
@@ -109,7 +112,9 @@ public class ClienteService {
 		String telefonoLimpio = recortar(telefono);
 		String telefonoNormalizado = soloDigitos(telefonoLimpio);
 
-		List<Cliente> coincidencias = repositorio.activosPorTelefono(telefonoNormalizado);
+		// Sin teléfono no hay duplicado que consultar (ADR-058).
+		List<Cliente> coincidencias = telefonoNormalizado.isEmpty() ? List.of()
+				: repositorio.activosPorTelefono(telefonoNormalizado);
 		if (!coincidencias.isEmpty() && !confirmar) {
 			throw new TelefonoDuplicadoException(coincidencias);
 		}
@@ -148,7 +153,10 @@ public class ClienteService {
 		String telefonoLimpio = recortar(telefono);
 		String telefonoNormalizado = soloDigitos(telefonoLimpio);
 
-		if (!telefonoNormalizado.equals(actual.telefonoNormalizado())) {
+		// Cambiar el teléfono —incluso vaciarlo— solo consulta duplicados
+		// cuando el nuevo viene informado (ADR-058: vacío = sin teléfono).
+		if (!telefonoNormalizado.isEmpty()
+				&& !telefonoNormalizado.equals(actual.telefonoNormalizado())) {
 			List<Cliente> coincidencias = repositorio
 				.activosPorTelefono(telefonoNormalizado)
 				.stream()
@@ -203,17 +211,11 @@ public class ClienteService {
 					"El nombre no puede exceder " + LIMITE_NOMBRE + " caracteres.");
 		}
 
-		String telefonoLimpio = recortar(telefono);
-		if (telefonoLimpio.isEmpty()) {
-			errores.put("telefono", OBLIGATORIO);
-		}
-		else if (!TELEFONO.matcher(telefonoLimpio).matches()) {
-			errores.put("telefono",
-					"El teléfono debe tener de 7 a 20 caracteres y solo admite dígitos, "
-							+ "espacios y los signos +, - y paréntesis.");
-		}
-		else if (soloDigitos(telefonoLimpio).length() < 7) {
-			errores.put("telefono", "El teléfono debe tener al menos 7 dígitos.");
+		String telefonoCapturado = telefono == null ? "" : telefono;
+		if (Telefono.informado(telefonoCapturado) && !Telefono.exactosDiez(telefonoCapturado)) {
+			// ADR-058: se valida tal cual viene, sin quitar espacios ni
+			// símbolos en silencio; el error va junto al campo.
+			errores.put("telefono", Telefono.MENSAJE);
 		}
 
 		if (recortar(direccion).length() > LIMITE_DIRECCION) {

@@ -6,40 +6,44 @@
 <header th:replace="~{fragments/comun :: barra}"></header>
 
 <main class="contenido">
-    <h1>Nueva orden</h1>
-
-    <div th:replace="~{fragments/comun :: resumenErrores(${errores})}"></div>
+    <div class="encabezado-nota">
+        <h1>Nueva orden</h1>
+    </div>
 
     <!--
       El buscador vive en SU propia forma, fuera de #form-orden: al pulsar
-      Enter el navegador enviaría la forma que contiene el campo, y si el
-      campo estuviera en la nota, Enter guardaría la orden mientras se
-      busca al cliente. Aquí Enter dispara la búsqueda por HTMX. El flujo no
-      cambia: buscar → crear o elegir → líneas → guardar; el foco inicial
-      sigue en el buscador (autofocus) y F3 vuelve a él.
+      Enter el navegador enviaría la forma que contiene el campo —la de la
+      búsqueda—, nunca guardaría la nota. El alta rápida trae su propio
+      <form> (no puede anidarse, ADR-047) y se despliega junto a su botón,
+      dentro del bloque de cliente y fuera de ambas formas (ADR-058): nunca
+      al final de la página ni debajo de la nota. El flujo no cambia:
+      buscar → crear o elegir → filas → guardar; el foco inicial sigue en el
+      buscador (autofocus) y F3 vuelve a él.
     -->
-    <form id="form-buscar-cliente" class="formulario"
-          th:attr="hx-get=@{/clientes/buscar}"
-          hx-target="#resultados-cliente" hx-swap="innerHTML">
-        <section class="tarjeta">
-            <h2>Cliente</h2>
+    <section class="tarjeta">
+        <h2>Cliente</h2>
+        <form id="form-buscar-cliente" class="formulario"
+              th:attr="hx-get=@{/clientes/buscar}"
+              hx-target="#resultados-cliente" hx-swap="innerHTML">
             <div th:replace="~{fragments/cliente :: buscador}"></div>
-            <button type="button" class="secundario"
-                    th:attr="hx-get=@{/clientes/rapido}"
-                    hx-target="#alta-rapida" hx-swap="innerHTML">Crear cliente nuevo</button>
-        </section>
-    </form>
+        </form>
+        <button type="button" class="secundario"
+                th:attr="hx-get=@{/clientes/rapido}"
+                hx-target="#alta-rapida" hx-swap="innerHTML">Crear cliente nuevo</button>
+        <!-- Contenedor del alta rápida: inmediatamente después de su botón
+             (ADR-058), dentro del bloque de cliente. -->
+        <div id="alta-rapida" aria-live="polite"></div>
+    </section>
 
     <!--
-      Una sola página (UX §4): el cliente elegido, las líneas y el total
-      visibles a la vez. Los totales no viajan en el formulario: los calcula
-      el servidor en cada vista previa y al guardar.
+      Una sola página (UX §4): el cliente elegido, los botones de servicios,
+      la nota resultante y el total visibles a la vez. Los totales no
+      viajan en el formulario: los calcula el servidor en cada vista previa
+      y al guardar (ADR-055).
     -->
     <form id="form-orden" class="formulario" th:action="@{/ordenes/nueva}" method="post">
 
         <section class="tarjeta">
-            <!-- Siempre visible: el alta rápida rellena el bloque por OOB y el
-                 encabezado no debe depender de una recarga del servidor. -->
             <h2>Cliente elegido</h2>
             <!-- Siempre presente: el alta rápida reemplaza este bloque con un
                  OOB y ahí vive el oculto clienteId que viaja con la nota. -->
@@ -51,22 +55,49 @@
                     Elija un cliente arriba o créelo aquí mismo, sin salir de la nota.
                 </p>
             </div>
-            <p class="error-campo" th:if="${errores.containsKey('clienteId')}"
+            <p class="error-campo" id="cliente-error"
+               th:if="${errores.containsKey('clienteId')}"
                th:text="${errores['clienteId']}">Error</p>
         </section>
 
         <section class="tarjeta">
-            <h2>Líneas</h2>
-            <div th:replace="~{fragments/orden :: zonaLineas}"></div>
+            <h2>Servicios</h2>
+            <!-- Nivel 1 derivado del catálogo vendible (ADR-055): los
+                 niveles 2 y 3 se cargan con HTMX contra /ordenes/botones. -->
+            <p class="ayuda">Elija un servicio; si tiene tamaños o variantes,
+                el siguiente nivel muestra los botones.</p>
+            <div class="botones-nivel" id="nivel1">
+                <button type="button" class="secundario" th:each="g : ${menu}"
+                        th:attr="hx-get=@{/ordenes/botones(grupo=${g.clave})}"
+                        hx-target="#nivel" hx-swap="innerHTML"
+                        th:text="${g.nombre}">Lavado</button>
+            </div>
+            <div id="nivel"><!-- Nivel 2/3: se carga con HTMX --></div>
+        </section>
+
+        <section class="tarjeta">
+            <h2>Nota</h2>
+            <!-- La nota se repinta sola con HTMX; el día de entrega queda
+                 fuera del intercambio para no perder lo que ya se marcó. -->
+            <div th:replace="~{fragments/orden :: nota}"></div>
+            <div th:replace="~{fragments/orden :: diaEntrega}"></div>
+        </section>
+
+        <!-- Entrega a domicilio (ADR-055): el botón inferior carga el
+             panel; con cargo adjunto el panel nace abierto. -->
+        <section class="tarjeta" id="zona-domicilio"
+                 th:if="${domicilioDisponible or panelDomicilio}">
+            <h2 th:if="${!panelDomicilio}">Entrega</h2>
+            <button type="button" class="secundario"
+                    th:if="${domicilioDisponible and !panelDomicilio}"
+                    th:attr="hx-get=@{/ordenes/domicilio/panel}"
+                    hx-target="#zona-domicilio" hx-swap="innerHTML">+ Servicio a Domicilio</button>
+            <th:block th:if="${panelDomicilio}" th:replace="~{fragments/orden :: domicilio}"></th:block>
         </section>
 
         <button type="submit" class="primario" id="guardar">Guardar orden</button>
         <a class="secundario" th:href="@{/ordenes}">Volver</a>
     </form>
-
-    <!-- Fuera de ambas formas: el alta rápida de cliente trae su propio
-         <form> y no puede anidarse (ADR-047). -->
-    <div id="alta-rapida" aria-live="polite"></div>
 </main>
 
 </body>

@@ -77,6 +77,7 @@ public class EscPosTicketPrinter implements TicketPrinter {
 				escpos.getStyle().setFontName(Style.FontName.Font_B);
 			}
 			Style doble = new Style().setFontSize(Style.FontSize._2, Style.FontSize._2)
+				.setBold(true)
 				.setJustification(EscPosConst.Justification.Center);
 			if (fontB) {
 				doble.setFontName(Style.FontName.Font_B);

@@ -21,6 +21,9 @@
         Su sesión se cerró por inactividad o porque se abrió desde otro equipo.
         Vuelva a iniciar sesión.
     </div>
+    <div class="aviso aviso-error" role="alert" th:if="${conCaducada}">
+        Su sesión caducó. Vuelva a iniciar sesión.
+    </div>
     <div class="aviso aviso-exito" role="status" th:if="${conCierre}">
         Sesión cerrada correctamente.
     </div>

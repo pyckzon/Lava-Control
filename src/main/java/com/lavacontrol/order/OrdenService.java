@@ -1,6 +1,7 @@
 package com.lavacontrol.order;
 
 import com.lavacontrol.audit.AuditoriaService;
+import com.lavacontrol.audit.JsonCanonico;
 import com.lavacontrol.catalogo.CatalogoService;
 import com.lavacontrol.catalogo.Servicio;
 import com.lavacontrol.catalogo.TipoCalculo;
@@ -13,6 +14,7 @@ import com.lavacontrol.shared.AccesoDenegadoException;
 import com.lavacontrol.shared.ConflictoException;
 import com.lavacontrol.shared.Dinero;
 import com.lavacontrol.shared.LavaBusinessProperties;
+import com.lavacontrol.shared.LavaDomicilioProperties;
 import com.lavacontrol.shared.NoEncontradoException;
 import com.lavacontrol.shared.Peso;
 import com.lavacontrol.shared.ReglaNegocioException;
@@ -30,10 +32,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Órdenes: creación y máquina de estados (spec §8, §9 y §10).
@@ -72,19 +76,31 @@ public class OrdenService {
 	/** Filas máximas de la pantalla de búsqueda: lista sin paginación (§14). */
 	private static final int LIMITE_BUSQUEDA = 50;
 
+	/** Código semilla del lavado express (V2), con el que se detecta (ADR-057). */
+	public static final String CODIGO_EXPRESS = "EXPRESS";
+
+	/**
+	 * Motivo de rechazo de la entrega hoy sin express (ADR-057): lo lanza el
+	 * dominio en crear y editar y lo pinta la web junto al campo de fecha.
+	 */
+	public static final String ENTREGA_HOY_SIN_EXPRESS =
+			"La entrega hoy solo aplica si la orden incluye lavado express. "
+					+ "Elija otro día de entrega.";
+
 	private final OrdenRepository ordenes;
 	private final CatalogoService catalogo;
 	private final ClienteService clientes;
 	private final AuditoriaService auditoria;
 	private final Reloj reloj;
 	private final LavaBusinessProperties configuracion;
+	private final LavaDomicilioProperties configuracionDomicilio;
 	private final ColaImpresion tickets;
 	private final TransactionTemplate transaccion;
 
 	public OrdenService(OrdenRepository ordenes, CatalogoService catalogo,
 			ClienteService clientes, AuditoriaService auditoria, Reloj reloj,
-			LavaBusinessProperties configuracion, ColaImpresion tickets,
-			PlatformTransactionManager gestor) {
+			LavaBusinessProperties configuracion, LavaDomicilioProperties configuracionDomicilio,
+			ColaImpresion tickets, PlatformTransactionManager gestor) {
 		this.ordenes = Objects.requireNonNull(ordenes, "el repositorio no puede ser nulo");
 		this.catalogo = Objects.requireNonNull(catalogo, "el catálogo no puede ser nulo");
 		this.clientes = Objects.requireNonNull(clientes, "el servicio de clientes no puede ser nulo");
@@ -92,6 +108,8 @@ public class OrdenService {
 		this.reloj = Objects.requireNonNull(reloj, "el reloj no puede ser nulo");
 		this.configuracion = Objects.requireNonNull(configuracion,
 				"la configuración no puede ser nula");
+		this.configuracionDomicilio = Objects.requireNonNull(configuracionDomicilio,
+				"la configuración de domicilio no puede ser nula");
 		this.tickets = Objects.requireNonNull(tickets, "la cola de tickets no puede ser nula");
 		Objects.requireNonNull(gestor, "el gestor de transacciones no puede ser nulo");
 		// Transacción explícita (no @Transactional) en los flujos que encolan
@@ -148,6 +166,15 @@ public class OrdenService {
 	}
 
 	/**
+	 * Hoy en la zona del negocio con el reloj inyectado (ADR-057): es la
+	 * misma fecha que usa la regla de entrega hoy, de modo que la casilla
+	 * renderizada y el servidor nunca discrepan.
+	 */
+	public LocalDate hoy() {
+		return LocalDate.ofInstant(reloj.ahora(), configuracion.zona());
+	}
+
+	/**
 	 * Vista previa de la captura (spec §7): resuelve el snapshot del catálogo
 	 * y las reglas de las líneas con <strong>exactamente</strong> la misma
 	 * resolución que hará {@link #crear}, y calcula con
@@ -155,8 +182,28 @@ public class OrdenService {
 	 * siempre puede guardarse.
 	 */
 	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas) {
+		return previsualizar(lineas, null);
+	}
+
+	/**
+	 * Vista previa con el cargo de domicilio cuando la nota lo trae adjunto
+	 * (ADR-055): el total mostrado y el guardado deben ser idénticos. La
+	 * validación de dirección y teléfono del cliente es del guardado, donde
+	 * ya se conoce al cliente.
+	 */
+	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas, Long domicilioMetros) {
+		return previsualizar(lineas, domicilioMetros, null);
+	}
+
+	/**
+	 * Vista previa con el modo de entrega elegido en el panel (ADR-056):
+	 * {@code null} = recoger y entregar (factor 4).
+	 */
+	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo) {
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
-		return calcular(resolver(lineas));
+		return calcular(resolver(lineas),
+				domicilioDe(domicilioMetros, modo).centavos());
 	}
 
 	private static EstadoOrden parsearEstado(String estado) {
@@ -193,8 +240,34 @@ public class OrdenService {
 	 */
 	public String crear(long clienteId, List<LineaSolicitada> lineas,
 			LocalDate fechaEntregaEstimada, String notas, Usuario actor) {
+		return crear(clienteId, lineas, fechaEntregaEstimada, notas, null, actor);
+	}
+
+	/**
+	 * Alta con entrega a domicilio opcional (ADR-055): {@code domicilioMetros}
+	 * es la distancia de ida en metros —km con hasta 3 decimales— o
+	 * {@code null} si el cliente recoge en el local. Con domicilio el cliente
+	 * debe tener dirección y teléfono capturados, y el cargo se guarda con su
+	 * snapshot en {@code domicilio_metros}/{@code domicilio_detalle}.
+	 */
+	public String crear(long clienteId, List<LineaSolicitada> lineas,
+			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
+			Usuario actor) {
+		return crear(clienteId, lineas, fechaEntregaEstimada, notas, domicilioMetros,
+				ModoDomicilio.COMPLETO, actor);
+	}
+
+	/**
+	 * Alta con el modo de entrega elegido en el panel (ADR-056): el modo
+	 * define el factor (4 recoger y entregar,2 solo entrega) y viaja en el
+	 * snapshot; el cliente sigue necesitando dirección y teléfono.
+	 */
+	public String crear(long clienteId, List<LineaSolicitada> lineas,
+			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
+			ModoDomicilio modo, Usuario actor) {
 		String folio = transaccion.execute(
-				s -> altaDeOrden(clienteId, lineas, fechaEntregaEstimada, notas, actor));
+				s -> altaDeOrden(clienteId, lineas, fechaEntregaEstimada, notas, domicilioMetros,
+						modo, actor));
 		// La orden ya quedó confirmada: la cola se drena después del commit.
 		procesarTickets();
 		return folio;
@@ -202,7 +275,8 @@ public class OrdenService {
 
 	/** El cuerpo transaccional del alta: aquí todo se revierte junto (§8). */
 	private String altaDeOrden(long clienteId, List<LineaSolicitada> lineas,
-			LocalDate fechaEntregaEstimada, String notas, Usuario actor) {
+			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
+			ModoDomicilio modo, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "capturar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
 		Cliente cliente = clientes.porId(clienteId);
@@ -210,6 +284,9 @@ public class OrdenService {
 			throw new ReglaNegocioException(
 					"El cliente está desactivado y no puede recibir órdenes nuevas.");
 		}
+		// El cargo de domicilio se valida y se calcula antes de consumir el
+		// folio (ADR-055): sin dirección o teléfono del cliente no hay envío.
+		DomicilioCalculado domicilio = domicilioDe(domicilioMetros, modo, cliente);
 
 		// Resolución del snapshot del catálogo (cargado una sola vez e
 		// indexado por id) + validación de la línea como dato a persistir;
@@ -217,7 +294,10 @@ public class OrdenService {
 		// que usa la vista previa de la captura y la edición.
 		List<LineaResuelta> resueltas = resolver(lineas);
 		// El servidor calcula: aquí es donde viven las reglas de §7.1.
-		OrdenCalculada calculada = calcular(resueltas);
+		OrdenCalculada calculada = calcular(resueltas, domicilio.centavos());
+		// ADR-057: la entrega hoy exige express; se decide ANTES de consumir
+		// el folio, así un rechazo no gasta número de orden.
+		validarEntregaHoy(fechaEntregaEstimada, resueltas);
 
 		Instant ahora = reloj.ahora();
 		int anio = LocalDate.ofInstant(ahora, ZonaNegocio.ZONA).getYear();
@@ -225,7 +305,8 @@ public class OrdenService {
 		String folio = PREFIJO_FOLIO + "-" + anio + "-" + String.format("%06d", numero);
 
 		Orden orden = new Orden(0, folio, clienteId, EstadoOrden.RECIBIDA, ahora, ahora,
-				fechaEntregaEstimada, calculada.subtotal(), Dinero.CERO, Dinero.CERO,
+				fechaEntregaEstimada, calculada.subtotal(), Dinero.CERO,
+				new Dinero(domicilio.centavos()), domicilio.metros(), domicilio.detalle(),
 				calculada.iva(), calculada.total(), Dinero.CERO, calculada.total(),
 				actor.id(), 0, textoONulo(notas), List.of());
 		long ordenId = ordenes.insertar(orden);
@@ -269,6 +350,7 @@ public class OrdenService {
 		GuardasOrden guardas = new GuardasOrden(
 				ordenes.lineasPendientesDeAutorizacion(orden.id()),
 				!orden.items().isEmpty(),
+				ordenes.secadoPendiente(orden.id()),
 				orden.saldo().centavos());
 		orden.estado().exigirTransicion(destino, actor.rol(), recortar(motivo), guardas);
 
@@ -292,12 +374,15 @@ public class OrdenService {
 	}
 
 	/**
-	 * Edita las líneas de una orden (spec §14): solo operador o administrador
-	 * y solo mientras esté en {@code RECIBIDA}; en cualquier otro estado se
-	 * rechaza como regla (422). Usa la misma resolución y el mismo cálculo que
-	 * el alta —incluida la regla de venta y el cliente activo—, reemplaza los
-	 * ítems completos en la misma transacción y actualiza totales con bloqueo
-	 * optimista. Folio, cliente y estado no cambian.
+	 * Edita las líneas de una orden (spec §14 y ADR-056): solo operador o
+	 * administrador y solo mientras esté en {@code RECIBIDA} o
+	 * {@code EN_PROCESO}; en cualquier otro estado se rechaza como regla
+	 * (422). Usa la misma resolución y el mismo cálculo que el alta —
+	 * incluida la regla de venta y el cliente activo—, reemplaza los ítems
+	 * completos en la misma transacción y actualiza totales con bloqueo
+	 * optimista. Folio, cliente y estado no cambian. Cambiar el monto de una
+	 * línea de precio variable es solo del administrador (403 para el
+	 * operador).
 	 *
 	 * <p>Las líneas cuyo servicio requiere autorización vuelven a quedar con
 	 * {@code autorizado_por = NULL} y las demás se firman con el actor
@@ -318,29 +403,61 @@ public class OrdenService {
 	 *                            (HTTP 409)
 	 */
 	public Orden editar(String folio, List<LineaSolicitada> lineas, Usuario actor) {
-		Orden editada = transaccion.execute(s -> editarDeOrden(folio, lineas, actor));
+		return editar(folio, lineas, null, null, actor);
+	}
+
+	/**
+	 * Edición con entrega a domicilio opcional (ADR-055): mismas reglas que
+	 * {@link #crear}; el cargo se recalcula con los parámetros vigentes y se
+	 * vuelve a guardar con su snapshot —las órdenes históricas no se tocan—.
+	 */
+	public Orden editar(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
+			Usuario actor) {
+		return editar(folio, lineas, domicilioMetros, null, actor);
+	}
+
+	/**
+	 * Edición con el modo de entrega elegido en el panel (ADR-056). Opera en
+	 * {@code RECIBIDA} y {@code EN_PROCESO}; el monto de una línea de precio
+	 * variable solo lo cambia el administrador (ADR-056).
+	 */
+	public Orden editar(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo, Usuario actor) {
+		Orden editada = transaccion.execute(
+				s -> editarDeOrden(folio, lineas, domicilioMetros, modo, actor));
 		// La edición ya quedó confirmada: la cola se drena después del commit.
 		procesarTickets();
 		return editada;
 	}
 
 	/** El cuerpo transaccional de la edición: aquí todo se revierte junto. */
-	private Orden editarDeOrden(String folio, List<LineaSolicitada> lineas, Usuario actor) {
+	private Orden editarDeOrden(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "editar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
 		Orden orden = ordenes.porFolio(recortar(folio))
 			.orElseThrow(() -> new NoEncontradoException("Orden no encontrada."));
-		if (orden.estado() != EstadoOrden.RECIBIDA) {
-			throw new ReglaNegocioException("Solo se editan órdenes en estado RECIBIDA: la orden "
-					+ orden.folio() + " está en " + orden.estado().name() + ".");
+		if (orden.estado() != EstadoOrden.RECIBIDA
+				&& orden.estado() != EstadoOrden.EN_PROCESO) {
+			throw new ReglaNegocioException(
+					"Solo se editan órdenes en estado RECIBIDA o EN_PROCESO: la orden "
+							+ orden.folio() + " está en " + orden.estado().name() + ".");
 		}
-		if (!clientes.porId(orden.clienteId()).activo()) {
+		Cliente cliente = clientes.porId(orden.clienteId());
+		if (!cliente.activo()) {
 			throw new ReglaNegocioException(
 					"El cliente está desactivado: la orden no se puede editar.");
 		}
+		// Cambiar el monto de una línea de precio variable es solo del admin
+		// (ADR-056): se verifica antes de tocar nada.
+		exigirCambioDeMontoAutorizado(orden, lineas, actor);
+		DomicilioCalculado domicilio = domicilioDe(domicilioMetros, modo, cliente);
 
 		List<LineaResuelta> resueltas = resolver(lineas);
-		OrdenCalculada calculada = calcular(resueltas);
+		OrdenCalculada calculada = calcular(resueltas, domicilio.centavos());
+		// ADR-057: la fecha de la orden no cambia al editar (§14), así que la
+		// regla usa la persistida y se decide ANTES de tocar los ítems.
+		validarEntregaHoy(orden.fechaEntregaEstimada(), resueltas);
 
 		// Procedencia de las firmas: con la versión previa, las líneas que no
 		// cambian conservan su autorizado_por (ADR-051).
@@ -358,6 +475,11 @@ public class OrdenService {
 		for (OrdenItem item : nuevos) {
 			ordenes.insertarItem(item);
 		}
+
+		// El cargo de domicilio se actualiza antes del total: si el chequeo
+		// optimista falla, la transacción revierte todo junto (ADR-055).
+		ordenes.actualizarDomicilio(orden.id(), new Dinero(domicilio.centavos()),
+				domicilio.metros(), domicilio.detalle());
 
 		int filas = ordenes.actualizarTotales(orden.id(), calculada.subtotal(),
 				calculada.iva(), calculada.total(), calculada.total(),
@@ -389,9 +511,10 @@ public class OrdenService {
 
 	/**
 	 * Líneas de costura pendientes de autorización, de más antigua a más
-	 * reciente (spec §10, UX §5.6), de órdenes todavía en {@code RECIBIDA} y
-	 * con tope de {@value #LIMITE_PENDIENTES}. Solo administrador: la cola
-	 * también está protegida por el filtro de {@code SecurityConfig}.
+	 * reciente (spec §10, UX §5.6), de órdenes en {@code RECIBIDA} o
+	 * {@code EN_PROCESO} y con tope de {@value #LIMITE_PENDIENTES}. Solo
+	 * administrador: la cola también está protegida por el filtro de
+	 * {@code SecurityConfig}.
 	 */
 	public List<LineaPendiente> pendientesDeAutorizacion(Usuario actor) {
 		exigirAdministrador(actor, "ver la cola de autorizaciones");
@@ -400,10 +523,10 @@ public class OrdenService {
 
 	/**
 	 * Autoriza una línea de costura (spec §10): solo administrador y solo en
-	 * una orden {@code RECIBIDA}. Se identifica por folio y número de línea
-	 * —nunca se expone el id interno—; firma la línea con el actor y el monto
-	 * no cambia, constancia que deja {@code COSTURA_AUTORIZADA}. Si al firmar
-	 * queda sin pendientes, se encolan las tres copias en la misma
+	 * una orden {@code RECIBIDA} o {@code EN_PROCESO}. Se identifica por folio
+	 * y número de línea —nunca se expone el id interno—; firma la línea con el
+	 * actor y el monto no cambia, constancia que deja {@code COSTURA_AUTORIZADA}.
+	 * Si al firmar queda sin pendientes, se encolan las tres copias en la misma
 	 * transacción (§11.4) y se procesan después del commit; la transacción es
 	 * explícita ({@link TransactionTemplate}) y este método <strong>no</strong>
 	 * debe invocarse con otra transacción abierta, o la cola se procesaría
@@ -472,10 +595,10 @@ public class OrdenService {
 
 	/**
 	 * Rechaza una línea de costura (spec §10): solo administrador, motivo
-	 * obligatorio y orden {@code RECIBIDA}. La línea <strong>no</strong> se
-	 * borra ni se firma: sigue pendiente hasta que la operadora la corrija
-	 * editando la orden; el motivo vive en {@code COSTURA_RECHAZADA} (en esta
-	 * fase no hay columna para él).
+	 * obligatorio y orden {@code RECIBIDA} o {@code EN_PROCESO}. La línea
+	 * <strong>no</strong> se borra ni se firma: sigue pendiente hasta que la
+	 * operadora la corrija editando la orden; el motivo vive en
+	 * {@code COSTURA_RECHAZADA} (en esta fase no hay columna para él).
 	 */
 	@Transactional
 	public void rechazarCostura(String folio, int linea, String motivo, Usuario actor) {
@@ -511,12 +634,18 @@ public class OrdenService {
 		return item;
 	}
 
-	/** La cola solo opera antes de que la orden salga de RECIBIDA (§10). */
+	/**
+	 * La cola opera mientras la orden se puede editar: {@code RECIBIDA} y
+	 * {@code EN_PROCESO} (§10 y ADR-056). Una orden cancelada o ya lista no
+	 * exhibe ni firma costuras pendientes.
+	 */
 	private static void exigirColaOperable(Orden orden) {
-		if (orden.estado() != EstadoOrden.RECIBIDA) {
+		if (orden.estado() != EstadoOrden.RECIBIDA
+				&& orden.estado() != EstadoOrden.EN_PROCESO) {
 			throw new ReglaNegocioException(
-					"La cola de autorizaciones solo opera sobre órdenes en RECIBIDA: la orden "
-							+ orden.folio() + " está en " + orden.estado().name() + ".");
+					"La cola de autorizaciones solo opera sobre órdenes en RECIBIDA o "
+							+ "EN_PROCESO: la orden " + orden.folio() + " está en "
+							+ orden.estado().name() + ".");
 		}
 	}
 
@@ -525,6 +654,89 @@ public class OrdenService {
 		if (actor.rol() != Rol.ADMINISTRADOR) {
 			throw new AccesoDenegadoException("Solo el administrador puede " + accion + ".");
 		}
+	}
+
+	/**
+	 * Cambiar el <strong>monto</strong> de una línea de precio variable —
+	 * costura o tintorería— es solo del administrador (ADR-056). La línea
+	 * publicada se empareja con la persistida por su <strong>servicio,
+	 * variante y monto</strong> (nunca por la descripción, que la operadora
+	 * puede cambiar para evadir el control), prefiriendo la misma posición.
+	 * Una línea en la misma posición con el mismo servicio y variante pero
+	 * otro monto es un cambio de monto y exige administrador; también lo
+	 * exige cualquier línea variable nueva en {@code EN_PROCESO}. En
+	 * {@code RECIBIDA} el operador puede agregar una línea variable nueva
+	 * —queda pendiente de autorización (ADR-051)— y puede borrar una línea
+	 * previa aunque las demás se desplacen de posición: el monto que
+	 * sobrevive es el de una línea que ya existía.
+	 */
+	private void exigirCambioDeMontoAutorizado(Orden orden, List<LineaSolicitada> lineas,
+			Usuario actor) {
+		Set<Long> idsVariables = new HashSet<>();
+		for (Servicio servicio : catalogo.todos()) {
+			if (servicio.tipo() == TipoCalculo.PRECIO_VARIABLE) {
+				idsVariables.add(servicio.id());
+			}
+		}
+		if (idsVariables.isEmpty()) {
+			return;
+		}
+		Map<Integer, OrdenItem> previos = new LinkedHashMap<>();
+		for (OrdenItem item : orden.items()) {
+			previos.put(item.linea(), item);
+		}
+		Set<Integer> emparejados = new HashSet<>();
+		for (int i = 0; i < lineas.size(); i++) {
+			LineaSolicitada linea = lineas.get(i);
+			if (!idsVariables.contains(linea.servicioId())) {
+				continue;
+			}
+			OrdenItem previo = emparejarLineaVariable(previos, emparejados, i + 1, linea);
+			if (previo != null) {
+				emparejados.add(previo.linea());
+				continue;
+			}
+			OrdenItem enPosicion = previos.get(i + 1);
+			boolean mismaLineaEnPosicion = enPosicion != null
+					&& enPosicion.servicioId() == linea.servicioId()
+					&& Objects.equals(enPosicion.varianteId(), linea.varianteId());
+			if (mismaLineaEnPosicion || orden.estado() == EstadoOrden.EN_PROCESO) {
+				// Cambiar el monto de la línea de esa posición o agregar una
+				// línea variable nueva en proceso: lo decide el administrador.
+				exigirAdministrador(actor,
+						"cambiar el monto de un servicio de precio variable");
+			}
+		}
+	}
+
+	/**
+	 * Busca la línea persistida que corresponde a una línea variable publicada
+	 * sin mirar la descripción: mismo servicio, misma variante y mismo monto.
+	 * Se prefiere la de la misma posición; si no, una línea previa aún sin
+	 * emparejar —la operadora pudo borrar una línea anterior y desplazar las
+	 * siguientes—.
+	 */
+	private static OrdenItem emparejarLineaVariable(Map<Integer, OrdenItem> previos,
+			Set<Integer> emparejados, int posicion, LineaSolicitada linea) {
+		OrdenItem enPosicion = previos.get(posicion);
+		if (mismaLineaVariable(enPosicion, emparejados, linea)) {
+			return enPosicion;
+		}
+		for (OrdenItem previo : previos.values()) {
+			if (mismaLineaVariable(previo, emparejados, linea)) {
+				return previo;
+			}
+		}
+		return null;
+	}
+
+	private static boolean mismaLineaVariable(OrdenItem previo, Set<Integer> emparejados,
+			LineaSolicitada linea) {
+		return previo != null
+				&& !emparejados.contains(previo.linea())
+				&& previo.servicioId() == linea.servicioId()
+				&& Objects.equals(previo.varianteId(), linea.varianteId())
+				&& previo.precioUnitario().centavos() == linea.montoCentavos();
 	}
 
 	// ------------------------------------------------------------ validación
@@ -539,6 +751,30 @@ public class OrdenService {
 		if (actor.rol() != Rol.OPERADOR && actor.rol() != Rol.ADMINISTRADOR) {
 			throw new AccesoDenegadoException(
 					"Solo el operador y el administrador pueden " + accion + ".");
+		}
+	}
+
+	/**
+	 * Entrega hoy solo con lavado express (ADR-057): si la fecha de entrega
+	 * es <strong>hoy</strong> en la zona del negocio y ninguna línea final
+	 * es del servicio {@code EXPRESS}, se rechaza como regla (422). La
+	 * detección es por el código del catálogo resuelto, nunca por el texto
+	 * de la pantalla. Una línea final de express siempre trae kilos &gt; 0
+	 * —la calculadora rechaza el resto—, así que su sola presencia cumple
+	 * la regla. Sin fecha no hay regla que aplicar.
+	 *
+	 * @param fechaEntrega fecha de entrega de la orden (puede ser {@code null})
+	 * @param resueltas    líneas finales ya resueltas contra el catálogo
+	 * @throws ReglaNegocioException si es hoy y la nota no tiene express
+	 */
+	private void validarEntregaHoy(LocalDate fechaEntrega, List<LineaResuelta> resueltas) {
+		if (fechaEntrega == null || !fechaEntrega.equals(hoy())) {
+			return;
+		}
+		boolean express = resueltas.stream()
+			.anyMatch(resuelta -> CODIGO_EXPRESS.equals(resuelta.servicio().codigo()));
+		if (!express) {
+			throw new ReglaNegocioException(ENTREGA_HOY_SIN_EXPRESS);
 		}
 	}
 
@@ -566,15 +802,91 @@ public class OrdenService {
 			VarianteServicio variante = indice.variante(solicitada.varianteId());
 			resueltas.add(new LineaResuelta(solicitada, servicio,
 					new LineaOrden(servicio, variante, solicitada.cantidad(),
-							new Peso(solicitada.pesoGramos()), solicitada.montoCentavos())));
+							new Peso(solicitada.pesoGramos()), solicitada.montoCentavos(), 1,
+							solicitada.pendiente())));
 		}
 		return resueltas;
 	}
 
-	/** El cálculo puro de las líneas ya resueltas (spec §7.1). */
-	private static OrdenCalculada calcular(List<LineaResuelta> resueltas) {
+	/**
+	 * El cálculo puro de las líneas ya resueltas, con el cargo de domicilio
+	 * cuando la nota lo trae (spec §7.1, ADR-055): {@code total = subtotal −
+	 * ahorro + domicilio} y el IVA sobre ese total.
+	 */
+	private static OrdenCalculada calcular(List<LineaResuelta> resueltas,
+			long domicilioCentavos) {
 		return CalculadoraOrden.calcular(
-				resueltas.stream().map(LineaResuelta::calculable).toList());
+				resueltas.stream().map(LineaResuelta::calculable).toList(), 0,
+				domicilioCentavos);
+	}
+
+	// ------------------------------------------------------- domicilio (§5.1.3)
+
+	/** El cargo de domicilio de una orden, con su snapshot para guardar. */
+	private record DomicilioCalculado(long centavos, Long metros, String detalle) {
+	}
+
+	/** Sin entrega: el cargo típico de Fase 1 (0, sin snapshot). */
+	private static DomicilioCalculado sinDomicilio() {
+		return new DomicilioCalculado(0L, null, null);
+	}
+
+	/**
+	 * El cálculo de domicilio para el panel de km, sin validar al cliente
+	 * (ADR-055): el cliente todavía puede no estar elegido. {@code null} si
+	 * no hay km; el modo {@code null} es recoger y entregar (ADR-056).
+	 */
+	public CalculadoraDomicilio.Resultado domicilioPrevisualizado(Long metros,
+			ModoDomicilio modo) {
+		return metros == null ? null
+				: CalculadoraDomicilio.calcular(metros, modoEfectivo(modo), parametros());
+	}
+
+	/**
+	 * El cargo por entrega (ADR-055, ADR-056 y ADR-058): con metros se
+	 * valida que el cliente tenga <strong>dirección y teléfono de10
+	 * dígitos</strong> —la entrega necesita a dónde llegar y cómo avisar— y
+	 * se calcula con el modo elegido y los parámetros vigentes, guardando
+	 * modo, factor, km, parámetros y desglose como snapshot para que una
+	 * subida de gasolina posterior no altere la orden. Si faltan datos, el
+	 * panel de domicilio los pide y se guardan ahí mismo (ADR-058).
+	 */
+	private DomicilioCalculado domicilioDe(Long metros, ModoDomicilio modo, Cliente cliente) {
+		if (metros == null) {
+			return sinDomicilio();
+		}
+		if (!cliente.listoParaDomicilio()) {
+			throw new ReglaNegocioException(
+					"Para enviar a domicilio, el cliente debe tener dirección y teléfono "
+							+ "capturados.");
+		}
+		return calcularDomicilio(metros, modo);
+	}
+
+	/** El cargo sin validar al cliente (solo vista previa, ADR-055). */
+	private DomicilioCalculado domicilioDe(Long metros, ModoDomicilio modo) {
+		return metros == null ? sinDomicilio() : calcularDomicilio(metros, modo);
+	}
+
+	private DomicilioCalculado calcularDomicilio(long metros, ModoDomicilio modo) {
+		CalculadoraDomicilio.Resultado resultado = CalculadoraDomicilio.calcular(metros,
+				modoEfectivo(modo), parametros());
+		return new DomicilioCalculado(resultado.costoCentavos(), metros,
+				JsonCanonico.deMapa(CalculadoraDomicilio.snapshot(resultado)));
+	}
+
+	/** El modo elegido; sin elección explícita, recoger y entregar (§5.1.3). */
+	private static ModoDomicilio modoEfectivo(ModoDomicilio modo) {
+		return modo == null ? ModoDomicilio.COMPLETO : modo;
+	}
+
+	/** Los parámetros vigentes de la fórmula (plan §5.1.3, ADR-055). */
+	private CalculadoraDomicilio.Parametros parametros() {
+		return new CalculadoraDomicilio.Parametros(
+				configuracionDomicilio.getRendimientoKmL(),
+				configuracionDomicilio.getPrecioLitroCentavos(),
+				configuracionDomicilio.getMargenPorCiento(),
+				configuracionDomicilio.getMinimoCentavos());
 	}
 
 	/**
@@ -596,31 +908,52 @@ public class OrdenService {
 					calculadaLinea.pesoFacturable(), resuelta.solicitada().cargas(),
 					precioUnitario(resuelta), resuelta.calculable().multiplicador(),
 					calculadaLinea.subtotal(), calculadaLinea.iva(),
-					autorizadoPor(resuelta, previos.get(i + 1), actor),
+					autorizadoPor(resuelta, previos.get(i + 1), calculadaLinea, actor),
 					textoONulo(resuelta.solicitada().observaciones())));
 		}
 		return items;
 	}
 
 	/**
-	 * Firma de autorización de la línea (ADR-051 y procedencia, subcorte 3B):
-	 * las líneas que requieren autorización <strong>siempre</strong> vuelven a
-	 * {@code NULL} —vuelven a la cola—; las demás conservan su
-	 * {@code autorizado_por} original cuando la línea coincide en posición,
-	 * servicio y variante con la versión previa, y las nuevas se firman con
-	 * quien crea o edita.
+	 * Firma de autorización de la línea (ADR-051 y ADR-056): las líneas que
+	 * requieren autorización conservan la firma previa cuando la edición no
+	 * cambió lo que el administrador autoriza —el monto en precio variable—
+	 * y vuelven a {@code NULL} cuando cambió o cuando la línea es nueva;
+	 * las demás conservan su {@code autorizado_por} original cuando la línea
+	 * coincide en posición, servicio y variante con la versión previa, y las
+	 * nuevas se firman con quien crea o edita.
 	 */
 	private static Long autorizadoPor(LineaResuelta resuelta, OrdenItem previo,
-			Usuario actor) {
-		if (resuelta.servicio().requiereAutorizacion()) {
-			return null;
-		}
-		if (previo != null
+			LineaCalculada calculadaLinea, Usuario actor) {
+		boolean conservable = previo != null
 				&& previo.servicioId() == resuelta.solicitada().servicioId()
-				&& Objects.equals(previo.varianteId(), resuelta.solicitada().varianteId())) {
+				&& Objects.equals(previo.varianteId(), resuelta.solicitada().varianteId());
+		if (resuelta.servicio().requiereAutorizacion()) {
+			// ADR-056: editar una orden en EN_PROCESO sin tocar la costura
+			// no debe reabrir una autorización ya dada —la cola de §10
+			// también opera en EN_PROCESO—; el monto sí vuelve a la cola.
+			if (!conservable || montoCambio(previo, resuelta, calculadaLinea)) {
+				return null;
+			}
+			return previo.autorizadoPor();
+		}
+		if (conservable) {
 			return previo.autorizadoPor();
 		}
 		return actor.id();
+	}
+
+	/**
+	 * ¿Cambió lo que el administrador autoriza en la línea (ADR-056)? En
+	 * precio variable —costura— es el monto capturado; en los demás tipos,
+	 * el subtotal calculado de la línea.
+	 */
+	private static boolean montoCambio(OrdenItem previo, LineaResuelta resuelta,
+			LineaCalculada calculadaLinea) {
+		if (resuelta.servicio().tipo() == TipoCalculo.PRECIO_VARIABLE) {
+			return previo.precioUnitario().centavos() != resuelta.solicitada().montoCentavos();
+		}
+		return previo.subtotal().centavos() != calculadaLinea.subtotal().centavos();
 	}
 
 	/**

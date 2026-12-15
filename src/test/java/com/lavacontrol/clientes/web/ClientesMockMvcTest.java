@@ -157,14 +157,14 @@ class ClientesMockMvcTest {
 		mockMvc.perform(post("/clientes").with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf())
 			.param("nombre", "María Fernanda")
-			.param("telefono", "555 100 0001")
+			.param("telefono", "5551000001")
 			.param("direccion", "Calle 1 #2")
 			.param("notas", ""))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/clientes/*?aviso=creado"));
 
 		assertThat(repositorio.buscar("maria fernanda", "", 10))
-			.extracting(Cliente::telefono).containsExactly("555 100 0001");
+			.extracting(Cliente::telefono).containsExactly("5551000001");
 	}
 
 	@Test
@@ -182,12 +182,12 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(6)
 	void unTelefonoDuplicadoPideConfirmacionYNoBloquea() throws Exception {
-		clientes.crear("Pedro Ruiz", "555 200 0002", "", "", false, operador());
+		clientes.crear("Pedro Ruiz", "5552000002", "", "", false, operador());
 
 		mockMvc.perform(post("/clientes").with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf())
 			.param("nombre", "Otra Persona")
-			.param("telefono", "555 200 0002"))
+			.param("telefono", "5552000002"))
 			.andExpect(status().isOk())
 			.andExpect(view().name("clientes"))
 			.andExpect(model().attribute("pendiente", true))
@@ -196,7 +196,7 @@ class ClientesMockMvcTest {
 		mockMvc.perform(post("/clientes").with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf())
 			.param("nombre", "José Ruiz")
-			.param("telefono", "555 200 0002")
+			.param("telefono", "5552000002")
 			.param("confirmar", "true"))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/clientes/*?aviso=creado"));
@@ -209,7 +209,7 @@ class ClientesMockMvcTest {
 	void elPostSinCsrfResponde403() throws Exception {
 		mockMvc.perform(post("/clientes").with(user("operadora.uno").roles("OPERADOR"))
 			.param("nombre", "Sin token")
-			.param("telefono", "555 900 0009"))
+			.param("telefono", "5559000009"))
 			.andExpect(status().isForbidden());
 	}
 
@@ -218,19 +218,19 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(8)
 	void laBusquedaPorHtmxEncuentraSinAcentos() throws Exception {
-		clientes.crear("María Soledad", "555 300 0003", "", "", false, operador());
+		clientes.crear("María Soledad", "5553000003", "", "", false, operador());
 
 		mockMvc.perform(get("/clientes/buscar").param("q", "maria")
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("María Soledad")))
-			.andExpect(content().string(containsString("555 300 0003")));
+			.andExpect(content().string(containsString("5553000003")));
 	}
 
 	@Test
 	@Order(9)
 	void laSeleccionDevuelveElBloqueConElIdOculto() throws Exception {
-		long id = clientes.crear("Ana Seleccionable", "555 300 0004", "", "", false,
+		long id = clientes.crear("Ana Seleccionable", "5553000004", "", "", false,
 				operador());
 
 		mockMvc.perform(get("/clientes/" + id + "/seleccion")
@@ -247,7 +247,7 @@ class ClientesMockMvcTest {
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
 				.param("nombre", "Cliente Rápido")
-				.param("telefono", "555 400 0004"))
+				.param("telefono", "5554000004"))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("Cliente creado y seleccionado")))
 			.andExpect(content().string(containsString("name=\"clienteId\"")));
@@ -258,13 +258,13 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(11)
 	void elAltaRapidaConTelefonoDuplicadoDevuelveLasCoincidencias() throws Exception {
-		clientes.crear("Cliente Existente", "555 500 0005", "", "", false, operador());
+		clientes.crear("Cliente Existente", "5555000005", "", "", false, operador());
 
 		mockMvc.perform(post("/clientes/rapido")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
 				.param("nombre", "Cliente Nuevo")
-				.param("telefono", "555 500 0005"))
+				.param("telefono", "5555000005"))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("Ese teléfono ya está registrado")))
 			.andExpect(content().string(containsString("Cliente Existente")));
@@ -275,7 +275,7 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(12)
 	void laFichaMuestraElClienteYPermiteEditar() throws Exception {
-		long id = clientes.crear("Cliente Ficha", "555 600 0006", "", "", false, operador());
+		long id = clientes.crear("Cliente Ficha", "5556000006", "", "", false, operador());
 
 		mockMvc.perform(get("/clientes/" + id)
 				.with(user("operadora.uno").roles("OPERADOR")))
@@ -289,7 +289,7 @@ class ClientesMockMvcTest {
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
 				.param("nombre", "Cliente Ficha Editado")
-				.param("telefono", "555 600 0099")
+				.param("telefono", "5556000099")
 				.param("direccion", "")
 				.param("notas", ""))
 			.andExpect(status().is3xxRedirection())
@@ -301,7 +301,7 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(13)
 	void soloElAdministradorDesactivaYElOperadorRecibe403() throws Exception {
-		long id = clientes.crear("Cliente Desactivable", "555 700 0007", "", "", false,
+		long id = clientes.crear("Cliente Desactivable", "5557000007", "", "", false,
 				operador());
 
 		mockMvc.perform(post("/clientes/" + id + "/desactivar")
@@ -327,7 +327,7 @@ class ClientesMockMvcTest {
 		mockMvc.perform(post("/clientes/999999/editar")
 				.with(user("duenio").roles("ADMINISTRADOR")).with(csrf())
 				.param("nombre", "Nadie")
-				.param("telefono", "555 000 0000"))
+				.param("telefono", "5550000000"))
 			.andExpect(status().isNotFound());
 
 		mockMvc.perform(post("/clientes/999999/desactivar")
@@ -338,16 +338,16 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(15)
 	void editarHaciaUnTelefonoYaUsadoPideConfirmacionYLaFichaLoRepite() throws Exception {
-		long ajeno = clientes.crear("Cliente Con Teléfono Ajeno", "555 800 0008", "", "", false,
+		long ajeno = clientes.crear("Cliente Con Teléfono Ajeno", "5558000008", "", "", false,
 				operador());
-		long propio = clientes.crear("Cliente A Editar", "555 800 0009", "", "", false,
+		long propio = clientes.crear("Cliente A Editar", "5558000009", "", "", false,
 				operador());
 
 		mockMvc.perform(post("/clientes/" + propio + "/editar")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
 				.param("nombre", "Cliente A Editar")
-				.param("telefono", "555 800 0008")
+				.param("telefono", "5558000008")
 				.param("direccion", "")
 				.param("notas", ""))
 			.andExpect(status().isOk())
@@ -365,7 +365,7 @@ class ClientesMockMvcTest {
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.with(csrf())
 				.param("nombre", "Cliente A Editar")
-				.param("telefono", "555 800 0008")
+				.param("telefono", "5558000008")
 				.param("direccion", "")
 				.param("notas", "")
 				.param("confirmar", "true"))
@@ -378,18 +378,18 @@ class ClientesMockMvcTest {
 	@Test
 	@Order(16)
 	void cadaRutaDeEscrituraDeClientesRechazaElPostSinCsrf() throws Exception {
-		long id = clientes.crear("Cliente Sin Token", "555 800 0010", "", "", false, operador());
+		long id = clientes.crear("Cliente Sin Token", "5558000010", "", "", false, operador());
 
 		mockMvc.perform(post("/clientes/rapido")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.param("nombre", "Sin token")
-				.param("telefono", "555 800 0011"))
+				.param("telefono", "5558000011"))
 			.andExpect(status().isForbidden());
 
 		mockMvc.perform(post("/clientes/" + id + "/editar")
 				.with(user("operadora.uno").roles("OPERADOR"))
 				.param("nombre", "Sin token")
-				.param("telefono", "555 800 0011"))
+				.param("telefono", "5558000011"))
 			.andExpect(status().isForbidden());
 
 		mockMvc.perform(post("/clientes/" + id + "/desactivar")

@@ -34,3 +34,10 @@ lava:
     output-dir: ./build/tickets-prueba
     paper-width-mm: 80
     columns: 48
+  domicilio:
+    # Mismos valores por defecto que producción (ADR-055); una prueba los
+    # cambia entre órdenes para demostrar el snapshot.
+    rendimiento-km-l: 8
+    precio-litro-centavos: 2400
+    margen-por-ciento: 35
+    minimo-centavos: 3000

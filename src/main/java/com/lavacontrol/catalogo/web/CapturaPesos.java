@@ -139,19 +139,12 @@ public final class CapturaPesos {
 
 	/** Centavos enteros → texto del campo: {@code 1500 → 15.00}. */
 	public String monto(long centavos) {
-		long absoluto = Math.abs(centavos);
-		long decimales = absoluto % 100;
-		return (centavos < 0 ? "-" : "") + (absoluto / 100) + "."
-				+ (decimales < 10 ? "0" : "") + decimales;
+		return FORMATO.monto(centavos);
 	}
 
 	/** Gramos enteros → texto del campo: {@code 5000 → 5} y {@code 4750 → 4.750}. */
 	public String kilos(long gramos) {
-		long absoluto = Math.abs(gramos);
-		long resto = absoluto % 1000;
-		String texto = (gramos < 0 ? "-" : "") + (absoluto / 1000);
-		return resto == 0 ? texto
-				: texto + "." + String.format(Locale.ROOT, "%03d", resto);
+		return FORMATO.kilos(gramos);
 	}
 
 	// ---------------------------------------------------- mensajes en pesos

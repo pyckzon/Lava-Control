@@ -107,19 +107,22 @@ class IntegracionCatalogoTest {
 	@Order(1)
 	void elCatalogoSembradoSoloOfreceLoVendible() {
 		assertThat(catalogo.todos()).extracting(Servicio::codigo)
-			.contains("LAVADO", "SECADO", "COSTURA", "DOMICILIO");
+			.contains("LAVADO", "SECADO", "COSTURA", "DOMICILIO", "TINTORERIA");
 
 		assertThat(catalogo.vendibles()).allSatisfy(servicio ->
 			assertThat(servicio.vendible()).isTrue());
+		// V9 (ADR-055): el domicilio se reactivó con su calculadora y la
+		// tintorería entra como precio variable vendible.
 		assertThat(catalogo.vendibles()).extracting(Servicio::codigo)
-			.contains("LAVADO", "EXPRESS", "SECADO", "EDREDON", "COSTURA")
-			.doesNotContain("DOMICILIO");
+			.contains("LAVADO", "EXPRESS", "SECADO", "EDREDON", "COSTURA", "DOMICILIO",
+					"TINTORERIA");
 
 		assertThat(catalogo.todos()).filteredOn(s -> s.codigo().equals("DOMICILIO"))
 			.singleElement()
 			.satisfies(domicilio -> {
-				assertThat(domicilio.activo()).isFalse();
-				assertThat(domicilio.estado()).isEqualTo("Inactivo");
+				assertThat(domicilio.activo()).isTrue();
+				assertThat(domicilio.estado()).isEqualTo("Activo");
+				assertThat(domicilio.tipo()).isEqualTo(TipoCalculo.DOMICILIO_KM);
 			});
 	}
 
@@ -131,8 +134,9 @@ class IntegracionCatalogoTest {
 
 		Servicio borrador = catalogo.porId(id).orElseThrow();
 		assertThat(borrador.estado()).isEqualTo("Borrador");
-		assertThat(catalogo.vendibles()).extracting(Servicio::codigo)
-			.doesNotContain("TINTORERIA");
+		// La fila nueva (sin precio) no entra a vendibles; la tintorería
+		// sembrada por V9 es otra fila y sí es vendible (ADR-055).
+		assertThat(catalogo.vendibles()).extracting(Servicio::id).doesNotContain(id);
 
 		assertThatThrownBy(() -> catalogo.activar(id, administrador()))
 			.isInstanceOf(ValidacionException.class)

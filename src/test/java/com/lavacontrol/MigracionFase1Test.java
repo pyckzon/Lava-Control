@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaLasOchoVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasNueveVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,7 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 	}
 
 	@Test
@@ -238,8 +238,9 @@ class MigracionFase1Test {
 
 	@Test
 	void catalogo_inicialInsertaServiciosVariantesEmpleadasYPromocion() throws SQLException {
-		// 14 de V2/V4 + PLANCHADO_ESPECIAL de V7; 21 + la variante Único.
-		assertThat(contar("SELECT COUNT(*) FROM servicio")).isEqualTo(15);
+		// 14 de V2/V4 + PLANCHADO_ESPECIAL de V7 + TINTORERIA de V9; 21 +
+		// la variante Único.
+		assertThat(contar("SELECT COUNT(*) FROM servicio")).isEqualTo(16);
 		assertThat(contar("SELECT COUNT(*) FROM servicio_variante")).isEqualTo(22);
 		assertThat(contar("SELECT COUNT(*) FROM empleado")).isEqualTo(3);
 		assertThat(contar("SELECT COUNT(*) FROM promocion")).isOne();
@@ -277,7 +278,6 @@ class MigracionFase1Test {
 			"CHAMARRA, Único, 10000",
 			"ALMOHADA, Chica, 6000",
 			"ALMOHADA, Grande, 8000",
-			"TAPETE, Único, 6000",
 			"MOCHILA, Único, 9000",
 			// V7 (ADR-049): el planchado se cobra por tramos; sus variantes
 			// solo cuentan unidades y su precio propio es cero. Extra-grande
@@ -285,7 +285,9 @@ class MigracionFase1Test {
 			"PLANCHADO, Normal, 0",
 			"PLANCHADO, Grande, 0",
 			"PLANCHADO, Extra-grande, 6000",
-			"PLANCHADO_ESPECIAL, Único, 6000"
+			"PLANCHADO_ESPECIAL, Único, 6000",
+			// V9 (ADR-055): el tapete chico sube a $70.00.
+			"TAPETE, Único, 7000"
 	})
 	void precios_todasLasVariantesCoincidenConLaLista(String codigo, String variante, int esperado)
 			throws SQLException {
@@ -326,14 +328,39 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void catalogo_v4DejaDomicilioInactivoSinBorrarlo() throws SQLException {
-		// ADR-046: el esquema lo conserva, pero no se ofrece hasta que exista la
-		// calculadora por kilómetros.
+	void catalogo_v4DejaDomicilioInactivoYV9LoReactivaConLaCalculadora() throws SQLException {
+		// V4 lo dejó inactivo porque su calculadora por kilómetros no existía
+		// (ADR-046); V9 lo reactiva con el panel de km (ADR-055). Nunca se
+		// borra la fila.
 		assertThat(contar("SELECT COUNT(*) FROM servicio WHERE codigo = 'DOMICILIO'")).isOne();
-		assertThat(consultarInt("SELECT activo FROM servicio WHERE codigo = 'DOMICILIO'")).isZero();
-		assertThat(consultarLista("""
-				SELECT codigo FROM servicio WHERE activo = 1 AND codigo = 'DOMICILIO'
-				""")).isEmpty();
+		assertThat(consultarInt("SELECT activo FROM servicio WHERE codigo = 'DOMICILIO'"))
+			.isOne();
+		assertThat(consultarInt(
+				"SELECT minimo_centavos FROM servicio WHERE codigo = 'DOMICILIO'"))
+			.isEqualTo(3000);
+	}
+
+	@Test
+	void v9InsertaTintoreriaVariableSinBloqueoDeAutorizacion() throws SQLException {
+		// ADR-055: genérica, precio variable y SIN autorización pendiente.
+		assertThat(contar("SELECT COUNT(*) FROM servicio WHERE codigo = 'TINTORERIA'")).isOne();
+		assertThat(consultarString(
+				"SELECT tipo_calculo FROM servicio WHERE codigo = 'TINTORERIA'"))
+			.isEqualTo("PRECIO_VARIABLE");
+		assertThat(consultarInt(
+				"SELECT requiere_autorizacion FROM servicio WHERE codigo = 'TINTORERIA'"))
+			.isZero();
+		assertThat(consultarInt("SELECT activo FROM servicio WHERE codigo = 'TINTORERIA'"))
+			.isOne();
+		// El orden va después de COSTURA sin colisionar y no trae variantes:
+		// el monto lo captura el operador.
+		assertThat(consultarInt("SELECT orden FROM servicio WHERE codigo = 'TINTORERIA'"))
+			.isGreaterThan(consultarInt("SELECT orden FROM servicio WHERE codigo = 'COSTURA'"));
+		assertThat(contar("""
+				SELECT COUNT(*) FROM servicio_variante v
+				JOIN servicio s ON s.id = v.servicio_id
+				WHERE s.codigo = 'TINTORERIA'
+				""")).isZero();
 	}
 
 	@Test
@@ -356,7 +383,7 @@ class MigracionFase1Test {
 		ejecutar("""
 				INSERT INTO cliente (nombre, nombre_normalizado, telefono,
 					telefono_normalizado, creado_at, actualizado_at)
-				VALUES ('María Fernández', 'maria fernandez', '555 123 4567', '5551234567', 1, 1)
+				VALUES ('María Fernández', 'maria fernandez', '5551234567', '5551234567', 1, 1)
 				""");
 
 		assertThat(contar("""

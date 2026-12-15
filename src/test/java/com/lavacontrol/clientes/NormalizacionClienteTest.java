@@ -46,10 +46,10 @@ class NormalizacionClienteTest {
 		String url = BaseDeDatosPrueba.url(directorio);
 		try (Connection conexion = DriverManager.getConnection(url)) {
 			// Lo que habría dejado el `UPDATE ... lower(nombre)` de V5.
-			insertarCliente(conexion, "María Fernanda", "maría fernanda", "555 111 2026",
+			insertarCliente(conexion, "María Fernanda", "maría fernanda", "5551112026",
 					"5551112026");
 			// Esta otra ya estaba bien: no debe cambiar.
-			insertarCliente(conexion, "Pedro Ruiz", "pedro ruiz", "555 111 2027", "5551112027");
+			insertarCliente(conexion, "Pedro Ruiz", "pedro ruiz", "5551112027", "5551112027");
 
 			assertThat(clientes.buscar("maria")).extracting(Cliente::nombre)
 				.doesNotContain("María Fernanda");

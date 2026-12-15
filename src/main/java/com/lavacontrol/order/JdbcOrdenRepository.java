@@ -34,7 +34,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	private static final List<String> COLUMNAS_ORDEN = List.of(
 			"id", "folio", "cliente_id", "estado", "creado_at", "actualizado_at",
 			"fecha_entrega_estimada", "subtotal_centavos", "ahorro_promocion_centavos",
-			"domicilio_centavos", "iva_centavos", "total_centavos", "anticipo_centavos",
+			"domicilio_centavos", "domicilio_metros", "domicilio_detalle", "iva_centavos",
+			"total_centavos", "anticipo_centavos",
 			"saldo_centavos", "creado_por", "version", "notas");
 
 	private static final RowMapper<Orden> MAPEADOR_ORDEN = JdbcOrdenRepository::mapearOrden;
@@ -78,11 +79,13 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				INSERT INTO orden
 					(folio, cliente_id, estado, creado_at, actualizado_at,
 					 fecha_entrega_estimada, subtotal_centavos, ahorro_promocion_centavos,
-					 domicilio_centavos, iva_centavos, total_centavos, anticipo_centavos,
+					 domicilio_centavos, domicilio_metros, domicilio_detalle,
+					 iva_centavos, total_centavos, anticipo_centavos,
 					 saldo_centavos, creado_por, version, notas)
 				VALUES
 					(:folio, :clienteId, :estado, :creadoAt, :actualizadoAt,
-					 :fechaEstimada, :subtotal, :ahorro, :domicilio, :iva, :total,
+					 :fechaEstimada, :subtotal, :ahorro, :domicilio, :domicilioMetros,
+					 :domicilioDetalle, :iva, :total,
 					 :anticipo, :saldo, :creadoPor, :version, :notas)
 				RETURNING id
 				""")
@@ -95,6 +98,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.param("subtotal", orden.subtotal().centavos())
 			.param("ahorro", orden.ahorro().centavos())
 			.param("domicilio", orden.domicilio().centavos())
+			.param("domicilioMetros", orden.domicilioMetros())
+			.param("domicilioDetalle", orden.domicilioDetalle())
 			.param("iva", orden.iva().centavos())
 			.param("total", orden.total().centavos())
 			.param("anticipo", orden.anticipo().centavos())
@@ -184,6 +189,20 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	}
 
 	@Override
+	public boolean secadoPendiente(long ordenId) {
+		Integer existe = jdbc.sql("""
+				SELECT EXISTS(SELECT 1 FROM orden_item i
+					JOIN servicio s ON s.id = i.servicio_id
+					WHERE i.orden_id = :ordenId AND s.codigo = 'SECADO'
+					  AND i.peso_gramos = 0)
+				""")
+			.param("ordenId", ordenId)
+			.query(Integer.class)
+			.single();
+		return existe == 1;
+	}
+
+	@Override
 	public List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
 			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
 			int limite) {
@@ -226,9 +245,11 @@ public class JdbcOrdenRepository implements OrdenRepository {
 
 	@Override
 	public List<LineaPendiente> pendientesDeAutorizacion(int limite) {
-		// Solo órdenes en RECIBIDA: fuera de ese estado la cola no opera
-		// (spec §10) y una orden cancelada no debe exhibir costuras por
-		// autorizar. Más antiguas primero y con tope, sin paginación.
+		// La cola opera en RECIBIDA y EN_PROCESO (spec §10): una orden en
+		// proceso puede quedar con costura pendiente al editarla y necesita
+		// volver a la cola; una orden cancelada o lista no debe exhibir
+		// costuras por autorizar. Más antiguas primero y con tope, sin
+		// paginación.
 		return jdbc.sql("""
 				SELECT o.folio, i.linea, c.nombre AS cliente_nombre,
 				       c.telefono AS cliente_telefono, i.descripcion,
@@ -238,7 +259,7 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				JOIN cliente c ON c.id = o.cliente_id
 				JOIN servicio s ON s.id = i.servicio_id
 				WHERE i.autorizado_por IS NULL AND s.requiere_autorizacion = 1
-				  AND o.estado = 'RECIBIDA'
+				  AND o.estado IN ('RECIBIDA', 'EN_PROCESO')
 				ORDER BY o.creado_at ASC, o.id ASC, i.linea ASC
 				LIMIT :limite
 				""")
@@ -288,6 +309,28 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.update();
 	}
 
+	/**
+	 * Actualiza el cargo de domicilio de la orden (ADR-055): metros, snapshot
+	 * interno y centavos. Sin chequeo de versión —lo hace
+	 * {@link #actualizarTotales} en la misma transacción—; sin domicilio los
+	 * tres campos quedan en {@code NULL}/0.
+	 */
+	@Override
+	public int actualizarDomicilio(long ordenId, Dinero domicilio, Long domicilioMetros,
+			String domicilioDetalle) {
+		return jdbc.sql("""
+				UPDATE orden
+				SET domicilio_centavos = :domicilio, domicilio_metros = :metros,
+				    domicilio_detalle = :detalle
+				WHERE id = :id
+				""")
+			.param("id", ordenId)
+			.param("domicilio", domicilio.centavos())
+			.param("metros", domicilioMetros)
+			.param("detalle", domicilioDetalle)
+			.update();
+	}
+
 	private List<OrdenItem> itemsDe(long ordenId) {
 		return jdbc.sql("""
 				SELECT %s FROM orden_item WHERE orden_id = :ordenId ORDER BY linea
@@ -309,6 +352,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				new Dinero(rs.getLong("subtotal_centavos")),
 				new Dinero(rs.getLong("ahorro_promocion_centavos")),
 				new Dinero(rs.getLong("domicilio_centavos")),
+				metros(rs),
+				rs.getString("domicilio_detalle"),
 				new Dinero(rs.getLong("iva_centavos")),
 				new Dinero(rs.getLong("total_centavos")),
 				new Dinero(rs.getLong("anticipo_centavos")),
@@ -317,6 +362,12 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				rs.getInt("version"),
 				rs.getString("notas"),
 				List.of());
+	}
+
+	/** {@code domicilio_metros} nulo en las órdenes sin entrega (§5.1.3). */
+	private static Long metros(ResultSet rs) throws SQLException {
+		long valor = rs.getLong("domicilio_metros");
+		return rs.wasNull() ? null : valor;
 	}
 
 	private static OrdenItem mapearItem(ResultSet rs, int fila) throws SQLException {

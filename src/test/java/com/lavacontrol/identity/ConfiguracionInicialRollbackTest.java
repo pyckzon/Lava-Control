@@ -68,7 +68,7 @@ class ConfiguracionInicialRollbackTest {
 	@Test
 	void siElNegocioFallaDentroDeLaTransaccionNoQuedaNiElAdministradorNiSuAuditoria() {
 		assertThatThrownBy(() -> configuracion.configurar(
-				new DatosNegocio("Lava Limpia", "Calle 1 #2", "555 010 2030", ""),
+				new DatosNegocio("Lava Limpia", "Calle 1 #2", "5550102030", ""),
 				"duenio", CLAVE, CLAVE, "Dueño"))
 			.isInstanceOf(IllegalStateException.class);
 

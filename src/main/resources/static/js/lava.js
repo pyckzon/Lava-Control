@@ -192,3 +192,184 @@
 		});
 	});
 })();
+
+/*
+ * Día de entrega (ADR-057): las casillas L M M J V S fijan la fecha a la
+ * próxima ocurrencia de ese día contando desde HOY, donde "hoy" lo dice el
+ * servidor en data-hoy —en la zona del negocio, con el mismo reloj que
+ * valida— para que la interfaz y el dominio nunca discrepen. Si la ocurrencia
+ * cae en HOY y la nota no tiene lavado express, la entrega hoy no aplica y la
+ * casilla salta a la próxima semana (+7 días); con express, hoy sí. El campo
+ * de fecha sigue siendo editable a mano y, sin JS, es el servidor quien
+ * valida. Además, cuando HTMX repinta la nota, la celda que tenía el foco lo
+ * recupera con su cursor: los identificados de campo son estables
+ * (fila-3-peso), así que el repinto no roba lo que se estaba escribiendo.
+ * Todo degrada sin JS: el campo de fecha sigue funcionando y las casillas se
+ * quedan como están.
+ */
+(function () {
+	'use strict';
+
+	var campoFecha = document.getElementById('fecha-entrega');
+	var casillas = Array.prototype.slice.call(document.querySelectorAll('.casilla-dia'));
+	var panelDia = document.querySelector('.dia-entrega[data-hoy]');
+
+	function marcarFecha() {
+		if (!campoFecha || !casillas.length) {
+			return;
+		}
+		var partes = (campoFecha.value || '').split('-');
+		var dia = partes.length === 3
+			? new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2])).getDay()
+			: -1;
+		casillas.forEach(function (casilla) {
+			var activa = Number(casilla.getAttribute('data-dia')) === dia;
+			casilla.classList.toggle('activa', activa);
+			casilla.setAttribute('aria-pressed', activa ? 'true' : 'false');
+		});
+	}
+
+	/*
+	 * HOY en la zona del negocio, según data-hoy (ISO) que renderiza el
+	 * servidor; sin el atributo se degrada a la fecha del navegador para no
+	 * romper la casilla (ADR-057).
+	 */
+	function hoyBase() {
+		var texto = (panelDia && panelDia.getAttribute('data-hoy')) || '';
+		var partes = texto.split('-');
+		if (partes.length === 3) {
+			return new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
+		}
+		var ahora = new Date();
+		return new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+	}
+
+	/*
+	 * ¿La nota actual contiene una línea viva de lavado express? El express
+	 * es por kilo, así que manda el peso de la fila; la cantidad solo cuenta
+	 * si es un campo visible —en las filas por kilo el de cantidad es un
+	 * oculto con el default 1 y no dice nada— (ADR-057).
+	 */
+	function incluyeExpress() {
+		var id = (panelDia && panelDia.getAttribute('data-express')) || '';
+		if (!id) {
+			return false;
+		}
+		var servicios = document.querySelectorAll('input[name$="].servicioId"]');
+		for (var i = 0; i < servicios.length; i++) {
+			var campo = servicios[i];
+			if (campo.value !== id) {
+				continue;
+			}
+			var indice = campo.name.substring('lineas['.length, campo.name.indexOf(']'));
+			if (numeroDe('lineas[' + indice + '].pesoGramos') > 0) {
+				return true;
+			}
+			var cantidad = document.querySelector(
+					'input[name="lineas[' + indice + '].cantidad"]:not([type="hidden"])');
+			if (cantidad && numero(cantidad.value) > 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** El número de un campo de la nota; vacío, malo o negativo = 0. */
+	function numeroDe(nombre) {
+		var campo = document.querySelector('input[name="' + nombre + '"]');
+		return campo ? numero(campo.value) : 0;
+	}
+
+	function numero(valor) {
+		var convertido = parseFloat(String(valor == null ? '' : valor).replace(',', '.'));
+		return convertido > 0 ? convertido : 0;
+	}
+
+	if (campoFecha && casillas.length) {
+		casillas.forEach(function (casilla) {
+			casilla.addEventListener('click', function () {
+				if (casilla.disabled) {
+					return;
+				}
+				var objetivo = Number(casilla.getAttribute('data-dia'));
+				var hoy = hoyBase();
+				var delta = (objetivo - hoy.getDay() + 7) % 7;
+				if (delta === 0 && !incluyeExpress()) {
+					// HOY sin express: la entrega pasa a la próxima semana;
+					// el servidor exige exactamente lo mismo (ADR-057).
+					delta = 7;
+				}
+				var fecha = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + delta);
+				var mes = String(fecha.getMonth() + 1);
+				var dia = String(fecha.getDate());
+				campoFecha.value = fecha.getFullYear() + '-'
+					+ (mes.length < 2 ? '0' + mes : mes) + '-'
+					+ (dia.length < 2 ? '0' + dia : dia);
+				marcarFecha();
+			});
+		});
+		campoFecha.addEventListener('change', marcarFecha);
+	}
+
+	// Foco y cursor de la celda que dispara la vista previa, tras el repinto.
+	var focoPendiente = null;
+
+	document.addEventListener('htmx:beforeSwap', function (evento) {
+		var activo = document.activeElement;
+		if (!activo || !activo.id || !evento.detail || !evento.detail.target
+				|| !evento.detail.target.contains
+				|| !evento.detail.target.contains(activo)) {
+			return;
+		}
+		var inicio = null;
+		var fin = null;
+		try {
+			inicio = activo.selectionStart;
+			fin = activo.selectionEnd;
+		}
+		catch (ex) {
+			// Campos sin cursor (fechas, números): solo se recupera el foco.
+		}
+		focoPendiente = { id: activo.id, inicio: inicio, fin: fin };
+	});
+
+	document.addEventListener('htmx:afterSwap', function () {
+		var pendiente = focoPendiente;
+		focoPendiente = null;
+		if (!pendiente) {
+			return;
+		}
+		var campo = document.getElementById(pendiente.id);
+		if (!campo) {
+			return;
+		}
+		campo.focus();
+		if (typeof campo.setSelectionRange === 'function' && pendiente.inicio !== null) {
+			try {
+				campo.setSelectionRange(pendiente.inicio, pendiente.fin);
+			}
+			catch (ex) {
+				// El navegador no admite selección en ese tipo de campo.
+			}
+		}
+	});
+
+	/*
+	 * Al elegir o crear el cliente, el foco salta al primer botón de servicio
+	 * (ADR-058): la siguiente acción de la operadora es agregar líneas. Se
+	 * escucha afterSwap y oobAfterSwap porque la tarjeta de cliente llega por
+	 * cualquiera de los dos caminos (búsqueda o alta rápida).
+	 */
+	function enfocarPrimerServicio(evento) {
+		var destino = evento.detail && evento.detail.target;
+		if (!destino || destino.id !== 'cliente-seleccionado') {
+			return;
+		}
+		var primerServicio = document.querySelector('#nivel1 button');
+		if (primerServicio) {
+			primerServicio.focus();
+		}
+	}
+	document.addEventListener('htmx:afterSwap', enfocarPrimerServicio);
+	document.addEventListener('htmx:oobAfterSwap', enfocarPrimerServicio);
+})();

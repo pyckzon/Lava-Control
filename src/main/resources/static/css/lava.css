@@ -506,6 +506,116 @@ button:disabled {
     gap: 0.5rem;
     padding-bottom: 0.5rem;
 }
+
+/* --- Matriz de la nota (reporte UX) --- */
+.encabezado-nota {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+.encabezado-nota h1 {
+    margin: 0;
+}
+.folio-nota {
+    padding: 0.35rem 1rem;
+    border: 2px solid var(--primario);
+    border-radius: 8px;
+    background: var(--superficie);
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: var(--primario-fuerte);
+}
+.tabla-nota .col-cant {
+    min-width: 11rem;
+}
+.tabla-nota .col-desc {
+    min-width: 16rem;
+}
+.tabla-nota .col-precio,
+.tabla-nota .col-importe {
+    min-width: 7rem;
+    text-align: right;
+}
+.tabla-nota .campo {
+    gap: 0.15rem;
+}
+.tabla-nota input {
+    min-height: 38px;
+}
+.campo-cargas,
+.campo-cantidad {
+    max-width: 4.5rem;
+}
+.precio-unitario {
+    font-weight: 600;
+    white-space: nowrap;
+}
+.col-importe {
+    font-weight: 600;
+    white-space: nowrap;
+}
+.fila-legal .texto-legal {
+    font-size: 0.9rem;
+    color: #4b5563;
+    vertical-align: middle;
+}
+.total-caja {
+    background: var(--primario);
+    color: #ffffff;
+    text-align: right;
+    white-space: nowrap;
+    padding: 0.5rem 0.75rem;
+}
+.total-caja strong {
+    display: block;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+.total-caja span {
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+.dia-entrega {
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem 0.75rem;
+    margin-top: 0.75rem;
+}
+.dia-entrega legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+}
+.casillas-dia {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+}
+.casilla-dia {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    color: var(--tinta);
+}
+.casilla-dia.activa {
+    background: var(--primario);
+    border-color: var(--primario);
+    color: #ffffff;
+}
+.casilla-dia:disabled {
+    opacity: 1;
+    cursor: default;
+}
+.dia-entrega .campo {
+    max-width: 16rem;
+}
 .resultados-cliente {
     max-height: 260px;
     overflow-y: auto;
@@ -530,4 +640,31 @@ button:disabled {
     border-radius: 6px;
     padding: 8px 12px;
     background: #f7fafc;
+}
+
+/* Nota por botones (ADR-055) */
+.botones-nivel {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0;
+    align-items: center;
+}
+.etiqueta-linea {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #1f4b8e;
+    margin-bottom: 4px;
+}
+.aviso-minimo td {
+    background: #fdf1d8;
+    color: #7a5200;
+}
+.fila-domicilio td {
+    font-weight: 600;
+}
+#costo-domicilio,
+#panel-domicilio strong {
+    font-weight: 600;
 }

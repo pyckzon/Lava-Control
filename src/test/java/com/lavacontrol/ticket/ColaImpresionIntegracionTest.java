@@ -130,7 +130,7 @@ class ColaImpresionIntegracionTest {
 			operadorId = usuarios.porUsername("operadora.uno").orElseThrow().id();
 		}
 		if (clientes.coincidencias("5551234567").isEmpty()) {
-			clienteId = clientes.crear("Cliente de Prueba", "555 123 4567", "", "", false,
+			clienteId = clientes.crear("Cliente de Prueba", "5551234567", "", "", false,
 					operador());
 		}
 		else {
@@ -402,7 +402,7 @@ class ColaImpresionIntegracionTest {
 			.isEqualTo("Lava-Control");
 
 		negocio.guardar(new DatosNegocio("Lava Limpia Sintética", "Calle Sintética #10",
-				"555 000 1111", "Lema sintético"), AHORA);
+				"5550001111", "Lema sintético"), AHORA);
 
 		Servicio planchado = servicio("PLANCHADO");
 		Servicio especial = servicio("PLANCHADO_ESPECIAL");
@@ -428,7 +428,7 @@ class ColaImpresionIntegracionTest {
 		assertThat(documento.negocio().nombre()).isEqualTo("Lava Limpia Sintética");
 		assertThat(documento.negocio().direccion()).isEqualTo("Calle Sintética #10");
 		assertThat(documento.clienteNombre()).isEqualTo("Cliente de Prueba");
-		assertThat(documento.clienteTelefono()).isEqualTo("555 123 4567");
+		assertThat(documento.clienteTelefono()).isEqualTo("5551234567");
 		assertThat(documento.operador()).isEqualTo("Ana");
 		assertThat(documento.estado()).isEqualTo("Recibida");
 		assertThat(documento.fecha()).isEqualTo("15/06/2026");
@@ -448,9 +448,12 @@ class ColaImpresionIntegracionTest {
 		assertThat(documento.lineas().get(0).subtotal())
 			.isEqualTo(formato.pesos(persistida.items().get(0).subtotal().centavos()));
 
-		// Detalle de planchado y observaciones para CONTROL y CANASTA.
+		// Detalle de planchado para CONTROL; el cliente de prueba viaja sin
+		// dirección y sin cargo de domicilio (ADR-055).
 		assertThat(documento.planchado()).isEqualTo(new TicketDoc.Planchado(3, 1, 1));
-		assertThat(documento.observaciones()).isEqualTo("Sin manchas");
+		assertThat(documento.clienteDireccion()).isEmpty();
+		assertThat(documento.domicilioCentavos()).isZero();
+		assertThat(documento.fechaEntrega()).isNull();
 		assertThat(documento.reimpresion()).isNull();
 
 		// La línea de lavado sigue llevando su kilaje como cantidad.

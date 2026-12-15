@@ -105,6 +105,75 @@ class CalculadoraOrdenTest {
 		assertThat(orden.total().centavos()).isEqualTo(8100);
 	}
 
+	// ------------------------------------------------- secado pendiente (ADR-056)
+
+	@Test
+	void elSecadoPendienteEntraConSubtotalCeroYFueraDelTotal() {
+		Servicio lavado = lavado();
+		Servicio secado = secado();
+		OrdenCalculada orden = CalculadoraOrden.calcular(List.of(
+				linea(lavado, lavado.variantes().getFirst(), 1, 6200),
+				lineaPendiente(secado, secado.variantes().getFirst())));
+
+		// La línea pendiente no cobra, no pesa y no comisiona.
+		assertThat(orden.lineas().get(1).subtotal().centavos()).isZero();
+		assertThat(orden.lineas().get(1).pesoFacturable().gramos()).isZero();
+		assertThat(orden.lineas().get(1).comision().centavos()).isZero();
+		// El total es solo el lavado: el secado queda fuera (ADR-056).
+		assertThat(orden.subtotal().centavos()).isEqualTo(12400);
+		assertThat(orden.total().centavos()).isEqualTo(12400);
+	}
+
+	@Test
+	void elSecadoPendienteComoUnicaLineaTambienSeAcepta() {
+		// Límite: una orden con TODO el secado por pesar no tiene importe,
+		// pero tampoco es un error: espera la báscula.
+		Servicio secado = secado();
+		OrdenCalculada orden = CalculadoraOrden
+			.calcular(List.of(lineaPendiente(secado, secado.variantes().getFirst())));
+
+		assertThat(orden.total().centavos()).isZero();
+		assertThat(orden.iva().centavos()).isZero();
+	}
+
+	@Test
+	void elSecadoPendienteConPesoCapturadoCobraElMinimoDeSetentaYCincoPesos() {
+		// Con los kilos en la mano la marca ya no aplica:4 kg → bruto $60.00
+		// → mínimo $75.00, igual que un secado normal.
+		Servicio secado = secado();
+		OrdenCalculada orden = CalculadoraOrden.calcular(List.of(
+				new LineaOrden(secado, secado.variantes().getFirst(), 1, new Peso(4000), 0L, 1,
+						true)));
+
+		assertThat(orden.total().centavos()).isEqualTo(7500);
+		assertThat(orden.lineas().get(0).pesoFacturable()).isEqualTo(new Peso(4000));
+
+		// Por encima del mínimo manda el kilaje:7.5 kg → $112.50.
+		OrdenCalculada pesada = CalculadoraOrden.calcular(List.of(
+				new LineaOrden(secado, secado.variantes().getFirst(), 1, new Peso(7500), 0L, 1,
+						true)));
+		assertThat(pesada.total().centavos()).isEqualTo(11250);
+	}
+
+	@Test
+	void laMarcaDePendienteEnOtroServicioSeRechaza() {
+		// Ni otro POR_KG…
+		Servicio lavado = lavado();
+		LineaOrden lavadoMarcado = new LineaOrden(lavado, lavado.variantes().getFirst(), 1,
+				Peso.CERO, 0L, 1, true);
+		assertThatThrownBy(() -> CalculadoraOrden.calcular(List.of(lavadoMarcado)))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("solo aplica al servicio Secado");
+
+		// …ni un servicio por pieza, aunque traiga cantidad.
+		Servicio tenis = tenis();
+		LineaOrden piezaMarcada = new LineaOrden(tenis, tenis.variantes().getFirst(), 1,
+				Peso.CERO, 0L, 1, true);
+		assertThatThrownBy(() -> CalculadoraOrden.calcular(List.of(piezaMarcada)))
+			.isInstanceOf(ReglaNegocioException.class)
+			.hasMessageContaining("solo aplica al servicio Secado");
+	}
+
 	@Test
 	void edredonKingsizeCobraElPrecioDeSuVariante() {
 		Servicio edredon = edredon();
@@ -808,7 +877,7 @@ class CalculadoraOrdenTest {
 
 		assertThatThrownBy(() -> CalculadoraOrden.calcular(List.of(linea)))
 			.isInstanceOf(ReglaNegocioException.class)
-			.hasMessageContaining("calculadora de domicilio");
+			.hasMessageContaining("no es una línea de la orden");
 	}
 
 	@Test
@@ -824,7 +893,7 @@ class CalculadoraOrdenTest {
 
 		assertThatThrownBy(() -> CalculadoraOrden.calcular(List.of(linea)))
 			.isInstanceOf(ReglaNegocioException.class)
-			.hasMessageContaining("calculadora de domicilio");
+			.hasMessageContaining("no es una línea de la orden");
 	}
 
 	@Test
@@ -1062,6 +1131,11 @@ class CalculadoraOrdenTest {
 	private static LineaOrden linea(Servicio servicio, VarianteServicio variante, int cantidad,
 			int gramos) {
 		return new LineaOrden(servicio, variante, cantidad, new Peso(gramos), 0L);
+	}
+
+	/** Línea «por pesar en seco»: marca puesta y peso 0 (ADR-056). */
+	private static LineaOrden lineaPendiente(Servicio servicio, VarianteServicio variante) {
+		return new LineaOrden(servicio, variante, 1, Peso.CERO, 0L, 1, true);
 	}
 
 	/** Línea de costura: sin variante, con el monto capturado. */

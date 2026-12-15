@@ -16,14 +16,15 @@
     </div>
     <div class="campo">
         <label for="telefono">Teléfono</label>
-        <input type="tel" id="telefono" name="telefono" maxlength="20" required
+        <!-- Opcional (ADR-058): si viene, exactamente10 dígitos. -->
+        <input type="tel" id="telefono" name="telefono" maxlength="20"
                autocomplete="tel"
                th:classappend="${errores.containsKey('telefono')} ? 'con-error'"
                th:aria-invalid="${errores.containsKey('telefono')} ? 'true' : null"
                th:value="${form.telefono}">
         <p class="error-campo" th:if="${errores.containsKey('telefono')}"
            th:text="${errores['telefono']}">Error</p>
-        <p class="ayuda">De 7 a 20 caracteres: dígitos, espacios y los signos +, - y paréntesis.</p>
+        <p class="ayuda">Opcional: 10 dígitos, sin espacios ni símbolos.</p>
     </div>
     <div class="campo">
         <label for="direccion">Dirección</label>
@@ -77,11 +78,17 @@
     </ul>
 </th:block>
 
+<!-- Bloque del cliente de la nota: Nombre → Domicilio → Teléfono, en ese
+     orden, igual que la nota física (reporte UX). -->
 <th:block th:fragment="seleccionado(cliente)">
     <div class="cliente-seleccionado">
         <input type="hidden" name="clienteId" th:value="${cliente.id}">
-        <strong th:text="${cliente.nombre}">Nombre</strong>
-        <span th:text="| · ${cliente.telefono}|">· 000 000 0000</span>
+        <p><strong>Nombre:</strong>
+            <span th:text="${cliente.nombre}">Nombre</span></p>
+        <p th:unless="${#strings.isEmpty(cliente.direccion())}"><strong>Domicilio:</strong>
+            <span th:text="${cliente.direccion}">Domicilio</span></p>
+        <p><strong>Teléfono:</strong>
+            <span th:text="${cliente.telefono}">000 000 0000</span></p>
     </div>
 </th:block>
 
@@ -103,13 +110,15 @@
                th:text="${errores['nombre']}">Error</p>
         </div>
         <div class="campo">
-            <label for="rapido-telefono">Teléfono</label>
-            <input type="tel" id="rapido-telefono" name="telefono" maxlength="20" required
+            <label for="rapido-telefono">Teléfono (opcional)</label>
+            <input type="tel" id="rapido-telefono" name="telefono" maxlength="20"
                    autocomplete="tel"
                    th:classappend="${errores.containsKey('telefono')} ? 'con-error'"
+                   th:aria-invalid="${errores.containsKey('telefono')} ? 'true' : null"
                    th:value="${form.telefono}">
             <p class="error-campo" th:if="${errores.containsKey('telefono')}"
                th:text="${errores['telefono']}">Error</p>
+            <p class="ayuda">10 dígitos, sin espacios ni símbolos.</p>
         </div>
         <div class="campo">
             <label for="rapido-direccion">Dirección (opcional)</label>
@@ -150,12 +159,23 @@
     </form>
 </div>
 
-<th:block th:fragment="rapidoOk(cliente)">
+<!-- Tarjeta del cliente como OOB: la repinta la orden sin recargar, tanto
+     tras el alta rápida (ADR-047) como al completar los datos del cliente
+     del domicilio (ADR-058). Un solo trozo de marcado para las dos vías. -->
+<th:block th:fragment="seleccionadoOob(cliente)">
     <div id="cliente-seleccionado" hx-swap-oob="true" class="cliente-seleccionado">
         <input type="hidden" name="clienteId" th:value="${cliente.id}">
-        <strong th:text="${cliente.nombre}">Nombre</strong>
-        <span th:text="| · ${cliente.telefono}|">· 000 000 0000</span>
+        <p><strong>Nombre:</strong>
+            <span th:text="${cliente.nombre}">Nombre</span></p>
+        <p th:unless="${#strings.isEmpty(cliente.direccion())}"><strong>Domicilio:</strong>
+            <span th:text="${cliente.direccion}">Domicilio</span></p>
+        <p><strong>Teléfono:</strong>
+            <span th:text="${cliente.telefono}">000 000 0000</span></p>
     </div>
+</th:block>
+
+<th:block th:fragment="rapidoOk(cliente)">
+    <th:block th:replace="~{fragments/cliente :: seleccionadoOob(${cliente})}"></th:block>
     <p class="aviso aviso-exito" role="status">
         Cliente creado y seleccionado. Las líneas de la nota siguen igual.
     </p>

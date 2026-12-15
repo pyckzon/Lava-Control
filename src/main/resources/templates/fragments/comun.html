@@ -73,7 +73,7 @@
                th:value="${form.telefono}">
         <p class="error-campo" th:if="${errores.containsKey('telefono')}"
            th:text="${errores['telefono']}">Error</p>
-        <p class="ayuda">De 7 a 20 caracteres: dígitos, espacios y los signos +, - y paréntesis.</p>
+        <p class="ayuda">10 dígitos, sin espacios ni símbolos.</p>
     </div>
 
     <div class="campo">

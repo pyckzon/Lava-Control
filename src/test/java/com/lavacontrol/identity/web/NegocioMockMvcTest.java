@@ -154,24 +154,24 @@ class NegocioMockMvcTest {
 	void postDeNegocioValidoRedirigeConAvisoYAuditaElAntesYElDespues() throws Exception {
 		mockMvc.perform(post("/negocio").with(user("duenio").roles("ADMINISTRADOR"))
 			.with(csrf()).param("nombreNegocio", "Lava Limpia")
-			.param("direccion", "Calle 1 #2").param("telefono", "555 010 2030")
+			.param("direccion", "Calle 1 #2").param("telefono", "5550102030")
 			.param("lema", "Tu ropa impecable"))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrl("/negocio?aviso=editado"));
 
 		assertThat(negocios.actual()).contains(new com.lavacontrol.negocio.DatosNegocio(
-				"Lava Limpia", "Calle 1 #2", "555 010 2030", "Tu ropa impecable"));
+				"Lava Limpia", "Calle 1 #2", "5550102030", "Tu ropa impecable"));
 
 		// Segunda edición: ahora el antes debe reflejar la primera.
 		mockMvc.perform(post("/negocio").with(user("duenio").roles("ADMINISTRADOR"))
 			.with(csrf()).param("nombreNegocio", "Lava Nueva")
-			.param("direccion", "Calle 2 #3").param("telefono", "555 010 9999")
+			.param("direccion", "Calle 2 #3").param("telefono", "5550109999")
 			.param("lema", ""))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrl("/negocio?aviso=editado"));
 
 		assertThat(negocios.actual()).contains(new com.lavacontrol.negocio.DatosNegocio(
-				"Lava Nueva", "Calle 2 #3", "555 010 9999", ""));
+				"Lava Nueva", "Calle 2 #3", "5550109999", ""));
 
 		List<EventoAuditoria> ediciones = eventosDeNegocio();
 		assertThat(ediciones).hasSize(2);
@@ -213,7 +213,7 @@ class NegocioMockMvcTest {
 	void postDeNegocioComoOperadorResponde403SinEscribir() throws Exception {
 		mockMvc.perform(post("/negocio").with(user("operadora.uno").roles("OPERADOR"))
 			.with(csrf()).param("nombreNegocio", "Hackeada")
-			.param("direccion", "Calle 6 #6").param("telefono", "555 010 2030")
+			.param("direccion", "Calle 6 #6").param("telefono", "5550102030")
 			.param("lema", ""))
 			.andExpect(status().isForbidden());
 
@@ -226,8 +226,30 @@ class NegocioMockMvcTest {
 	void postDeNegocioSinCsrfResponde403() throws Exception {
 		mockMvc.perform(post("/negocio").with(user("duenio").roles("ADMINISTRADOR"))
 			.param("nombreNegocio", "Lava Limpia").param("direccion", "Calle 1 #2")
-			.param("telefono", "555 010 2030").param("lema", ""))
+			.param("telefono", "5550102030").param("lema", ""))
 			.andExpect(status().isForbidden());
+	}
+
+	@Test
+	@Order(10)
+	void postDeNegocioConTelefonoDeOnceODConGuionesMuestraElErrorSinCambiar() throws Exception {
+		// ADR-058: exactamente 10 dígitos; el error va junto al campo y la
+		// fila del negocio no cambia.
+		var antes = negocios.actual();
+		int edicionesAntes = eventosDeNegocio().size();
+
+		for (String invalido : new String[] { "55512345678", "555-010-2030" }) {
+			mockMvc.perform(post("/negocio").with(user("duenio").roles("ADMINISTRADOR"))
+				.with(csrf()).param("nombreNegocio", "Lava Limpia")
+				.param("direccion", "Calle 1 #2").param("telefono", invalido)
+				.param("lema", ""))
+				.andExpect(status().isOk())
+				.andExpect(view().name("negocio"))
+				.andExpect(model().attribute("errores", hasKey("telefono")));
+		}
+
+		assertThat(negocios.actual()).isEqualTo(antes);
+		assertThat(eventosDeNegocio()).hasSize(edicionesAntes);
 	}
 
 	// ----------------------------------------------------------------- apoyo

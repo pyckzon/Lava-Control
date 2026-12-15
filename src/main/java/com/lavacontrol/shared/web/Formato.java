@@ -1,6 +1,7 @@
 package com.lavacontrol.shared.web;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 /**
  * Formato de presentación para pantallas y tickets. El dominio guarda centavos
@@ -39,6 +40,31 @@ public final class Formato {
 	 */
 	public String kilogramos(long gramos) {
 		return BigDecimal.valueOf(gramos, 3).stripTrailingZeros().toPlainString() + " kg";
+	}
+
+	/**
+	 * Peso tal como se teclea en un campo: {@code 6200 → 6.2},
+	 * {@code 5000 → 5}, {@code 4750 → 4.750}. Sin unidad; los decimales van
+	 * completos para que el texto vuelva a entrar igual que salió.
+	 */
+	public String kilos(long gramos) {
+		long absoluto = Math.abs(gramos);
+		long resto = absoluto % 1000;
+		String texto = (gramos < 0 ? "-" : "") + (absoluto / 1000);
+		return resto == 0 ? texto : texto + "." + String.format(Locale.ROOT, "%03d", resto);
+	}
+
+	/**
+	 * Monto con separador de miles y dos decimales, sin símbolo:
+	 * {@code 1500 → 15.00}, {@code 100000 → 1000.00}. Es lo que se teclea en
+	 * un campo de dinero; {@link #pesos(long)} agrega el símbolo para mostrar.
+	 */
+	public String monto(long centavos) {
+		boolean negativo = centavos < 0;
+		long absoluto = Math.abs(centavos);
+		long decimales = absoluto % 100;
+		return (negativo ? "-" : "") + (absoluto / 100) + "." + (decimales < 10 ? "0" : "")
+				+ decimales;
 	}
 
 	private static String agrupar(long valor) {

@@ -6,7 +6,11 @@
 <header th:replace="~{fragments/comun :: barra}"></header>
 
 <main class="contenido">
-    <h1 th:text="|Orden ${orden.folio()}|">Orden LAV-2026-000001</h1>
+    <!-- Encabezado de la nota: el folio, grande, a la derecha (reporte UX). -->
+    <div class="encabezado-nota">
+        <h1>Orden</h1>
+        <span class="folio-nota" th:text="${orden.folio()}">LAV-2026-000001</span>
+    </div>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
 
@@ -50,12 +54,17 @@
             <tr th:each="item : ${orden.items()}">
                 <td th:text="${item.linea()}">1</td>
                 <td th:text="${item.descripcion()}">Descripción</td>
-                <td th:text="${item.pesoFacturable().gramos() > 0
-                        ? formato.kilogramos(item.pesoFacturable().gramos())
-                        : '× ' + item.cantidad()}">× 1</td>
+                <!-- Secado por pesar en seco: sin kilos todavía (ADR-056). -->
+                <td th:text="${lineasPorPesar.contains(item.linea())
+                        ? 'Por pesar'
+                        : (item.pesoFacturable().gramos() > 0
+                                ? formato.kilogramos(item.pesoFacturable().gramos())
+                                : '× ' + item.cantidad())}">× 1</td>
                 <td th:text="${item.precioUnitario().centavos() > 0
                         ? formato.pesos(item.precioUnitario().centavos()) : '—'}">$20.00</td>
-                <td th:text="${formato.pesos(item.subtotal().centavos())}">$124.00</td>
+                <td th:text="${lineasPorPesar.contains(item.linea())
+                        ? 'Por pesar'
+                        : formato.pesos(item.subtotal().centavos())}">$124.00</td>
             </tr>
             </tbody>
         </table>
@@ -70,6 +79,11 @@
          reimpresiones— y la reimpresión de la copia elegible. -->
     <section class="tarjeta" th:if="${!tickets.isEmpty()}">
         <h2>Tickets</h2>
+        <!-- La orden cambió después de la última impresión (ADR-056):
+             el papel en la mano ya no coincide. -->
+        <p class="aviso aviso-info" role="status" th:if="${ticketsDesactualizados}">
+            La orden cambió después de imprimir. Reimprima los tickets.
+        </p>
         <table class="tabla">
             <caption class="oculto">Trabajos de impresión por copia</caption>
             <thead>
@@ -112,11 +126,13 @@
                     th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Cambiar a EN_PROCESO</button>
         </form>
 
-        <!-- Enlace de edición solo mientras la orden esté en RECIBIDA (§14). -->
+        <!-- Modificar la nota mientras la orden esté en RECIBIDA o en
+             proceso (§14, ADR-056). -->
         <p>
             <a class="secundario"
-               th:if="${orden.estado().name() == 'RECIBIDA'}"
-               th:href="@{/ordenes/{folio}/editar(folio=${orden.folio()})}">Editar líneas</a>
+               th:if="${orden.estado().name() == 'RECIBIDA'
+                       or orden.estado().name() == 'EN_PROCESO'}"
+               th:href="@{/ordenes/{folio}/editar(folio=${orden.folio()})}">Modificar orden</a>
         </p>
 
         <form class="formulario-en-linea"

@@ -53,6 +53,12 @@ public interface OrdenRepository {
 	boolean lineasPendientesDeAutorizacion(long ordenId);
 
 	/**
+	 * Si existe un secado «por pesar en seco»: línea de {@code SECADO} con
+	 * peso 0 y subtotal 0 (ADR-056). Bloquea {@code EN_PROCESO → LISTA}.
+	 */
+	boolean secadoPendiente(long ordenId);
+
+	/**
 	 * Órdenes que coinciden con la búsqueda, de más reciente a más antigua,
 	 * con su cliente y su aviso de costura pendiente ya resueltos en la misma
 	 * consulta. Todos los criterios son opcionales (vacío o {@code null} =
@@ -67,10 +73,10 @@ public interface OrdenRepository {
 
 	/**
 	 * Líneas pendientes de autorización de costura (spec §10): las de
-	 * servicios con {@code requiere_autorizacion}, de órdenes todavía en
-	 * {@code RECIBIDA} y con {@code autorizado_por IS NULL}, con su folio y
-	 * cliente resueltos, de más antigua a más reciente y como máximo
-	 * {@code limite} filas.
+	 * servicios con {@code requiere_autorizacion}, de órdenes en
+	 * {@code RECIBIDA} o {@code EN_PROCESO} y con {@code autorizado_por IS NULL},
+	 * con su folio y cliente resueltos, de más antigua a más reciente y como
+	 * máximo {@code limite} filas.
 	 */
 	List<LineaPendiente> pendientesDeAutorizacion(int limite);
 
@@ -93,5 +99,13 @@ public interface OrdenRepository {
 	 */
 	int actualizarTotales(long ordenId, Dinero subtotal, Dinero iva, Dinero total, Dinero saldo,
 			long actualizadoAt, int versionEsperada);
+
+	/**
+	 * Actualiza el cargo de domicilio de la orden —metros, snapshot interno y
+	 * centavos (ADR-055)—; sin chequeo de versión, que lo hace
+	 * {@link #actualizarTotales} en la misma transacción.
+	 */
+	int actualizarDomicilio(long ordenId, Dinero domicilio, Long domicilioMetros,
+			String domicilioDetalle);
 
 }

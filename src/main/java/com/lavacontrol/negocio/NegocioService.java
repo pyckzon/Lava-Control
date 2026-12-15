@@ -3,6 +3,7 @@ package com.lavacontrol.negocio;
 import com.lavacontrol.audit.AuditoriaService;
 import com.lavacontrol.shared.LavaBusinessProperties;
 import com.lavacontrol.shared.Reloj;
+import com.lavacontrol.shared.Telefono;
 import com.lavacontrol.shared.ValidacionException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,23 +12,23 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
- * Identidad del negocio (ADR-045): hasta la configuración inicial no hay
+ * Identidad del negocio (ADR-045 y ADR-058): hasta la configuración inicial no hay
  * fila, y mientras tanto {@link #efectivo()} devuelve los valores por defecto
  * de {@link LavaBusinessProperties} para que el acceso y el panel siempre
  * tengan algo que mostrar. Ninguna pantalla debe leer las properties
  * directamente: los datos capturados viven solo en la tabla {@code negocio}.
+ *
+ * <p>El teléfono es obligatorio y, como el del cliente (ADR-058), debe ser
+ * <strong>exactamente10 dígitos</strong> {@code [0-9]{10}} sin espacios ni
+ * símbolos, validado tal cual viene.</p>
  */
 @Service
 public class NegocioService {
 
 	static final String ENTIDAD = "NEGOCIO";
 	static final String ID_UNICA = "1";
-
-	/** Límite de 7 a 20 caracteres; dígitos, espacios y signos habituales. */
-	private static final Pattern TELEFONO = Pattern.compile("[0-9+()\\- ]{7,20}");
 
 	private static final int LIMITE_NOMBRE = 80;
 	private static final int LIMITE_DIRECCION = 120;
@@ -102,7 +103,9 @@ public class NegocioService {
 
 		String nombre = recortar(datos.nombre());
 		String direccion = recortar(datos.direccion());
-		String telefono = recortar(datos.telefono());
+		// ADR-058: el teléfono se valida tal cual viene, sin recortar
+		// espacios; un valor solo de espacios sigue siendo obligatorio.
+		String telefono = datos.telefono() == null ? "" : datos.telefono();
 		String lema = recortar(datos.lema());
 
 		if (nombre.isEmpty()) {
@@ -121,13 +124,13 @@ public class NegocioService {
 					"La dirección no puede exceder " + LIMITE_DIRECCION + " caracteres.");
 		}
 
-		if (telefono.isEmpty()) {
+		if (telefono.isBlank()) {
 			errores.put("telefono", OBLIGATORIO);
 		}
-		else if (!TELEFONO.matcher(telefono).matches()) {
-			errores.put("telefono",
-					"El teléfono debe tener de 7 a 20 caracteres y solo admite dígitos, "
-							+ "espacios y los signos +, - y paréntesis.");
+		else if (!Telefono.exactosDiez(telefono)) {
+			// ADR-058: se valida tal cual viene, sin quitar espacios ni
+			// símbolos en silencio; el error va junto al campo.
+			errores.put("telefono", Telefono.MENSAJE);
 		}
 
 		if (lema.length() > LIMITE_LEMA) {

@@ -23,6 +23,8 @@ public record Orden(
 		Dinero subtotal,
 		Dinero ahorro,
 		Dinero domicilio,
+		Long domicilioMetros,
+		String domicilioDetalle,
 		Dinero iva,
 		Dinero total,
 		Dinero anticipo,
@@ -42,13 +44,18 @@ public record Orden(
 		Objects.requireNonNull(total, "el total no puede ser nulo");
 		Objects.requireNonNull(saldo, "el saldo no puede ser nulo");
 		Objects.requireNonNull(items, "los ítems no pueden ser nulos");
+		if (domicilioMetros != null && domicilioMetros <= 0) {
+			throw new IllegalArgumentException(
+					"Los metros de domicilio deben ser mayores que cero: " + domicilioMetros);
+		}
 		items = List.copyOf(items);
 	}
 
 	/** La misma orden con sus ítems, como la devuelve la lectura por folio. */
 	public Orden conItems(List<OrdenItem> items) {
 		return new Orden(id, folio, clienteId, estado, creadoAt, actualizadoAt,
-				fechaEntregaEstimada, subtotal, ahorro, domicilio, iva, total, anticipo,
+				fechaEntregaEstimada, subtotal, ahorro, domicilio, domicilioMetros,
+				domicilioDetalle, iva, total, anticipo,
 				saldo, creadoPor, version, notas, items);
 	}
 

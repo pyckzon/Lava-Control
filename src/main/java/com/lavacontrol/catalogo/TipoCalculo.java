@@ -17,8 +17,8 @@ public enum TipoCalculo {
 			"\"Por artículo\" no está implementada en esta versión: cree cada artículo "
 					+ "de tintorería como \"Por pieza\"."),
 	DOMICILIO_KM("Por domicilio (km)", false,
-			"El domicilio por kilómetros se habilitará cuando exista la calculadora "
-					+ "de domicilio.");
+			"El domicilio no es una línea de la orden: se captura con el panel "
+					+ "de kilos de la nota y se cobra una vez por orden (ADR-055).");
 
 	private final String etiqueta;
 	private final boolean disponible;

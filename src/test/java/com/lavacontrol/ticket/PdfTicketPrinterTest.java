@@ -84,8 +84,13 @@ class PdfTicketPrinterTest {
 
 		String texto = extraer(archivo("CANASTA"));
 
+		// Solo nombre, servicios sin precios y folio (ADR-055): ni total, ni
+		// IVA, ni el costo del domicilio —que ahí es solo texto—.
 		assertThat(texto).doesNotContain("$").contains("LAV-2026-000001")
-			.contains("[ ] Entregado").contains("Fecha estimada: 15/12/2026");
+			.contains("Cliente: María Fernández")
+			.contains("Lavado 6.2 kg")
+			.contains("Servicio a domicilio")
+			.doesNotContain("Total");
 	}
 
 	@Test
@@ -181,13 +186,13 @@ class PdfTicketPrinterTest {
 	}
 
 	private static TicketDoc documentoConFolio(String folio) {
-		return new TicketDoc(folio, "13/12/2026", "10:30",
+		return new TicketDoc(folio, "13/12/2026", "10:30", "15/12/2026",
 				new TicketDoc.Negocio("Lava Limpia Sintética", "Calle Ejemplo #000",
-						"000 000 0000", "Nosotros lo hacemos por ti"),
-				"María Fernández", "555 123 4567", "Ana López", "Recibida",
+						"0000000000", "Nosotros lo hacemos por ti"),
+				"María Fernández", "5551234567", "Calle Sintética #10", "Ana López", "Recibida",
 				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$124.00")),
-				"$124.00", "$19.84", "Recoger antes del viernes",
-				new TicketDoc.Planchado(3, 1, 0), "Sin manchas", "15/12/2026", null, 0);
+				"$124.00", "$19.84", 8100L, "Recoger antes del viernes",
+				new TicketDoc.Planchado(3, 1, 0), null, 0);
 	}
 
 }

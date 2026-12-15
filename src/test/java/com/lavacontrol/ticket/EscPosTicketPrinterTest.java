@@ -141,13 +141,13 @@ class EscPosTicketPrinterTest {
 	}
 
 	private static TicketDoc documentoEjemplo() {
-		return new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30",
+		return new TicketDoc("LAV-2026-000001", "13/12/2026", "10:30", "15/12/2026",
 				new TicketDoc.Negocio("Lava Limpia Sintética", "Calle Ejemplo #000",
-						"000 000 0000", "Nosotros lo hacemos por ti"),
-				"María Fernández", "555 123 4567", "Ana López", "Recibida",
+						"0000000000", "Nosotros lo hacemos por ti"),
+				"María Fernández", "5551234567", "Calle Sintética #10", "Ana López", "Recibida",
 				List.of(new TicketDoc.Linea("Lavado 6.2 kg", "6.2 kg", "$124.00")),
-				"$124.00", "$19.84", "Recoger antes del viernes",
-				new TicketDoc.Planchado(3, 1, 0), "Sin manchas", "15/12/2026", null, 0);
+				"$124.00", "$19.84", 8100L, "Recoger antes del viernes",
+				new TicketDoc.Planchado(3, 1, 0), null, 0);
 	}
 
 }
