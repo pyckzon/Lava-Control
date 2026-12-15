@@ -132,6 +132,40 @@ public class ColaImpresion {
 		});
 	}
 
+	/**
+	 * Reimprime en una acción todas las copias elegibles (Tanda B): en una
+	 * sola transacción inserta la reimpresión de cada copia cuyo último
+	 * trabajo quedó IMPRESO o FALLIDO y la audita; las no elegibles se
+	 * omiten sin error. Devuelve cuántas copias se reimprimieron.
+	 */
+	public int reimprimirElegibles(long ordenId, String folio, long usuarioId) {
+		long creadoAt = reloj.ahora().toEpochMilli();
+		Integer total = transaccion.execute(s -> {
+			int reimpresas = 0;
+			for (TicketCopy copia : TicketCopy.values()) {
+				Optional<TrabajoImpresion> ultimo = trabajos.ultimoDe(ordenId, copia);
+				if (ultimo.isEmpty() || !ultimo.get().estado().esImprimible()) {
+					continue;
+				}
+				long id = trabajos.insertarReimpresion(ordenId, copia, ultimo.get().id(),
+						usuarioId, creadoAt);
+				Map<String, Object> datos = new LinkedHashMap<>();
+				datos.put("copia", copia.name());
+				datos.put("trabajo_id", id);
+				datos.put("reimpresion_de", ultimo.get().id());
+				auditoria.registrar(ENTIDAD, folio, "TICKET_REIMPRESO", usuarioId, null, datos);
+				reimpresas++;
+			}
+			return reimpresas;
+		});
+		return total == null ? 0 : total;
+	}
+
+	/** Conteo + primer folio con tickets fallidos o desactualizados (Panel). */
+	public TrabajoImpresionRepository.Problemas problemas() {
+		return trabajos.problemasDeTicket();
+	}
+
 	// ------------------------------------------------------------ procesado
 
 	/**

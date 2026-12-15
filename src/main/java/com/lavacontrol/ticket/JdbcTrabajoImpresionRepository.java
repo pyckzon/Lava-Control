@@ -176,6 +176,34 @@ public class JdbcTrabajoImpresionRepository implements TrabajoImpresionRepositor
 			.single();
 	}
 
+	@Override
+	public Problemas problemasDeTicket() {
+		// Conteo + primer folio en una sola consulta (sin materializar la
+		// lista): último trabajo de alguna copia en FALLIDO, o la orden
+		// cambió después de la última impresión (misma regla que el detalle).
+		return jdbc.sql("""
+				WITH problematicas AS (
+				  SELECT o.folio, o.creado_at, o.id FROM orden o
+				  WHERE EXISTS(
+				          SELECT 1 FROM ticket_impresion t
+				          WHERE t.orden_id = o.id AND t.estado = 'FALLIDO'
+				            AND t.id = (SELECT MAX(t2.id) FROM ticket_impresion t2
+				                        WHERE t2.orden_id = o.id AND t2.copia = t.copia))
+				    OR (EXISTS(SELECT 1 FROM ticket_impresion t
+				          WHERE t.orden_id = o.id AND t.estado = 'IMPRESO'
+				            AND t.impreso_at IS NOT NULL)
+				        AND o.actualizado_at > (
+				          SELECT COALESCE(MAX(t.impreso_at), -1) FROM ticket_impresion t
+				          WHERE t.orden_id = o.id))
+				)
+				SELECT (SELECT COUNT(*) FROM problematicas) AS total,
+				       (SELECT folio FROM problematicas
+				        ORDER BY creado_at DESC, id DESC LIMIT 1) AS primero
+				""")
+			.query((rs, fila) -> new Problemas(rs.getInt("total"), rs.getString("primero")))
+			.single();
+	}
+
 	private static TrabajoImpresion mapear(ResultSet rs) throws SQLException {
 		long reimpresionDe = rs.getLong("reimpresion_de");
 		boolean sinReimpresion = rs.wasNull();

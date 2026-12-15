@@ -62,4 +62,16 @@ public interface TrabajoImpresionRepository {
 	/** Cuántas reimpresiones de esa copia hay hasta ese trabajo (para el N.º X). */
 	long reimpresionesHasta(long trabajoId);
 
+	/** Total de órdenes con problema de ticket y el folio de la primera. */
+	record Problemas(int total, String primerFolio) {
+	}
+
+	/**
+	 * Problemas de ticket para el Panel (Tanda B) en una sola consulta de
+	 * conteo + primer folio, sin materializar la lista: el último trabajo
+	 * de alguna copia quedó FALLIDO, o la orden cambió después de su
+	 * última impresión. El «primero» es el de la orden más reciente.
+	 */
+	Problemas problemasDeTicket();
+
 }

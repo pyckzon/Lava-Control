@@ -864,6 +864,76 @@ button:disabled {
     font-weight: 600;
 }
 
+/* --- Tanda B: Panel, chips y vista previa --- */
+.alertas-panel {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+.tarjeta-alerta {
+    display: flex;
+    align-items: center;
+    min-height: 72px;
+    margin-bottom: 0;
+    padding: 1rem;
+    background: var(--error-fondo);
+    border: 1px solid var(--error-borde);
+    border-left: 6px solid var(--error-borde);
+    color: var(--error-texto);
+    font-size: 1.1rem;
+    font-weight: 700;
+    text-decoration: none;
+}
+a.tarjeta-alerta:hover {
+    background: var(--superficie);
+}
+.chips-filtros {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.75rem;
+}
+.chip-filtro {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 1rem;
+    border: 1px solid var(--borde);
+    border-radius: var(--radio-insignia);
+    background: var(--superficie);
+    color: var(--primario-fuerte);
+    font-weight: 600;
+    text-decoration: none;
+}
+.chip-filtro.activo {
+    background: var(--tabla-head-suave);
+    color: var(--tabla-head-suave-texto);
+    border: 2px solid var(--primario-fuerte);
+}
+dialog#vista-previa-ticket {
+    border: 1px solid var(--borde);
+    border-radius: var(--radio-tarjeta);
+    padding: 1rem 1.25rem;
+    max-width: 34rem;
+    width: calc(100% - 2rem);
+}
+dialog#vista-previa-ticket::backdrop {
+    background: rgba(31, 41, 51, 0.45);
+}
+.ticket-previa {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    background: #f8fafc;
+    border: 1px solid var(--borde);
+    border-radius: var(--radio-control);
+    padding: 0.75rem;
+    overflow-x: auto;
+    white-space: pre;
+}
+
 @media (max-width: 600px) {
     header {
         padding: 0.75rem;

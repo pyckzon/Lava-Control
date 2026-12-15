@@ -8,6 +8,41 @@
 <main class="contenido" id="contenido-principal" tabindex="-1">
     <h1>Panel del día</h1>
 
+    <div class="tarjetas" th:if="${conteos != null}">
+        <section class="tarjeta">
+            <h2>Órdenes de hoy</h2>
+            <p class="dato-grande" th:text="${conteos.ordenesHoy()}">0</p>
+        </section>
+        <section class="tarjeta">
+            <h2>Recibidas</h2>
+            <p class="dato-grande" th:text="${conteos.recibidasHoy()}">0</p>
+        </section>
+        <section class="tarjeta">
+            <h2>En proceso</h2>
+            <p class="dato-grande" th:text="${conteos.enProcesoHoy()}">0</p>
+        </section>
+        <section class="tarjeta">
+            <h2>Listas</h2>
+            <p class="dato-grande" th:text="${conteos.listasHoy()}">0</p>
+        </section>
+    </div>
+
+    <!-- Alertas de trabajo pendiente (Tanda B): clicables salvo la cola de
+         autorizaciones para el Operador, que no tiene acceso a esa ruta. -->
+    <div class="alertas-panel" th:if="${conteos != null}">
+        <a class="tarjeta tarjeta-alerta" th:if="${esAdmin and conteos.costurasPorAutorizar() > 0}"
+           th:href="@{/autorizaciones}"
+           th:text="${conteos.costurasPorAutorizar() == 1 ? '1 costura por autorizar' : conteos.costurasPorAutorizar() + ' costuras por autorizar'}">N costuras por autorizar</a>
+        <p class="tarjeta tarjeta-alerta" th:if="${!esAdmin and conteos.costurasPorAutorizar() > 0}"
+           th:text="${conteos.costurasPorAutorizar() == 1 ? '1 costura por autorizar' : conteos.costurasPorAutorizar() + ' costuras por autorizar'}">N costuras por autorizar</p>
+        <a class="tarjeta tarjeta-alerta" th:if="${conteos.secadosPorPesar() > 0}"
+           th:href="@{/ordenes(secadoPendiente=true)}"
+           th:text="${conteos.secadosPorPesar() == 1 ? '1 secado por pesar' : conteos.secadosPorPesar() + ' secados por pesar'}">N secados por pesar</a>
+        <a class="tarjeta tarjeta-alerta" th:if="${conteos.ticketsProblematicos() > 0 and conteos.primerFolioTicketProblematico() != null}"
+           th:href="|/ordenes/${conteos.primerFolioTicketProblematico()}|"
+           th:text="${conteos.ticketsProblematicos()} + ' tickets fallidos o desactualizados'">N tickets fallidos o desactualizados</a>
+    </div>
+
     <div class="tarjetas">
         <section class="tarjeta">
             <h2>Fecha de negocio</h2>
@@ -25,7 +60,7 @@
             <h2>Accesos</h2>
             <ul class="accesos">
                 <li th:if="${esAdmin or esOperador}">
-                    <a th:href="@{/ordenes/nueva}">Nueva orden</a>
+                    <a class="primario" th:href="@{/ordenes/nueva}">Nueva orden</a>
                 </li>
                 <li th:if="${esAdmin or esOperador}">
                     <a th:href="@{/ordenes}">Buscar orden</a>

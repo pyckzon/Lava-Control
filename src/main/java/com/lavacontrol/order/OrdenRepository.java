@@ -65,11 +65,26 @@ public interface OrdenRepository {
 	 * sin filtro): folio exacto, texto de cliente —nombre y teléfono
 	 * normalizados, comparación literal con {@code instr()}, igual que la
 	 * búsqueda de clientes—, estado y rango de creación en milisegundos UTC.
-	 * Se limita a {@code limite} filas (la pantalla usa 50).
+	 * Los predicados extra de la Tanda B ({@code secadoPendiente} /
+	 * {@code costuraPendiente}) son EXISTS sobre ítems en la misma consulta,
+	 * sin duplicar filas. Se limita a {@code limite} filas (la pantalla usa 50).
 	 */
 	List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
 			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
-			int limite);
+			boolean secadoPendiente, boolean costuraPendiente, int limite);
+
+	/** Conteos del Panel: órdenes de hoy por estado y pendientes de trabajo. */
+	record Conteos(int ordenesHoy, int recibidasHoy, int enProcesoHoy, int listasHoy,
+			int secadosPorPesar, int costurasPorAutorizar) {
+	}
+
+	/**
+	 * Conteos agregados del Panel del día en una sola consulta: totales de
+	 * hoy por estado contra el rango [desde, hasta) de la fecha del
+	 * negocio, órdenes con secado «por pesar» (todos los días, trabajo
+	 * pendiente) y líneas de costura en la cola de autorizaciones.
+	 */
+	Conteos conteosPanel(long desdeMillis, long hastaMillis);
 
 	/**
 	 * Líneas pendientes de autorización de costura (spec §10): las de

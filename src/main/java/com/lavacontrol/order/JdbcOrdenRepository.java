@@ -205,7 +205,7 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	@Override
 	public List<OrdenEnLista> buscar(String folio, String nombreNormalizado,
 			String digitosTelefono, EstadoOrden estado, Long creadoDesde, Long creadoHasta,
-			int limite) {
+			boolean secadoPendiente, boolean costuraPendiente, int limite) {
 		// Una sola consulta trae la orden, el cliente y el aviso de costura
 		// pendiente: sin una lectura por fila. El texto de cliente se compara
 		// contra las columnas normalizadas con instr() (literal), como la
@@ -227,6 +227,13 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				    OR (:nombre <> '' AND instr(c.nombre_normalizado, :nombre) > 0)
 				    OR (:digitos <> '' AND instr(c.telefono_normalizado, :digitos) > 0)
 				  )
+				  AND (:secado = 0 OR EXISTS(SELECT 1 FROM orden_item si
+				        JOIN servicio ss ON ss.id = si.servicio_id
+				        WHERE si.orden_id = o.id AND ss.codigo = 'SECADO'
+				          AND si.peso_gramos = 0
+				          AND o.estado IN ('RECIBIDA', 'EN_PROCESO')))
+				  AND (:costura = 0 OR EXISTS(SELECT 1 FROM orden_item ci
+				        WHERE ci.orden_id = o.id AND ci.autorizado_por IS NULL))
 				ORDER BY o.creado_at DESC, o.id DESC
 				LIMIT :limite
 				""".formatted(columnasOrden("o.")))
@@ -236,11 +243,50 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.param("hasta", creadoHasta)
 			.param("nombre", nombreNormalizado)
 			.param("digitos", digitosTelefono)
+			.param("secado", secadoPendiente ? 1 : 0)
+			.param("costura", costuraPendiente ? 1 : 0)
 			.param("limite", limite)
 			.query((rs, fila) -> new OrdenEnLista(mapearOrden(rs, fila),
 					rs.getString("cliente_nombre"), rs.getString("cliente_telefono"),
 					rs.getInt("costura_pendiente") == 1))
 			.list();
+	}
+
+	@Override
+	public Conteos conteosPanel(long desdeMillis, long hastaMillis) {
+		// Una sola consulta agregada para el Panel (Tanda B): totales de hoy
+		// por estado, órdenes con secado por pesar y líneas en cola.
+		return jdbc.sql("""
+				SELECT
+				  (SELECT COUNT(*) FROM orden
+				    WHERE creado_at >= :desde AND creado_at < :hasta) AS hoy,
+				  (SELECT COUNT(*) FROM orden
+				    WHERE creado_at >= :desde AND creado_at < :hasta
+				      AND estado = 'RECIBIDA') AS recibidas,
+				  (SELECT COUNT(*) FROM orden
+				    WHERE creado_at >= :desde AND creado_at < :hasta
+				      AND estado = 'EN_PROCESO') AS en_proceso,
+				  (SELECT COUNT(*) FROM orden
+				    WHERE creado_at >= :desde AND creado_at < :hasta
+				      AND estado = 'LISTA') AS listas,
+				  (SELECT COUNT(DISTINCT o.id) FROM orden o WHERE EXISTS(
+				    SELECT 1 FROM orden_item i
+				    JOIN servicio s ON s.id = i.servicio_id
+				    WHERE i.orden_id = o.id AND s.codigo = 'SECADO'
+				      AND i.peso_gramos = 0)
+				    AND o.estado IN ('RECIBIDA', 'EN_PROCESO')) AS secados,
+				  (SELECT COUNT(*) FROM orden_item i
+				    JOIN orden o ON o.id = i.orden_id
+				    JOIN servicio s ON s.id = i.servicio_id
+				    WHERE i.autorizado_por IS NULL AND s.requiere_autorizacion = 1
+				      AND o.estado IN ('RECIBIDA', 'EN_PROCESO')) AS costuras
+				""")
+			.param("desde", desdeMillis)
+			.param("hasta", hastaMillis)
+			.query((rs, fila) -> new Conteos(rs.getInt("hoy"), rs.getInt("recibidas"),
+					rs.getInt("en_proceso"), rs.getInt("listas"), rs.getInt("secados"),
+					rs.getInt("costuras")))
+			.single();
 	}
 
 	@Override

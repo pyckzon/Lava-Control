@@ -59,6 +59,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
@@ -2014,6 +2015,270 @@ class OrdenesWebMockMvcTest {
 		String pesoInvalido = agregarFila(nota, String.valueOf(lavado.id()),
 				String.valueOf(variante(lavado, "Normal").id()), "abc", "1");
 		assertThat(pesoInvalido).doesNotContain("Se agregó otra carga");
+	}
+
+	@Test
+	@Order(105)
+	void tandaBLosChipsYPredicadosFiltranSinDuplicar() throws Exception {
+		String basica = crearOrdenBasica();
+		String costura = crearOrdenConCostura();
+		Servicio secado = servicio("SECADO");
+		String conSecado = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(secado.id(), variante(secado, "Normal").id(), 1, 0,
+						1, "Secado (por pesar en seco)", null, 0, true)),
+				null, null, operador());
+
+		String porPesar = mockMvc.perform(get("/ordenes")
+				.param("secadoPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(porPesar).contains(conSecado);
+		assertThat(porPesar).doesNotContain(basica);
+		// Una sola fila (un solo enlace al detalle): el EXISTS no duplica.
+		assertThat(contar(porPesar, "href=\"/ordenes/" + conSecado + "\"")).isEqualTo(1);
+
+		String deCostura = mockMvc.perform(get("/ordenes")
+				.param("costuraPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(deCostura).contains(costura);
+		assertThat(deCostura).doesNotContain(basica);
+
+		// Combinación con estado: la de secado está Recibida, no En proceso.
+		String combo = mockMvc.perform(get("/ordenes")
+				.param("estado", "EN_PROCESO").param("secadoPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(combo).doesNotContain(conSecado);
+
+		// Combinación con texto del cliente.
+		String conTexto = mockMvc.perform(get("/ordenes")
+				.param("q", "Cliente de Prueba").param("secadoPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(conTexto).contains(conSecado);
+
+		// Los chips están en la pantalla con sus predicados.
+		String lista = mockMvc.perform(get("/ordenes")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(lista).contains("chip-filtro", ">Hoy</a>", ">Recibidas</a>",
+				">En proceso</a>", ">Listas</a>", ">Por pesar</a>", ">Costura pendiente</a>",
+				"secadoPendiente=true", "costuraPendiente=true");
+		String deHoy = mockMvc.perform(get("/ordenes").param("fecha", "2026-06-15")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(deHoy).contains(basica);
+		// L1: con fecha=hoy el chip «Hoy» se marca activo (su clase va
+		// justo antes del texto «Hoy»).
+		assertThat(deHoy).contains("chip-filtro activo");
+		assertThat(deHoy.indexOf("chip-filtro activo"))
+			.isLessThan(deHoy.indexOf(">Hoy</a>"))
+			.isEqualTo(deHoy.lastIndexOf("chip-filtro activo"));
+	}
+
+	@Test
+	@Order(106)
+	void tandaBProcesarDesdeLaFilaExitoYErroresVisibles() throws Exception {
+		String basica = crearOrdenBasica();
+		String lista = mockMvc.perform(get("/ordenes")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		// La fila RECIBIDA trae el botón; el folio aparece en su form.
+		assertThat(lista).contains("action=\"/ordenes/" + basica + "/procesar\"",
+				">Procesar</button>");
+
+		MvcResult procesada = mockMvc.perform(post("/ordenes/" + basica + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("volver", "lista"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrl("/ordenes"))
+			.andReturn();
+		assertThat(procesada.getFlashMap().get("avisoLista"))
+			.as("aviso de éxito").isNotNull();
+		assertThat(ordenes.porFolio(basica, operador()).estado())
+			.isEqualTo(EstadoOrden.EN_PROCESO);
+
+		// Ya no está Recibida: su fila deja de ofrecer Procesar.
+		String trasProcesar = mockMvc.perform(get("/ordenes")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(trasProcesar).doesNotContain(
+				"action=\"/ordenes/" + basica + "/procesar\"");
+
+		// Costura pendiente: vuelve a la lista con el error visible.
+		String costura = crearOrdenConCostura();
+		MvcResult rechazada = mockMvc.perform(post("/ordenes/" + costura + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("volver", "lista"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrl("/ordenes"))
+			.andReturn();
+		assertThat(String.valueOf(rechazada.getFlashMap().get("errorLista")))
+			.contains("líneas pendientes de autorización");
+		assertThat(ordenes.porFolio(costura, operador()).estado())
+			.isEqualTo(EstadoOrden.RECIBIDA);
+		String listaConError = mockMvc.perform(get("/ordenes")
+				.session((org.springframework.mock.web.MockHttpSession) rechazada.getRequest().getSession())
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(listaConError).contains("líneas pendientes de autorización");
+
+		// Secado por pesar: procesar no se bloquea (bloquea LISTA, no EN_PROCESO).
+		Servicio secado = servicio("SECADO");
+		String conSecado = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(secado.id(), variante(secado, "Normal").id(), 1, 0,
+						1, "Secado (por pesar en seco)", null, 0, true)),
+				null, null, operador());
+		mockMvc.perform(post("/ordenes/" + conSecado + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("volver", "lista"))
+			.andExpect(status().is3xxRedirection());
+		assertThat(ordenes.porFolio(conSecado, operador()).estado())
+			.isEqualTo(EstadoOrden.EN_PROCESO);
+	}
+
+	@Test
+	@Order(107)
+	void tandaBF10LaVistaPreviaNoPersisteNiConsumeFolio() throws Exception {
+		String nota = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		Servicio lavado = servicio("LAVADO");
+		String conLavado = agregarFila(nota, String.valueOf(lavado.id()),
+				String.valueOf(variante(lavado, "Normal").id()), "6.2", "2");
+
+		long ordenesAntes = contarOrdenes();
+		int folioAntes = ultimoNumeroDeFolio();
+		Long trabajosAntes = jdbc.sql("SELECT COUNT(*) FROM ticket_impresion")
+			.query(Long.class).single();
+		long auditoriaAntes = auditoria.contar(null, null, null, null, null);
+
+		var peticion = post("/ordenes/vista-previa-ticket")
+			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+			.param("clienteId", String.valueOf(clienteId));
+		camposDe(conLavado).forEach((nombre, valor) -> peticion.param(nombre, valor));
+		String previa = mockMvc.perform(peticion)
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+
+		// Las tres copias, marcadas sin guardar, con folio placeholder.
+		assertThat(previa).contains("Vista previa (sin guardar)", "SIN GUARDAR",
+				"<h3>Cliente</h3>", "<h3>Control</h3>", "<h3>Canasta</h3>", "$124.00");
+		assertThat(previa).doesNotContain("LAV-2026-");
+		// Nada se persistió: ni orden, ni folio, ni trabajos, ni auditoría.
+		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
+		assertThat(ultimoNumeroDeFolio()).isEqualTo(folioAntes);
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM ticket_impresion")
+			.query(Long.class).single()).isEqualTo(trabajosAntes);
+		assertThat(auditoria.contar(null, null, null, null, null))
+			.as("la vista previa no mueve evento_auditoria")
+			.isEqualTo(auditoriaAntes);
+
+		// El diálogo y el botón viven en la pantalla de captura.
+		assertThat(nota).contains("<dialog id=\"vista-previa-ticket\"",
+				"id=\"boton-vista-previa\"");
+	}
+
+	@Test
+	@Order(108)
+	void tandaBElJsTraeF10YEscJerarquicoSinGuardar() throws Exception {
+		String js = mockMvc.perform(get("/js/lava.js")).andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+		// F10 abre la vista previa y recuerda el foco; Esc cierra en orden.
+		assertThat(js).contains("F10", "boton-vista-previa", "vista-previa-ticket",
+				"showModal", "cerrarVistaPrevia");
+		assertThat(js).contains("cerrarNivelServicio", "cerrarNivelGrupo",
+				"cerrarPanelDomicilio", "Escape");
+		// M1: el clic en el botón de vista previa también registra el foco,
+		// igual que F10. L4: abrir nivel 1 fija el nivel en 1 (sin desync).
+		assertThat(js).contains("boton.id === 'boton-vista-previa'",
+				"focoVistaPrevia = boton", "nivelAbierto = 1;", "abridorNivel3 = null;");
+		assertThat(js).doesNotContain("Math.max(nivelAbierto, 1)");
+		int nivelServicio = js.indexOf("cerrarNivelServicio();", js.indexOf("Escape"));
+		int nivelGrupo = js.indexOf("cerrarNivelGrupo();", js.indexOf("Escape"));
+		int domicilio = js.indexOf("cerrarPanelDomicilio();", js.indexOf("Escape"));
+		assertThat(nivelServicio).isPositive()
+			.isLessThan(nivelGrupo)
+			.isLessThan(domicilio);
+	}
+
+	@Test
+	@Order(109)
+	void tandaBLosTresPostNuevosRechazanSoporteYSinCsrfSinEfecto() throws Exception {
+		String folio = crearOrdenBasica();
+		Long trabajosAntes = jdbc.sql("SELECT COUNT(*) FROM ticket_impresion")
+			.query(Long.class).single();
+
+		// Vista previa F10: Soporte y sin token → 403.
+		mockMvc.perform(post("/ordenes/vista-previa-ticket")
+				.with(user("soporte.uno").roles("SOPORTE")).with(csrf())
+				.param("clienteId", String.valueOf(clienteId)))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(post("/ordenes/vista-previa-ticket")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.param("clienteId", String.valueOf(clienteId)))
+			.andExpect(status().isForbidden());
+
+		// Reimpresión completa: Soporte y sin token → 403, sin trabajos nuevos.
+		mockMvc.perform(post("/ordenes/" + folio + "/tickets/reimprimir-todos")
+				.with(user("soporte.uno").roles("SOPORTE")).with(csrf()))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(post("/ordenes/" + folio + "/tickets/reimprimir-todos")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isForbidden());
+
+		// Procesar desde lista: Soporte y sin token → 403, estado intacto.
+		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
+				.with(user("soporte.uno").roles("SOPORTE")).with(csrf())
+				.param("volver", "lista"))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(post("/ordenes/" + folio + "/procesar")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.param("volver", "lista"))
+			.andExpect(status().isForbidden());
+
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.RECIBIDA);
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM ticket_impresion")
+			.query(Long.class).single()).isEqualTo(trabajosAntes);
+	}
+
+	@Test
+	@Order(110)
+	void tandaBUnSecadoCanceladoNoApareceConElChipPorPesar() throws Exception {
+		Servicio secado = servicio("SECADO");
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(secado.id(), variante(secado, "Normal").id(), 1, 0,
+						1, "Secado (por pesar en seco)", null, 0, true)),
+				null, null, operador());
+
+		String viva = mockMvc.perform(get("/ordenes")
+				.param("secadoPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(viva).contains(folio);
+
+		// L2: ya cancelada, el predicado de secado deja de contar/mostrarla.
+		ordenes.cambiarEstado(folio, EstadoOrden.CANCELADA, "motivo de prueba",
+				administrador());
+		String cancelada = mockMvc.perform(get("/ordenes")
+				.param("secadoPendiente", "true")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(cancelada).doesNotContain(folio);
 	}
 
 	// ------------------------------------------------------------- apoyo

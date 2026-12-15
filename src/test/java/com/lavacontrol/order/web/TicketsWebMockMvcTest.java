@@ -304,6 +304,58 @@ class TicketsWebMockMvcTest {
 					"La orden cambió después de imprimir"))));
 	}
 
+	@Test
+	@Order(9)
+	void tandaBLaReimpresionCompletaCreaSoloLasElegiblesYAudita() throws Exception {
+		String folio = crearOrdenBasica();
+		long reimpresosAntes = auditoria.contar("TICKET", "TICKET_REIMPRESO", null, null, null);
+
+		// El detalle ofrece la reimpresión completa además de la por copia.
+		mockMvc.perform(get("/ordenes/" + folio).with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Reimprimir tickets")));
+
+		mockMvc.perform(post("/ordenes/" + folio + "/tickets/reimprimir-todos")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=reimpresionTotal&n=3"));
+
+		// Tres reimpresiones nuevas (una por copia), originales intactos.
+		List<com.lavacontrol.ticket.TrabajoImpresion> trabajos = trabajosDe(folio);
+		assertThat(trabajos).hasSize(6);
+		assertThat(trabajos.subList(3, 6)).allSatisfy(t -> {
+			assertThat(t.reimpresionDe()).isNotNull();
+			assertThat(t.estado()).isEqualTo(EstadoTrabajo.IMPRESO);
+		});
+		assertThat(auditoria.contar("TICKET", "TICKET_REIMPRESO", null, null, null))
+			.isEqualTo(reimpresosAntes + 3);
+
+		// El detalle avisa el resultado de la reimpresión completa.
+		mockMvc.perform(get("/ordenes/" + folio + "?aviso=reimpresionTotal&n=3")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Se reimprimieron 3 copia(s)")));
+
+		// Sin elegibles (costura sin tickets): mensaje claro, cero trabajos.
+		Servicio costura = servicio("COSTURA");
+		String sinTickets = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(costura.id(), null, 1, 0, 1, "Ajuste de falda", null,
+						15000)),
+				null, null, operador());
+		mockMvc.perform(post("/ordenes/" + sinTickets + "/tickets/reimprimir-todos")
+				.with(user("operadora.uno").roles("OPERADOR"))
+				.with(csrf()))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern(
+					"/ordenes/" + sinTickets + "?aviso=reimpresionTotal&n=0"));
+		assertThat(trabajosDe(sinTickets)).isEmpty();
+		mockMvc.perform(get("/ordenes/" + sinTickets + "?aviso=reimpresionTotal&n=0")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("No había tickets para reimprimir.")));
+	}
+
 	// --------------------------------------------------------------- apoyo
 
 	private String crearOrdenBasica() {

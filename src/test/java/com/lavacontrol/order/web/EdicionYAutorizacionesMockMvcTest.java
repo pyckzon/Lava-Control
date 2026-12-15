@@ -1494,6 +1494,10 @@ class EdicionYAutorizacionesMockMvcTest {
 		assertThat(editar.split("id=\"anuncio-nota\"", -1).length - 1).isEqualTo(1);
 		assertThat(editar.indexOf("id=\"anuncio-nota\""))
 			.isLessThan(editar.indexOf("id=\"nota\""));
+		// Contexto de edición (Tanda B) y diálogo de vista previa F10.
+		assertThat(editar).contains("Editando a:", "Cliente de Prueba", folio,
+				"<dialog id=\"vista-previa-ticket\"", "id=\"boton-vista-previa\"",
+				"Vista previa (F10)");
 
 		// Autorizaciones: «Autorizar» por fila es secundario; sin primario
 		// duplicado cuando hay costura pendiente.

@@ -233,6 +233,23 @@
    aria-live="polite" hx-swap-oob="innerHTML:#anuncio-nota" th:text="${anuncioNota}"></p>
 
 <!--
+  Vista previa del ticket (F10, Tanda B): las tres copias renderizadas
+  desde el estado actual del formulario, sin guardar ni encolar. El
+  documento lleva folio placeholder «SIN GUARDAR» y la marca «Vista previa
+  (sin guardar)» en cada copia.
+-->
+<div th:fragment="vistaPreviaTicket">
+    <h2 id="titulo-vista-previa">Vista previa (sin guardar)</h2>
+    <p class="ayuda">Esto es solo una vista previa: la orden aún no se guarda
+        y no se consume folio.</p>
+    <article th:each="copia : ${copiasVistaPrevia}">
+        <h3 th:text="${copia.etiqueta()}">Cliente</h3>
+        <pre class="ticket-previa" th:text="${copia.texto()}">Ticket</pre>
+    </article>
+    <button type="button" class="secundario" data-cerrar-vista-previa>Cerrar vista previa</button>
+</div>
+
+<!--
   Respuesta del repinto: la nota y, solo cuando hubo una acción de
   domicilio, el panel como OOB para actualizarse sin tocar el resto.
 -->

@@ -11,6 +11,29 @@
     <p class="aviso aviso-info" role="alert" th:if="${fechaInvalida}">
         Alguna fecha no es válida. Use el formato aaaa-mm-dd.
     </p>
+    <p class="aviso aviso-exito" role="status" th:if="${avisoLista != null}"
+       th:text="${avisoLista}">La orden pasó a En proceso.</p>
+    <p class="aviso aviso-error" role="alert" th:if="${errorLista != null}"
+       th:text="${errorLista}">No se puede pasar a proceso.</p>
+
+    <!-- Filtros rápidos de un clic (Tanda B): combinan con folio, texto,
+         estado y fecha ya capturados. -->
+    <nav class="chips-filtros" aria-label="Filtros rápidos">
+        <a class="chip-filtro" th:href="@{/ordenes}"
+           th:classappend="${#strings.isEmpty(folio) and #strings.isEmpty(consulta) and #strings.isEmpty(estado) and #strings.isEmpty(fecha) and !secadoPendiente and !costuraPendiente} ? 'activo'">Todas</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado=${estado}, fecha=${hoy}, secadoPendiente=${secadoPendiente ?: null}, costuraPendiente=${costuraPendiente ?: null})}"
+           th:classappend="${hoy != null and fecha == hoy.toString()} ? 'activo'">Hoy</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado='RECIBIDA', fecha=${fecha}, secadoPendiente=${secadoPendiente ?: null}, costuraPendiente=${costuraPendiente ?: null})}"
+           th:classappend="${estado == 'RECIBIDA'} ? 'activo'">Recibidas</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado='EN_PROCESO', fecha=${fecha}, secadoPendiente=${secadoPendiente ?: null}, costuraPendiente=${costuraPendiente ?: null})}"
+           th:classappend="${estado == 'EN_PROCESO'} ? 'activo'">En proceso</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado='LISTA', fecha=${fecha}, secadoPendiente=${secadoPendiente ?: null}, costuraPendiente=${costuraPendiente ?: null})}"
+           th:classappend="${estado == 'LISTA'} ? 'activo'">Listas</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado=${estado}, fecha=${fecha}, secadoPendiente=true, costuraPendiente=${costuraPendiente ?: null})}"
+           th:classappend="${secadoPendiente} ? 'activo'">Por pesar</a>
+        <a class="chip-filtro" th:href="@{/ordenes(folio=${folio}, q=${consulta}, estado=${estado}, fecha=${fecha}, secadoPendiente=${secadoPendiente ?: null}, costuraPendiente=true)}"
+           th:classappend="${costuraPendiente} ? 'activo'">Costura pendiente</a>
+    </nav>
 
     <section class="tarjeta">
         <h2>Buscar</h2>
@@ -38,10 +61,13 @@
                 <label for="fecha">Fecha</label>
                 <input type="date" id="fecha" name="fecha" th:value="${fecha}">
             </div>
+            <input type="hidden" name="secadoPendiente" value="true" th:if="${secadoPendiente}">
+            <input type="hidden" name="costuraPendiente" value="true" th:if="${costuraPendiente}">
             <button type="submit" class="secundario">Buscar</button>
             <a class="secundario" th:href="@{/ordenes}"
                th:if="${!#strings.isEmpty(folio) or !#strings.isEmpty(consulta)
-                       or !#strings.isEmpty(estado) or !#strings.isEmpty(fecha)}">Ver todas</a>
+                       or !#strings.isEmpty(estado) or !#strings.isEmpty(fecha)
+                       or secadoPendiente or costuraPendiente}">Ver todas</a>
         </form>
     </section>
 
@@ -60,6 +86,7 @@
                 <th scope="col">Estado</th>
                 <th scope="col">Fecha</th>
                 <th scope="col">Total</th>
+                <th scope="col">Acciones</th>
             </tr>
             </thead>
             <tbody>
@@ -82,6 +109,14 @@
                 </td>
                 <td th:text="${#temporals.format(fila.orden().creadoAt().atZone(zona), 'dd/MM/yyyy')}">08/12/2026</td>
                 <td th:text="${formato.pesos(fila.orden().total().centavos())}">$0.00</td>
+                <td class="acciones">
+                    <form class="formulario-en-linea" method="post"
+                          th:if="${fila.orden().estado().name() == 'RECIBIDA'}"
+                          th:action="@{/ordenes/{f}/procesar(f=${fila.orden().folio()})}">
+                        <input type="hidden" name="volver" value="lista">
+                        <button type="submit" class="secundario">Procesar</button>
+                    </form>
+                </td>
             </tr>
             </tbody>
         </table>

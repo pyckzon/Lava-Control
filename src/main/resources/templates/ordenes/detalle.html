@@ -86,6 +86,15 @@
         <p class="aviso aviso-info" role="status" th:if="${ticketsDesactualizados}">
             La orden cambió después de imprimir. Reimprima los tickets.
         </p>
+        <!-- Reimpresión completa (Tanda B): una acción para las copias
+             elegibles; sin elegibles, mensaje claro y ningún trabajo. -->
+        <form class="formulario-en-linea" method="post" th:if="${hayReimprimibles}"
+              th:action="@{/ordenes/{folio}/tickets/reimprimir-todos(folio=${orden.folio()})}">
+            <button type="submit" class="secundario">Reimprimir tickets</button>
+        </form>
+        <p class="aviso aviso-info" role="status" th:unless="${hayReimprimibles}">
+            No hay tickets para reimprimir todavía: las copias aún no terminan de imprimirse.
+        </p>
         <div class="tabla-scroll">
         <table class="tabla">
             <caption class="oculto">Trabajos de impresión por copia</caption>

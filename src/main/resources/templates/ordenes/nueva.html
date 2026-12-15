@@ -103,8 +103,18 @@
         </section>
 
         <button type="submit" class="primario" id="guardar">Guardar orden</button>
+        <button type="button" class="secundario" id="boton-vista-previa"
+                th:attr="hx-post=@{/ordenes/vista-previa-ticket}"
+                hx-include="#form-orden" hx-target="#contenido-vista-previa"
+                hx-swap="innerHTML" hx-indicator="#indicador-calculando"
+                title="Vista previa del ticket (F10)">Vista previa (F10)</button>
         <a class="secundario" th:href="@{/ordenes}">Volver</a>
     </form>
+    <!-- Vista previa del ticket (F10, Tanda B): diálogo accesible; sin JS
+         el guardado funciona igual y la vista previa no es esencial. -->
+    <dialog id="vista-previa-ticket" aria-labelledby="titulo-vista-previa">
+        <div id="contenido-vista-previa"></div>
+    </dialog>
 </main>
 
 </body>

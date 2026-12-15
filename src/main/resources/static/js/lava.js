@@ -35,14 +35,147 @@
 })();
 
 /*
- * Atajos de teclado de la Fase 1 (UX §8): F3 busca al cliente, F12 ejecuta la
- * acción primaria de la pantalla (guardar la orden) y Esc cierra los
- * diálogos de confirmación. F10 (vista previa del ticket) llega cuando
- * existan los tickets. Solo actúan si el elemento existe en la página; el
- * código vive en este archivo local para no requerir JS inline.
+ * Atajos de teclado (UX §8, Tanda B): F3 busca al cliente, F12 ejecuta la
+ * acción primaria (guardar la orden), F10 abre la vista previa del ticket
+ * (si el botón existe) y Esc cierra en jerarquía —vista previa, nivel 3,
+ * nivel 2, panel de domicilio, confirmaciones— devolviendo el foco a quien
+ * abrió cada cosa. Esc nunca guarda la orden ni cancela lo capturado: solo
+ * usa los botones «Volver» ya existentes. Solo actúan si el elemento existe.
  */
 (function () {
 	'use strict';
+
+	var nivelAbierto = 0;
+	var abridorNivel2 = null;
+	var abridorNivel3 = null;
+	var focoVistaPrevia = null;
+	var focoNivelPendiente = null;
+
+	function botonConTexto(contenedor, texto) {
+		var botones = contenedor.querySelectorAll('button');
+		for (var i = 0; i < botones.length; i++) {
+			if (botones[i].textContent.trim() === texto) {
+				return botones[i];
+			}
+		}
+		return null;
+	}
+
+	function botonVolver() {
+		var zona = document.getElementById('nivel');
+		return zona ? botonConTexto(zona, '← Volver') : null;
+	}
+
+	function cerrarVistaPrevia(dialogo) {
+		if (dialogo && dialogo.open) {
+			dialogo.close();
+		}
+		if (focoVistaPrevia && typeof focoVistaPrevia.focus === 'function') {
+			focoVistaPrevia.focus();
+		}
+		focoVistaPrevia = null;
+	}
+
+	function cerrarNivelServicio() {
+		if (abridorNivel3) {
+			focoNivelPendiente = abridorNivel3.textContent.trim();
+		}
+		abridorNivel3 = null;
+		nivelAbierto = 1;
+		var volver = botonVolver();
+		if (volver) {
+			volver.click();
+		}
+	}
+
+	function cerrarNivelGrupo() {
+		nivelAbierto = 0;
+		abridorNivel3 = null;
+		var volver = botonVolver();
+		if (volver) {
+			volver.click();
+		}
+		if (abridorNivel2 && typeof abridorNivel2.focus === 'function') {
+			abridorNivel2.focus();
+		}
+		abridorNivel2 = null;
+	}
+
+	function cerrarPanelDomicilio() {
+		var panel = document.getElementById('panel-domicilio');
+		if (!panel) {
+			return;
+		}
+		// Solo se oculta el panel: lo capturado (km y cargo adjunto en la
+		// nota) permanece en el formulario para el guardado.
+		panel.hidden = true;
+		var zona = document.getElementById('zona-domicilio');
+		if (zona) {
+			var boton = document.createElement('button');
+			boton.type = 'button';
+			boton.className = 'secundario';
+			boton.textContent = '+ Servicio a Domicilio';
+			boton.setAttribute('hx-get', '/ordenes/domicilio/panel');
+			boton.setAttribute('hx-target', '#zona-domicilio');
+			boton.setAttribute('hx-swap', 'innerHTML');
+			panel.parentNode.insertBefore(boton, panel);
+			if (window.htmx && window.htmx.process) {
+				window.htmx.process(boton);
+			}
+			boton.focus();
+		}
+	}
+
+	document.addEventListener('click', function (evento) {
+		var boton = evento.target.closest ? evento.target.closest('button') : null;
+		if (!boton) {
+			return;
+		}
+		// M1: abrir la vista previa por clic registra el disparador igual
+		// que la vía F10, para devolverle el foco al cerrar.
+		if (boton.id === 'boton-vista-previa') {
+			focoVistaPrevia = boton;
+		}
+		if (boton.closest('#nivel1') && boton.hasAttribute('hx-get')) {
+			abridorNivel2 = boton;
+			// L4: el recambio reemplaza cualquier nivel 3 por un nivel 2.
+			nivelAbierto = 1;
+			abridorNivel3 = null;
+		}
+		else if (boton.closest('#nivel') && boton.hasAttribute('hx-get')) {
+			if (boton.textContent.indexOf('Volver') !== -1) {
+				nivelAbierto = boton.getAttribute('hx-get').indexOf('grupo=') !== -1 ? 1 : 0;
+				abridorNivel3 = null;
+				if (nivelAbierto === 0) {
+					abridorNivel2 = null;
+				}
+			}
+			else {
+				abridorNivel3 = boton;
+				nivelAbierto = 2;
+			}
+		}
+		if (evento.target.closest && evento.target.closest('[data-cerrar-vista-previa]')) {
+			cerrarVistaPrevia(document.getElementById('vista-previa-ticket'));
+		}
+	});
+
+	document.addEventListener('htmx:afterSwap', function (evento) {
+		var destino = evento.detail && evento.detail.target;
+		if (destino && destino.id === 'contenido-vista-previa') {
+			var dialogo = document.getElementById('vista-previa-ticket');
+			if (dialogo && !dialogo.open && typeof dialogo.showModal === 'function') {
+				dialogo.showModal();
+			}
+		}
+		if (destino && destino.id === 'nivel' && focoNivelPendiente) {
+			var boton = botonConTexto(destino, focoNivelPendiente);
+			if (boton) {
+				boton.focus();
+			}
+			focoNivelPendiente = null;
+		}
+	});
 
 	document.addEventListener('keydown', function (evento) {
 		if (evento.key === 'F3') {
@@ -53,6 +186,14 @@
 				buscador.select();
 			}
 		}
+		else if (evento.key === 'F10') {
+			var botonVistaPrevia = document.getElementById('boton-vista-previa');
+			if (botonVistaPrevia) {
+				evento.preventDefault();
+				focoVistaPrevia = document.activeElement;
+				botonVistaPrevia.click();
+			}
+		}
 		else if (evento.key === 'F12') {
 			var guardar = document.getElementById('guardar');
 			if (guardar) {
@@ -61,12 +202,41 @@
 			}
 		}
 		else if (evento.key === 'Escape') {
-			var abiertos = document.querySelectorAll('details.confirmacion[open]');
-			for (var i = 0; i < abiertos.length; i++) {
-				abiertos[i].removeAttribute('open');
+			var dialogo = document.getElementById('vista-previa-ticket');
+			if (dialogo && dialogo.open) {
+				evento.preventDefault();
+				cerrarVistaPrevia(dialogo);
+			}
+			else if (nivelAbierto >= 2) {
+				evento.preventDefault();
+				cerrarNivelServicio();
+			}
+			else if (nivelAbierto >= 1) {
+				evento.preventDefault();
+				cerrarNivelGrupo();
+			}
+			else if (document.getElementById('panel-domicilio')
+					&& !document.getElementById('panel-domicilio').hidden) {
+				evento.preventDefault();
+				cerrarPanelDomicilio();
+			}
+			else {
+				var abiertos = document.querySelectorAll('details.confirmacion[open]');
+				for (var i = 0; i < abiertos.length; i++) {
+					abiertos[i].removeAttribute('open');
+				}
 			}
 		}
 	});
+
+	var dialogoVista = document.getElementById('vista-previa-ticket');
+	if (dialogoVista && typeof dialogoVista.addEventListener === 'function') {
+		// El Esc nativo del <dialog> pasa por el mismo cierre con foco.
+		dialogoVista.addEventListener('cancel', function (evento) {
+			evento.preventDefault();
+			cerrarVistaPrevia(dialogoVista);
+		});
+	}
 })();
 
 /*

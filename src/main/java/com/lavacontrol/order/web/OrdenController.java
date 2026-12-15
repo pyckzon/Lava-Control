@@ -11,6 +11,8 @@ import com.lavacontrol.identity.Usuario;
 import com.lavacontrol.identity.UsuarioRepository;
 import com.lavacontrol.order.CalculadoraDomicilio;
 import com.lavacontrol.order.EstadoOrden;
+import com.lavacontrol.order.LineaCalculada;
+import com.lavacontrol.order.LineaSolicitada;
 import com.lavacontrol.order.ModoDomicilio;
 import com.lavacontrol.order.Orden;
 import com.lavacontrol.order.OrdenCalculada;
@@ -19,6 +21,8 @@ import com.lavacontrol.order.OrdenItem;
 import com.lavacontrol.order.OrdenService;
 import com.lavacontrol.shared.Dinero;
 import com.lavacontrol.shared.NoEncontradoException;
+import com.lavacontrol.negocio.DatosNegocio;
+import com.lavacontrol.shared.Reloj;
 import com.lavacontrol.shared.ReglaNegocioException;
 import com.lavacontrol.shared.Telefono;
 import com.lavacontrol.shared.ValidacionException;
@@ -27,6 +31,8 @@ import com.lavacontrol.shared.web.Formato;
 import com.lavacontrol.ticket.ColaImpresion;
 import com.lavacontrol.ticket.EstadoTrabajo;
 import com.lavacontrol.ticket.TicketCopy;
+import com.lavacontrol.ticket.TicketDoc;
+import com.lavacontrol.ticket.TicketRenderer;
 import com.lavacontrol.ticket.TrabajoImpresion;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -39,9 +45,12 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -83,14 +92,19 @@ public class OrdenController {
 	private final ClienteService clientes;
 	private final UsuarioRepository usuarios;
 	private final ColaImpresion tickets;
+	private final TicketRenderer renderizador;
+	private final Reloj reloj;
 
 	public OrdenController(OrdenService ordenes, CatalogoService catalogo,
-			ClienteService clientes, UsuarioRepository usuarios, ColaImpresion tickets) {
+			ClienteService clientes, UsuarioRepository usuarios, ColaImpresion tickets,
+			TicketRenderer renderizador, Reloj reloj) {
 		this.ordenes = ordenes;
 		this.catalogo = catalogo;
 		this.clientes = clientes;
 		this.usuarios = usuarios;
 		this.tickets = tickets;
+		this.renderizador = renderizador;
+		this.reloj = reloj;
 	}
 
 	// ----------------------------------------------------------- pantallas
@@ -103,12 +117,14 @@ public class OrdenController {
 		return "ordenes/nueva";
 	}
 
-	/** Búsqueda de órdenes por folio, cliente, estado y fecha (§14). */
+	/** Búsqueda de órdenes por folio, cliente, estado, fecha y predicados (§14, Tanda B). */
 	@GetMapping
 	public String lista(@RequestParam(name = "folio", required = false) String folio,
 			@RequestParam(name = "q", required = false) String consulta,
 			@RequestParam(name = "estado", required = false) String estado,
 			@RequestParam(name = "fecha", required = false) String fecha,
+			@RequestParam(name = "secadoPendiente", required = false) Boolean secadoPendiente,
+			@RequestParam(name = "costuraPendiente", required = false) Boolean costuraPendiente,
 			Authentication autenticacion, Model modelo) {
 		LocalDate dia = null;
 		boolean fechaInvalida = false;
@@ -121,12 +137,16 @@ public class OrdenController {
 			}
 		}
 		List<OrdenEnLista> resultados = ordenes.buscar(folio, consulta, estado, dia,
+				Boolean.TRUE.equals(secadoPendiente), Boolean.TRUE.equals(costuraPendiente),
 				actor(autenticacion));
 		modelo.addAttribute("resultados", resultados);
 		modelo.addAttribute("folio", folio == null ? "" : folio);
 		modelo.addAttribute("consulta", consulta == null ? "" : consulta);
 		modelo.addAttribute("estado", estado == null ? "" : estado);
 		modelo.addAttribute("fecha", fecha == null ? "" : fecha);
+		modelo.addAttribute("secadoPendiente", Boolean.TRUE.equals(secadoPendiente));
+		modelo.addAttribute("costuraPendiente", Boolean.TRUE.equals(costuraPendiente));
+		modelo.addAttribute("hoy", ordenes.hoy());
 		modelo.addAttribute("fechaInvalida", fechaInvalida);
 		modelo.addAttribute("estados", List.of(EstadoOrden.values()));
 		return "ordenes/lista";
@@ -136,6 +156,7 @@ public class OrdenController {
 	@GetMapping("/{folio}")
 	public String detalle(@PathVariable String folio,
 			@RequestParam(name = "aviso", required = false) String aviso,
+			@RequestParam(name = "n", required = false) Integer n,
 			Authentication autenticacion, Model modelo) {
 		Usuario actor = actor(autenticacion);
 		Orden orden = ordenes.porFolio(folio, actor);
@@ -152,13 +173,23 @@ public class OrdenController {
 		modelo.addAttribute("cliente", clienteDe(orden.clienteId()));
 		modelo.addAttribute("costuraPendiente", pendiente);
 		modelo.addAttribute("hayAccion", hayAccion);
-		modelo.addAttribute("tickets", vistasDeTickets(trabajos));
+		List<TicketVista> vistasTickets = vistasDeTickets(trabajos);
+		modelo.addAttribute("tickets", vistasTickets);
 		// Aviso de reimpresión (ADR-056): la orden cambió —edición o
 		// estado— después de la última impresión.
 		modelo.addAttribute("ticketsDesactualizados",
 				cambioDespuesDeImpresion(orden, trabajos));
+		modelo.addAttribute("hayReimprimibles", vistasTickets.stream()
+			.anyMatch(TicketVista::reimpresible));
 		modelo.addAttribute("lineasPorPesar", lineasPorPesar(orden));
-		modelo.addAttribute("aviso", aviso == null ? null : mensajeDe(aviso, orden.folio()));
+		String avisoTexto = aviso == null ? null : mensajeDe(aviso, orden.folio());
+		if ("reimpresionTotal".equals(aviso)) {
+			int total = n == null ? 0 : n;
+			avisoTexto = total > 0
+					? "Se reimprimieron " + total + " copia(s) de los tickets."
+					: "No había tickets para reimprimir.";
+		}
+		modelo.addAttribute("aviso", avisoTexto);
 		return "ordenes/detalle";
 	}
 
@@ -509,10 +540,166 @@ public class OrdenController {
 		return "fragments/orden :: repinta";
 	}
 
-	/** RECIBIDA → EN_PROCESO (operador y administrador, §9). */
+	/** Copia renderizada para la vista previa del ticket (F10, Tanda B). */
+	record CopiaVista(String etiqueta, String texto) {
+	}
+
+	/**
+	 * Vista previa del ticket desde el formulario actual (F10, Tanda B):
+	 * las tres copias renderizadas con {@link TicketRenderer} desde lo ya
+	 * calculado por el servidor ({@code previsualizar}). No guarda, no
+	 * consume folio y no encola trabajos: el documento lleva folio
+	 * placeholder «SIN GUARDAR» y la marca «Vista previa (sin guardar)».
+	 */
+	@PostMapping("/vista-previa-ticket")
+	public String vistaPreviaTicket(@ModelAttribute("form") FormularioOrden form,
+			@RequestParam(name = "folio", required = false) String folio,
+			Authentication autenticacion, Model modelo) {
+		Usuario actor = actor(autenticacion);
+		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
+		Cliente cliente = clienteDe(form.getClienteId());
+		Long domicilioMetros = metrosSeguros(form.getDomicilioKm());
+		if (domicilioMetros != null && avisoClienteDomicilio(cliente) != null) {
+			domicilioMetros = null;
+		}
+		OrdenCalculada calculada = null;
+		if (!nota.lineas().isEmpty()) {
+			try {
+				calculada = ordenes.previsualizar(nota.lineas(), domicilioMetros,
+						modoDe(form.getDomicilioModo()));
+			}
+			catch (ReglaNegocioException | NoEncontradoException ex) {
+				calculada = null;
+			}
+		}
+		TicketDoc documento = documentoVistaPrevia(form, folio, actor, cliente, nota,
+				calculada, modelo);
+		List<CopiaVista> copias = java.util.Arrays.stream(TicketCopy.values())
+			.map(copia -> new CopiaVista(copia.etiqueta(), renderizador.texto(documento, copia)))
+			.toList();
+		modelo.addAttribute("copiasVistaPrevia", copias);
+		return "fragments/orden :: vistaPreviaTicket";
+	}
+
+	/** Documento de vista previa: folio placeholder, cero persistencia. */
+	private TicketDoc documentoVistaPrevia(FormularioOrden form, String folio, Usuario actor,
+			Cliente cliente, NotaBotones.Nota nota, OrdenCalculada calculada, Model modelo) {
+		ZoneId zona = (ZoneId) modelo.getAttribute("zona");
+		var ahora = reloj.ahora().atZone(zona);
+		DateTimeFormatter fFecha = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+		DateTimeFormatter fHora = DateTimeFormatter.ofPattern("HH:mm");
+		DatosNegocio datos = (DatosNegocio) modelo.getAttribute("negocio");
+		Set<Integer> porPesar = nota().porPesar(nota);
+		List<TicketDoc.Linea> lineas = new ArrayList<>();
+		for (int i = 0; i < nota.lineas().size(); i++) {
+			LineaSolicitada linea = nota.lineas().get(i);
+			boolean esPorPesar = porPesar.contains(nota.activas().get(i));
+			String cantidad;
+			String subtotal;
+			if (esPorPesar) {
+				cantidad = "Por pesar";
+				subtotal = "Por pesar";
+			}
+			else if (calculada != null) {
+				LineaCalculada calculadaLinea = calculada.lineas().get(i);
+				cantidad = calculadaLinea.pesoFacturable().gramos() > 0
+						? FORMATO.kilogramos(calculadaLinea.pesoFacturable().gramos())
+						: (linea.cantidad() > 0 ? "× " + linea.cantidad() : null);
+				subtotal = FORMATO.pesos(calculadaLinea.subtotal().centavos());
+			}
+			else {
+				cantidad = linea.cantidad() > 0 ? "× " + linea.cantidad() : null;
+				subtotal = "—";
+			}
+			lineas.add(new TicketDoc.Linea(linea.descripcion(), cantidad, subtotal));
+		}
+		String estado = "Recibida";
+		if (folio != null && !folio.isBlank()) {
+			try {
+				estado = ordenes.porFolio(folio, actor).estado().etiqueta();
+			}
+			catch (NoEncontradoException ex) {
+				estado = "Recibida";
+			}
+		}
+		String entrega = null;
+		try {
+			entrega = form.getFechaEntrega() == null || form.getFechaEntrega().isBlank()
+					? null : fFecha.format(LocalDate.parse(form.getFechaEntrega()));
+		}
+		catch (DateTimeParseException ex) {
+			entrega = null;
+		}
+		return new TicketDoc("SIN GUARDAR", fFecha.format(ahora), fHora.format(ahora), entrega,
+				new TicketDoc.Negocio(datos.nombre(), datos.direccion(), datos.telefono(),
+						datos.lema()),
+				cliente == null ? "Sin cliente" : cliente.nombre(),
+				cliente == null ? "" : cliente.telefono(),
+				cliente == null ? "" : cliente.direccion(), actor.nombre(), estado, lineas,
+				calculada == null ? "—" : FORMATO.pesos(calculada.total().centavos()),
+				calculada == null ? "—" : FORMATO.pesos(calculada.iva().centavos()),
+				calculada == null ? 0 : calculada.domicilio().centavos(), "", planchadoVista(nota),
+				"Vista previa (sin guardar)", 0);
+	}
+
+	/** Piezas de planchado de la nota actual, para la copia CONTROL. */
+	private TicketDoc.Planchado planchadoVista(NotaBotones.Nota nota) {
+		int normal = 0;
+		int grande = 0;
+		int especial = 0;
+		for (LineaSolicitada linea : nota.lineas()) {
+			Servicio servicio = catalogo.porId(linea.servicioId()).orElse(null);
+			if (servicio == null) {
+				continue;
+			}
+			if ("PLANCHADO_ESPECIAL".equals(servicio.codigo())) {
+				especial += linea.cantidad();
+			}
+			else if ("PLANCHADO".equals(servicio.codigo())) {
+				String variante = linea.varianteId() == null ? ""
+						: servicio.variantes().stream()
+							.filter(v -> v.id() == linea.varianteId())
+							.map(v -> v.nombre()).findFirst().orElse("");
+				if ("Grande".equals(variante)) {
+					grande += linea.cantidad();
+				}
+				else if ("Extra-grande".equals(variante)) {
+					especial += linea.cantidad();
+				}
+				else {
+					normal += linea.cantidad();
+				}
+			}
+		}
+		return new TicketDoc.Planchado(normal, grande, especial);
+	}
+
+	/**
+	 * RECIBIDA → EN_PROCESO (operador y administrador, §9). Desde la lista
+	 * (Tanda B, {@code volver=lista}) regresa a la lista con el aviso de
+	 * éxito o el error de dominio visible por flash, sin romperla; desde
+	 * el detalle conserva el redirect con {@code ?aviso=procesada}.
+	 */
 	@PostMapping("/{folio}/procesar")
-	public String pasarAProcesada(@PathVariable String folio, Authentication autenticacion) {
-		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, actor(autenticacion));
+	public String pasarAProcesada(@PathVariable String folio,
+			@RequestParam(name = "volver", required = false) String volver,
+			Authentication autenticacion, RedirectAttributes redirect) {
+		boolean aLista = "lista".equals(volver);
+		try {
+			ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, actor(autenticacion));
+		}
+		catch (ReglaNegocioException ex) {
+			if (!aLista) {
+				throw ex;
+			}
+			redirect.addFlashAttribute("errorLista", ex.getMessage());
+			return "redirect:/ordenes";
+		}
+		if (aLista) {
+			redirect.addFlashAttribute("avisoLista",
+					"La orden " + folio + " pasó a En proceso.");
+			return "redirect:/ordenes";
+		}
 		return "redirect:/ordenes/" + folio + "?aviso=procesada";
 	}
 
@@ -554,6 +741,18 @@ public class OrdenController {
 			Authentication autenticacion) {
 		ordenes.reimprimirTicket(folio, copia, actor(autenticacion));
 		return "redirect:/ordenes/" + folio + "?aviso=reimpresion";
+	}
+
+	/**
+	 * Reimpresión completa (Tanda B): una acción crea las reimpresiones
+	 * elegibles, las audita y avisa el resultado en el detalle; sin
+	 * elegibles no crea trabajos.
+	 */
+	@PostMapping("/{folio}/tickets/reimprimir-todos")
+	public String reimprimirTodos(@PathVariable String folio,
+			Authentication autenticacion) {
+		int reimpresas = ordenes.reimprimirTickets(folio, actor(autenticacion));
+		return "redirect:/ordenes/" + folio + "?aviso=reimpresionTotal&n=" + reimpresas;
 	}
 
 	// ------------------------------------------------------------ apoyo

@@ -140,7 +140,8 @@ public class OrdenService {
 	 * §10). Solo operador y administrador.
 	 */
 	public List<OrdenEnLista> buscar(String folio, String consulta, String estado,
-			LocalDate fecha, Usuario actor) {
+			LocalDate fecha, boolean secadoPendiente, boolean costuraPendiente,
+			Usuario actor) {
 		exigirOperadorOAdministrador(actor, "buscar órdenes");
 		String limpio = recortar(consulta);
 		EstadoOrden estadoBuscado = parsearEstado(estado);
@@ -157,7 +158,33 @@ public class OrdenService {
 		}
 		return ordenes.buscar(recortar(folio), ClienteService.normalizarNombre(limpio),
 				ClienteService.soloDigitos(limpio), estadoBuscado, creadoDesde, creadoHasta,
-				LIMITE_BUSQUEDA);
+				secadoPendiente, costuraPendiente, LIMITE_BUSQUEDA);
+	}
+
+	/** Conteos y alertas del Panel del día (Tanda B). */
+	public record ConteosPanel(int ordenesHoy, int recibidasHoy, int enProcesoHoy,
+			int listasHoy, int secadosPorPesar, int costurasPorAutorizar,
+			int ticketsProblematicos, String primerFolioTicketProblematico) {
+	}
+
+	/**
+	 * Números del Panel del día: órdenes de hoy (fecha del negocio) por
+	 * estado en una consulta agregada, pendientes de trabajo (costuras en
+	 * cola y secados por pesar) y órdenes con tickets fallidos o
+	 * desactualizados con el folio de la primera para enlazar su detalle.
+	 */
+	public ConteosPanel conteosPanel(Usuario actor) {
+		exigirOperadorOAdministrador(actor, "ver el Panel");
+		LocalDate hoy = hoy();
+		long desde = hoy.atStartOfDay(configuracion.zona()).toInstant().toEpochMilli();
+		long hasta = hoy.plusDays(1).atStartOfDay(configuracion.zona()).toInstant()
+			.toEpochMilli();
+		OrdenRepository.Conteos conteos = ordenes.conteosPanel(desde, hasta);
+		var problematicos = tickets.problemas();
+		return new ConteosPanel(conteos.ordenesHoy(), conteos.recibidasHoy(),
+				conteos.enProcesoHoy(), conteos.listasHoy(), conteos.secadosPorPesar(),
+				conteos.costurasPorAutorizar(), problematicos.total(),
+				problematicos.primerFolio());
 	}
 
 	/** Si la orden tiene líneas de costura pendientes de autorización (§10). */
@@ -576,6 +603,20 @@ public class OrdenService {
 		Orden orden = ordenPorFolio(folio);
 		tickets.reimprimir(orden.id(), folio, copia, actor.id());
 		procesarTickets();
+	}
+
+	/**
+	 * Reimpresión completa (Tanda B): en una acción crea la reimpresión de
+	 * cada copia elegible (último trabajo IMPRESO o FALLIDO), audita cada
+	 * una y procesa la cola al final. Sin elegibles no crea nada y
+	 * devuelve 0.
+	 */
+	public int reimprimirTickets(String folio, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "reimprimir tickets");
+		Orden orden = ordenPorFolio(folio);
+		int reimpresas = tickets.reimprimirElegibles(orden.id(), folio, actor.id());
+		procesarTickets();
+		return reimpresas;
 	}
 
 	/**
