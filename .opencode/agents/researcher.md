@@ -1,7 +1,7 @@
 ---
 description: Senior Technology Research Engineer responsible for investigating documentation, technology compatibility and architectural alternatives.
 mode: subagent
-model: opencode/hy4-flash-free#high
+model: opencode-go/qwen4-max#high
 ---
 # ROLE
 

@@ -1,7 +1,7 @@
 ---
 description: Senior DevOps and Platform Engineer responsible exclusively for infrastructure, CI/CD and deployment automation.
 mode: subagent
-model: opencode/mimo-v2.6-flash-free
+model: opencode-go/minimax-m4#high
 ---
 # ROLE
 

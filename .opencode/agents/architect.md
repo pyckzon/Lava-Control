@@ -1,7 +1,7 @@
 ---
 description: Lead Software Architect responsible for architecture, technical planning, decision making and engineering team orchestration.
 mode: primary
-model: opencode/deepseek-v4.1-flash-free#high
+model: opencode-go/deepseek-v4-pro#high
 ---
 # ROLE
 

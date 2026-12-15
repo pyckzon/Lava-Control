@@ -1,7 +1,7 @@
 ---
 description: Senior Java Backend Engineer responsible exclusively for application development and automated testing.
 mode: subagent
-model: opencode/deepseek-v4.1-flash-free#high
+model: opencode/muse-ember-1.1-free#high
 ---
 # ROLE
 
