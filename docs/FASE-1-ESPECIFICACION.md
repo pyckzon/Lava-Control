@@ -725,6 +725,15 @@ Reglas:
 - `ENTREGADA` se implementa con la guarda `saldo = 0`; el botón «Entregar»
   del detalle alerta con el monto pendiente si hay saldo y pide confirmación
   («Orden pagada. ¿Desea marcarla como entregada?») si no lo hay (ADR-061).
+- **Estados por servicio (ADR-062)**: cada `orden_item` recorre
+  `RECIBIDO → EN_PROCESO → COMPLETADO → ENTREGADO` (escaneo del folio en
+  `/actualizar-estado`, auditoría `SERVICIO_ESTADO`); la orden se sincroniza
+  (primer avance → `EN_PROCESO`; todos completados → `LISTA` fijando
+  `completado_at`; todos entregados → `ENTREGADA` solo con saldo 0, con el
+  cargo de almacenamiento ya persistido si aplica). Los atajos de un clic
+  sincronizan los ítems en bloque auditando cada paso; si un atajo
+  contradice el estado granular, manda el granular. Ítems de una orden
+  `CANCELADA` no avanzan.
 
 ---
 
@@ -749,9 +758,18 @@ Reglas:
 
 | Copia | Contenido |
 |---|---|
-| `CLIENTE` | Nombre del negocio, **su dirección y teléfono de contacto** y su lema (como la nota física; **sin dirección ni teléfono del cliente**), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, renglón «Promoción miércoles» negativo si hay ahorro (Fase 2), `TOTAL`, `IVA incluido 16%` informativo, «Anticipo» y «Saldo» con marca «PAGADO» si el saldo es 0 habiendo pago (Fase 2), fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
+| `CLIENTE` | Nombre del negocio, **su dirección y teléfono de contacto** y su lema (como la nota física; **sin dirección ni teléfono del cliente**), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, renglón «Promoción miércoles» negativo si hay ahorro (Fase 2), `TOTAL`, `IVA incluido 16%` informativo, «Anticipo» y «Pendiente de Pagar»/«PAGADO» según el saldo (Fase 2/ADR-062), fecha de entrega y leyenda de almacenamiento verbatim (ADR-062)ías (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
 | `CONTROL` | Nombre y lema del negocio (sin dirección ni teléfono del negocio), datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, promoción/anticipo/saldo como en CLIENTE, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
 | `CANASTA` | Sin encabezado del negocio: el folio resaltado es su primer elemento prominente, luego el nombre del cliente y los servicios **sin precios** (sin observaciones, sin fecha estimada ni casilla; ADR-055) |
+
+El folio se imprime **grande y con etiqueta** («Folio: LAV-…») junto a su
+código de barras **Code128** en las tres copias —en PDF como rectángulos
+dentro del área imprimible (tamaño destacado legible en 80 mm, encogiendo
+solo si excede el ancho), en ESC/POS con `GS k` y el folio legible debajo—.
+En la vista previa F10 el folio es el placeholder «SIN GUARDAR»: se lee
+«Folio: SIN GUARDAR» y su barcode es el de ese texto. La leyenda de
+almacenamiento verbatim (ADR-062) va **solo en CLIENTE**; CONTROL muestra el
+cargo ya persistido si lo hay y CANASTA no imprime la leyenda.
 
 Ninguna copia muestra el desglose del cálculo de domicilio (km, litros,
 gasolina): ese desglose vive solo en el snapshot interno `domicilio_detalle`
@@ -925,7 +943,8 @@ Eventos mínimos:
 - `SERVICIO_CREADO`, `SERVICIO_EDITADO`, `SERVICIO_DESACTIVADO`,
   `VARIANTE_CREADA`, `VARIANTE_EDITADA`, `PRECIO_CAMBIADO` (con antes/después).
 - `ORDEN_CREADA`, `ORDEN_EDITADA`, `ORDEN_ESTADO`, `COSTURA_AUTORIZADA`,
-  `COSTURA_RECHAZADA`.
+  `COSTURA_RECHAZADA`, `SERVICIO_ESTADO`, `PAGO_REGISTRADO`,
+  `ALMACENAMIENTO_CARGADO`, `ALMACENAMIENTO_CANCELADO`.
 - `TICKET_IMPRESO`, `TICKET_FALLIDO`, `TICKET_REIMPRESO`.
 - `USUARIO_CREADO`, `USUARIO_DESACTIVADO`, `USUARIO_ROL_CAMBIADO`,
   `PASSWORD_RESET`, `NEGOCIO_EDITADO` (con antes/después).
@@ -950,6 +969,12 @@ canónico (claves ordenadas). La pantalla `/auditoria` permite filtrar y
 **verificar la cadena**; si se rompe, se muestra una alerta y se registra el
 hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 
+El detalle de una orden incluye su **historial** (ADR-062): los eventos de
+su entidad y de sus tickets en orden cronológico inverso, con fecha/hora
+del negocio, actor visible y resumen antes→después en lenguaje llano (sin
+hashes): debe permitir reconstruir qué línea, pago o cargo explica cada
+cambio de importe.
+
 ---
 
 ## 14. Pantallas
@@ -965,6 +990,7 @@ hallazgo. La tabla no admite UPDATE ni DELETE (triggers).
 | `/ordenes` | Búsqueda por folio, cliente, teléfono, estado y fecha | Operador, Admin |
 | `/ordenes/{folio}` | Detalle, estados, tickets, reimpresión, cancelación | Operador, Admin |
 | `/ordenes/{folio}/editar` | Modificar líneas en `RECIBIDA` o `EN_PROCESO`; el monto de una línea de precio variable solo lo cambia el Admin | Operador, Admin |
+| `/ordenes/actualizar-estado` | Escaneo por folio: tarjeta de la orden con cada servicio y avance granular (ADR-062) | Operador, Admin |
 | `/autorizaciones` | Cola de costura por autorizar | Admin |
 | `/catalogo` | Servicios, variantes y precios: alta, edición, activación y desactivación; promoción | Admin |
 | `/usuarios` | Alta, baja, rol y reset de contraseña | Admin |
@@ -1018,6 +1044,9 @@ Resuelven las ambigüedades de `docs/UX-FASE-1.md` §12:
 | Modo de entrega | El panel de domicilio trae «¿Qué se hará?» con *Recoger y entregar* (factor 4) y *Solo entrega* (factor 2); el costo se recalcula al cambiar de modo y el snapshot guarda modo y factor (ADR-056) |
 | Orden modificada tras imprimir | El detalle avisa «La orden cambió después de imprimir. Reimprima los tickets.» mientras la última impresión sea anterior al último cambio de la orden (ADR-056) |
 | Fecha de entrega por defecto | Al abrir **Nueva orden** (no en edición) el campo se precarga desde el servidor: mañana (domingo → lunes); miércoles ≥15:00 → viernes; con más de 7 órdenes vivas de lavado creadas hoy (`RECIBIDA`/`EN_PROCESO` con línea `LAVADO`/`EXPRESS`) → hoy+2 saltando domingo —ambas reglas de +2 no se suman— (ADR-061). Las casillas L–S siguen permitiendo otro día |
+| Actualizar estado | `/ordenes/actualizar-estado` (Operador/Admin): campo «Escanee o escriba el folio» con autofocus (el escáner actúa como teclado); la tarjeta muestra folio grande, cliente, estado de pago y cada servicio con su estado y botón «Avanzar a …» (POST CSRF por ítem) más «Avanzar todos». Sin JS el form envía por POST y repinta la tarjeta (ADR-062) |
+| Pago siempre visible | Lista, detalle, Panel y tarjeta de escaneo muestran **Pagada** (saldo 0 habiendo pago) o **Pendiente de Pagar ($saldo)** (saldo > 0, incluido sin anticipo); sin pago no hay insignia con montos sueltos (ADR-062) |
+| Almacenamiento | $2.00/día natural tras 15 días desde `completado_at`: se muestra calculado en lista/detalle, se persiste al intentar entregar (suma al saldo y bloquea hasta pagarlo) y solo el Administrador puede cancelarlo (auditoría); la leyenda verbatim va solo en el ticket CLIENTE (ADR-062) |
 | Entrega hoy | **Solo con lavado express**: si la fecha de entrega es hoy (zona del negocio) y ninguna línea final es `EXPRESS`, crear o editar responde **422** con «La entrega hoy solo aplica si la orden incluye lavado express. Elija otro día de entrega.» —sin consumir folio ni persistir cambios—. Las casillas del día calculan la ocurrencia desde **hoy**, que el servidor renderiza en `data-hoy`; si cae en hoy y la nota no tiene express, la casilla salta a la próxima semana (+7 días). Sin JS manda el input de fecha y la validación del servidor (ADR-057) |
 
 ---
