@@ -33,6 +33,8 @@ dependencies {
 	// Impresión de tickets (spec §14.1): versiones fijadas por el Architect.
 	implementation("org.apache.pdfbox:pdfbox:3.0.7")
 	implementation("com.github.anastaciocintra:escpos-coffee:4.1.0")
+	// Código de barras Code128 del folio (verificado en Maven Central: 3.5.4).
+	implementation("com.google.zxing:core:3.5.4")
 
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
 	testImplementation("org.springframework.security:spring-security-test")
