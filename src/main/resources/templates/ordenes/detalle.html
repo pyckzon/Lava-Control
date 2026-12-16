@@ -13,6 +13,8 @@
     </div>
 
     <div th:replace="~{fragments/comun :: aviso(${aviso})}"></div>
+    <p class="aviso aviso-error" role="alert" th:if="${avisoError != null}"
+       th:text="${avisoError}">Esta nota tiene un saldo pendiente de $0.00. Regístrelo antes de entregar.</p>
 
     <section class="tarjeta">
         <h2>Datos</h2>
@@ -46,7 +48,13 @@
         <p>
             <strong>Saldo:</strong>
             <span th:text="${formato.pesos(orden.saldo().centavos())}">$0.00</span>
+            <span class="insignia insignia-lista" th:if="${orden.anticipo().centavos() > 0 and orden.saldo().centavos() == 0}">Pagada</span>
+            <span class="insignia insignia-en-proceso" th:if="${orden.anticipo().centavos() > 0 and orden.saldo().centavos() > 0}"
+                  th:text="|Pendiente (${formato.pesos(orden.saldo().centavos())})|">Pendiente ($0.00)</span>
             <strong th:if="${orden.saldo().centavos() == 0 and orden.anticipo().centavos() > 0}">PAGADO</strong>
+        </p>
+        <p class="aviso aviso-error" role="alert" th:if="${confirmarEntrega}">
+            Orden pagada. ¿Desea marcarla como entregada?
         </p>
     </section>
 
@@ -60,7 +68,6 @@
             <tr>
                 <th scope="col">Monto</th>
                 <th scope="col">Método</th>
-                <th scope="col">Referencia</th>
                 <th scope="col">Recibido</th>
                 <th scope="col">Cambio</th>
                 <th scope="col">Fecha</th>
@@ -70,7 +77,6 @@
             <tr th:each="pago : ${pagos}">
                 <td th:text="${formato.pesos(pago.monto().centavos())}">$0.00</td>
                 <td th:text="${pago.metodo().etiqueta()}">Efectivo</td>
-                <td th:text="${pago.referencia() != null ? pago.referencia() : '—'}">—</td>
                 <td th:text="${pago.recibido() != null ? formato.pesos(pago.recibido().centavos()) : '—'}">—</td>
                 <td th:text="${pago.cambio() != null ? formato.pesos(pago.cambio().centavos()) : '—'}">—</td>
                 <td th:text="${#temporals.format(pago.creadoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
@@ -82,25 +88,15 @@
               th:if="${orden.saldo().centavos() > 0 and !orden.estado().esTerminal()}"
               th:action="@{/ordenes/{folio}/pagos(folio=${orden.folio()})}">
             <div class="campo">
-                <label for="reg-pago-monto">Monto del pago ($)</label>
-                <input type="text" inputmode="decimal" id="reg-pago-monto" name="pagoMonto"
-                       placeholder="0.00" required>
-            </div>
-            <div class="campo">
                 <label for="reg-pago-metodo">Método</label>
                 <select id="reg-pago-metodo" name="pagoMetodo" required>
-                    <option value="">Seleccione…</option>
-                    <option value="EFECTIVO">Efectivo</option>
+                    <option value="EFECTIVO" selected>Efectivo</option>
                     <option value="TARJETA">Tarjeta</option>
                     <option value="TRANSFERENCIA">Transferencia</option>
                 </select>
             </div>
             <div class="campo">
-                <label for="reg-pago-referencia">Referencia — opcional</label>
-                <input type="text" id="reg-pago-referencia" name="pagoReferencia" maxlength="60">
-            </div>
-            <div class="campo">
-                <label for="reg-pago-recibido">Monto recibido (efectivo)</label>
+                <label for="reg-pago-recibido">Monto recibido o a aplicar ($)</label>
                 <input type="text" inputmode="decimal" id="reg-pago-recibido" name="pagoRecibido"
                        placeholder="0.00">
             </div>
@@ -233,6 +229,23 @@
                     th:attr="autofocus=${hayAccion ? 'autofocus' : null}">Volver a En proceso</button>
             <span class="ayuda">Reproceso: solo el administrador.</span>
         </form>
+
+        <!-- Entregar (ADR-061): con saldo bloquea avisando el monto; pagada
+             pide confirmación en el mismo detalle. -->
+        <form class="formulario-en-linea" method="post"
+              th:if="${orden.estado().name() == 'LISTA' and orden.saldo().centavos() > 0}"
+              th:action="@{/ordenes/{folio}/entregar(folio=${orden.folio()})}">
+            <button type="submit" class="secundario">Entregar</button>
+        </form>
+        <details class="confirmacion" th:if="${orden.estado().name() == 'LISTA' and orden.saldo().centavos() == 0}"
+                 th:open="${confirmarEntrega}">
+            <summary>Entregar</summary>
+            <p>Orden pagada. ¿Desea marcarla como entregada?</p>
+            <form th:action="@{/ordenes/{folio}/entregar(folio=${orden.folio()})}" method="post">
+                <input type="hidden" name="confirmar" value="true">
+                <button type="submit" class="secundario">Sí, entregar</button>
+            </form>
+        </details>
 
         <p class="aviso aviso-info" role="status"
            th:if="${!esAdmin and !orden.estado().esTerminal()}">

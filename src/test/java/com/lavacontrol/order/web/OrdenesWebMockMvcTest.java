@@ -2363,31 +2363,33 @@ class OrdenesWebMockMvcTest {
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
-		assertThat(nota).contains("id=\"pago-monto\"", "id=\"pago-metodo\"",
-				"id=\"boton-pago-total\"", "id=\"resumen-pago\"", "Monto pagado ahora");
+		assertThat(nota).contains("id=\"pago-recibido\"", "id=\"pago-metodo\"",
+				"id=\"boton-pago-total\"", "id=\"resumen-pago\"", "Monto recibido ($)");
+		assertThat(nota).doesNotContain("pago-monto", "pago-referencia",
+				"Monto pagado ahora", "Referencia (tarjeta");
 
 		Servicio lavado = servicio("LAVADO");
 		String conLavado = agregarFila(nota, String.valueOf(lavado.id()),
 				String.valueOf(variante(lavado, "Normal").id()), "6.2", "2");
 
-		// Cambio en vivo vía vista previa: pago 50, recibido 60 → cambio 10, saldo 74.
+		// En vivo vía vista previa: recibido 60 en efectivo → anticipo 60, saldo 64.
 		var peticion = post("/ordenes/vista-previa")
 			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
 			.param("clienteId", String.valueOf(clienteId))
-			.param("pagoMonto", "50").param("pagoMetodo", "EFECTIVO")
+			.param("pagoMetodo", "EFECTIVO")
 			.param("pagoRecibido", "60");
 		camposDe(conLavado).forEach((nombre, valor) -> peticion.param(nombre, valor));
 		String repinta = mockMvc.perform(peticion)
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
 		assertThat(repinta).contains("hx-swap-oob=\"innerHTML:#resumen-pago\"",
-				"Cambio:", "$10.00", "Saldo:", "$74.00");
+				"Anticipo:", "$60.00", "Cambio:", "$0.00", "Saldo:", "$64.00");
 
 		// Al guardar, el anticipo y el saldo quedan en la orden.
 		var guardar = post("/ordenes/nueva")
 			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
 			.param("clienteId", String.valueOf(clienteId))
-			.param("pagoMonto", "50").param("pagoMetodo", "EFECTIVO")
+			.param("pagoMetodo", "EFECTIVO")
 			.param("pagoRecibido", "60");
 		camposDe(conLavado).forEach((nombre, valor) -> guardar.param(nombre, valor));
 		MvcResult guardada = mockMvc.perform(guardar)
@@ -2395,8 +2397,8 @@ class OrdenesWebMockMvcTest {
 			.andReturn();
 		String folio = folioDe(guardada.getResponse().getRedirectedUrl());
 		Orden orden = ordenes.porFolio(folio, operador());
-		assertThat(orden.anticipo().centavos()).isEqualTo(5000);
-		assertThat(orden.saldo().centavos()).isEqualTo(7400);
+		assertThat(orden.anticipo().centavos()).isEqualTo(6000);
+		assertThat(orden.saldo().centavos()).isEqualTo(6400);
 
 		String js = mockMvc.perform(get("/js/lava.js")).andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -2417,43 +2419,43 @@ class OrdenesWebMockMvcTest {
 
 		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
 				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
-				.param("pagoMonto", "50").param("pagoMetodo", "EFECTIVO")
+				.param("pagoMetodo", "EFECTIVO")
 				.param("pagoRecibido", "60"))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=pagoRegistrado"));
 		Orden trasPago = ordenes.porFolio(folio, operador());
-		assertThat(trasPago.anticipo().centavos()).isEqualTo(5000);
-		assertThat(trasPago.saldo().centavos()).isEqualTo(7400);
+		assertThat(trasPago.anticipo().centavos()).isEqualTo(6000);
+		assertThat(trasPago.saldo().centavos()).isEqualTo(6400);
 
 		String detalleTrasPago = mockMvc.perform(
 				get("/ordenes/" + folio + "?aviso=pagoRegistrado")
 					.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
-		assertThat(detalleTrasPago).contains("Se registró el pago.", "$50.00", "Efectivo",
-				"$74.00");
+		assertThat(detalleTrasPago).contains("Se registró el pago.", "$60.00", "Efectivo",
+				"$64.00");
 
 		// Exceder el saldo se rechaza visible y sin tocar la orden.
 		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
 				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
-				.param("pagoMonto", "999").param("pagoMetodo", "EFECTIVO")
+				.param("pagoMetodo", "TARJETA")
 				.param("pagoRecibido", "999"))
 			.andExpect(status().isUnprocessableEntity())
 			.andExpect(content().string(containsString("no puede superar el saldo")));
-		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(7400);
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(6400);
 
 		// Roles/CSRF del endpoint nuevo.
 		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
 				.with(user("soporte.uno").roles("SOPORTE")).with(csrf())
-				.param("pagoMonto", "10").param("pagoMetodo", "EFECTIVO")
+				.param("pagoMetodo", "EFECTIVO")
 				.param("pagoRecibido", "10"))
 			.andExpect(status().isForbidden());
 		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
 				.with(user("operadora.uno").roles("OPERADOR"))
-				.param("pagoMonto", "10").param("pagoMetodo", "EFECTIVO")
+				.param("pagoMetodo", "EFECTIVO")
 				.param("pagoRecibido", "10"))
 			.andExpect(status().isForbidden());
-		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(7400);
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(6400);
 	}
 
 	@Test
@@ -2473,7 +2475,7 @@ class OrdenesWebMockMvcTest {
 		var peticion = post("/ordenes/vista-previa-ticket")
 			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
 			.param("clienteId", String.valueOf(clienteId))
-			.param("pagoMonto", "111.60").param("pagoMetodo", "EFECTIVO")
+			.param("pagoMetodo", "EFECTIVO")
 			.param("pagoRecibido", "120");
 		camposDe(conLavado).forEach((nombre, valor) -> peticion.param(nombre, valor));
 		String previa = mockMvc.perform(peticion)
@@ -2495,8 +2497,8 @@ class OrdenesWebMockMvcTest {
 				List.of(new LineaSolicitada(lavadoSvc.id(), variante(lavadoSvc, "Normal").id(),
 						1, 6200, 2, "Lavado de ropa 6.2 kg")),
 				null, null, null, null,
-				new com.lavacontrol.order.PagoSolicitado(new Dinero(11160),
-						com.lavacontrol.order.MetodoPago.EFECTIVO, null, new Dinero(11160)),
+				new com.lavacontrol.order.PagoSolicitado(
+						com.lavacontrol.order.MetodoPago.EFECTIVO, new Dinero(11160)),
 				operador());
 		assertThat(ordenes.porFolio(folio, operador()).ahorro().centavos()).isEqualTo(1240);
 
@@ -2564,11 +2566,146 @@ class OrdenesWebMockMvcTest {
 
 		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
 				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
-				.param("pagoMonto", "10").param("pagoMetodo", "EFECTIVO")
+				.param("pagoMetodo", "EFECTIVO")
 				.param("pagoRecibido", "10"))
 			.andExpect(status().isUnprocessableEntity())
 			.andExpect(content().string(containsString("cancelada")));
 		assertThat(ordenes.pagosDe(folio, operador())).isEmpty();
+	}
+
+	@Test
+	@Order(117)
+	void fase2TarjetaEnCapturaEsPagoTotalSinRecibidoNiCambio() throws Exception {
+		String nota = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		Servicio lavado = servicio("LAVADO");
+		String conLavado = agregarFila(nota, String.valueOf(lavado.id()),
+				String.valueOf(variante(lavado, "Normal").id()), "6.2", "2");
+
+		var peticion = post("/ordenes/vista-previa")
+			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+			.param("clienteId", String.valueOf(clienteId))
+			.param("pagoMetodo", "TARJETA");
+		camposDe(conLavado).forEach((nombre, valor) -> peticion.param(nombre, valor));
+		String repinta = mockMvc.perform(peticion)
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		// Tarjeta = pago total en servidor: saldo 0 y PAGADO, sin cambio.
+		assertThat(repinta).contains("Saldo:", "$0.00", "PAGADO")
+			.doesNotContain("Cambio:");
+
+		var guardar = post("/ordenes/nueva")
+			.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+			.param("clienteId", String.valueOf(clienteId))
+			.param("pagoMetodo", "TARJETA");
+		camposDe(conLavado).forEach((nombre, valor) -> guardar.param(nombre, valor));
+		MvcResult guardada = mockMvc.perform(guardar)
+			.andExpect(status().is3xxRedirection())
+			.andReturn();
+		String folio = folioDe(guardada.getResponse().getRedirectedUrl());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.anticipo().centavos()).isEqualTo(12400);
+		assertThat(orden.saldo().centavos()).isZero();
+		assertThat(ordenes.pagosDe(folio, operador())).singleElement().satisfies(p -> {
+			assertThat(p.metodo()).isEqualTo(com.lavacontrol.order.MetodoPago.TARJETA);
+			assertThat(p.recibido()).isNull();
+			assertThat(p.cambio()).isNull();
+		});
+	}
+
+	@Test
+	@Order(118)
+	void fase2EntregarBloqueaConSaldoYConfirmaSiEstaPagada() throws Exception {
+		String folio = crearOrdenBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null, operador());
+		// Anticipo parcial: la lista muestra Pendiente ($saldo).
+		ordenes.registrarPago(folio, new com.lavacontrol.order.PagoSolicitado(
+				com.lavacontrol.order.MetodoPago.EFECTIVO, new Dinero(5000)), operador());
+		String lista = mockMvc.perform(get("/ordenes").param("folio", folio)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(lista).contains("Pendiente ($74.00)");
+
+		// Con saldo: Entregar alerta bloqueando (rojo de error, L2) y no transita.
+		mockMvc.perform(post("/ordenes/" + folio + "/entregar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf()))
+			.andExpect(status().isUnprocessableEntity())
+			.andExpect(content().string(containsString(
+					"Esta nota tiene un saldo pendiente de $74.00. Regístrelo antes de entregar.")))
+			.andExpect(content().string(containsString("aviso aviso-error\" role=\"alert\"")))
+			.andExpect(content().string(not(containsString("aviso-exito"))))
+			.andExpect(content().string(containsString("Registrar pago")));
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.LISTA);
+
+		// Se paga el resto: Pagada en lista y detalle.
+		ordenes.registrarPago(folio, new com.lavacontrol.order.PagoSolicitado(
+				com.lavacontrol.order.MetodoPago.TARJETA, new Dinero(7400)), operador());
+		String listaPagada = mockMvc.perform(get("/ordenes").param("folio", folio)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(listaPagada).contains("Pagada");
+
+		// Sin confirmar todavía no transita; pide confirmación.
+		mockMvc.perform(post("/ordenes/" + folio + "/entregar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf()))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(
+					"Orden pagada. ¿Desea marcarla como entregada?")));
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.LISTA);
+
+		// Confirmada: transita a ENTREGADA con aviso.
+		mockMvc.perform(post("/ordenes/" + folio + "/entregar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("confirmar", "true"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/" + folio + "?aviso=entregada"));
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.ENTREGADA);
+		String detalle = mockMvc.perform(get("/ordenes/" + folio + "?aviso=entregada")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(detalle).contains("se entregó correctamente", "Pagada");
+	}
+
+	@Test
+	@Order(119)
+	void fase2LaNuevaOrdenPrecargaLaFechaPorDefecto() throws Exception {
+		// Martes 15/12/2026 10:00 (zona del negocio) → miércoles 16.
+		when(reloj.ahora()).thenReturn(java.time.Instant.parse("2026-12-15T16:00:00Z"));
+		String html = mockMvc.perform(get("/ordenes/nueva")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(html).contains("value=\"2026-12-16\"");
+	}
+
+	@Test
+	@Order(120)
+	void fase2RegistrarPagoSobreSaldoCeroPorPostDirectoResponde422() throws Exception {
+		// L1: orden ya pagada (saldo 0) — el POST directo (sin form visible)
+		// se rechaza limpio, sin crear pago.
+		String folio = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(servicio("LAVADO").id(),
+						variante(servicio("LAVADO"), "Normal").id(), 1, 6200, 2,
+						"Lavado de ropa 6.2 kg")),
+				null, null, null, null,
+				new com.lavacontrol.order.PagoSolicitado(
+						com.lavacontrol.order.MetodoPago.TARJETA, null),
+				operador());
+		mockMvc.perform(post("/ordenes/" + folio + "/pagos")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("pagoMetodo", "EFECTIVO").param("pagoRecibido", "10"))
+			.andExpect(status().isUnprocessableEntity())
+			.andExpect(content().string(containsString("La orden ya está pagada.")));
+		assertThat(ordenes.pagosDe(folio, operador())).hasSize(1);
 	}
 
 	// ------------------------------------------------------------- apoyo

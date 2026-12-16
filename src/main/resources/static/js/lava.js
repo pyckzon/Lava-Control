@@ -576,9 +576,11 @@
 })();
 
 /*
- * «Pago total» (Fase 2): rellena el monto pagado con el total que muestra
- * la nota y dispara el cambio (el servidor recalcula promo/saldo/cambio).
- * Solo presentación: sin JS el campo se teclea a mano.
+ * «Pago total» (Fase 2, rediseño ADR-061): en efectivo rellena el monto
+ * recibido con el total que muestra la nota y dispara el cambio (el
+ * servidor recalcula promo/aplicado/cambio/saldo); con tarjeta o
+ * transferencia el aplicado ya es el total en el servidor, solo se
+ * repinta. Sin JS el campo se teclea a mano.
  */
 (function () {
 	'use strict';
@@ -590,8 +592,13 @@
 			return;
 		}
 		var total = document.querySelector('.total-caja span');
-		var campo = document.getElementById('pago-monto');
+		var campo = document.getElementById('pago-recibido');
+		var metodo = document.getElementById('pago-metodo');
 		if (total && campo) {
+			if (metodo && metodo.value && metodo.value !== 'EFECTIVO') {
+				metodo.dispatchEvent(new Event('change', { bubbles: true }));
+				return;
+			}
 			campo.value = total.textContent.replace('$', '').replace(/,/g, '').trim();
 			campo.dispatchEvent(new Event('change', { bubbles: true }));
 			campo.focus();

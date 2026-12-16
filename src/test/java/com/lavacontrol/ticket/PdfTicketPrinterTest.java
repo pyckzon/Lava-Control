@@ -106,11 +106,19 @@ class PdfTicketPrinterTest {
 				.findFirst().orElse(null);
 			assertThat(claveFolio).as("%s: folio extraíble con etiqueta", copia)
 				.isNotNull();
-			// Destacado legible en 80 mm: ≥14pt y mayor que el cuerpo.
+			// Destacado legible en 80 mm: ≥14pt, mayor que el cuerpo y el
+			// texto completo («Folio: …») cabe en el área imprimible.
+			assertThat(claveFolio).as("%s: folio con etiqueta", copia)
+				.startsWith("Folio:");
 			assertThat(tamanos.get(claveFolio))
 				.as("%s: folio grande y legible", copia)
 				.isGreaterThanOrEqualTo(14f)
 				.isGreaterThan(celda + 0.05f);
+			PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+			float anchoFolio = fuente.getStringWidth(claveFolio) / 1000f
+					* tamanos.get(claveFolio);
+			assertThat(anchoFolio).as("%s: el folio cabe sin recorte", copia)
+				.isLessThanOrEqualTo(72f * 72f / 25.4f + 0.01f);
 		}
 	}
 

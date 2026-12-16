@@ -205,6 +205,43 @@ public class OrdenService {
 	}
 
 	/**
+	 * Fecha de entrega por defecto de una orden nueva (ADR-061), con la
+	 * zona del negocio y el reloj inyectado:
+	 * <ol>
+	 *   <li>base: mañana; si mañana es domingo → lunes.</li>
+	 *   <li>hoy miércoles con hora ≥ 15:00 → viernes (hoy+2).</li>
+	 *   <li>si ya hay más de 7 órdenes vivas de lavado creadas hoy
+	 *       (RECIBIDA/EN_PROCESO con línea `LAVADO`/`EXPRESS`) → hoy+2,
+	 *       saltando el domingo al lunes. Ambas reglas de +2 no se suman.</li>
+	 * </ol>
+	 * Es solo el valor inicial del campo en la captura: editable a mano.
+	 */
+	public LocalDate fechaEntregaPorDefecto() {
+		LocalDate hoy = hoy();
+		java.time.LocalTime hora = reloj.ahora().atZone(configuracion.zona()).toLocalTime();
+		LocalDate base;
+		if (hoy.getDayOfWeek() == java.time.DayOfWeek.WEDNESDAY
+				&& !hora.isBefore(java.time.LocalTime.of(15, 0))) {
+			base = saltarDomingo(hoy.plusDays(2));
+		}
+		else {
+			base = saltarDomingo(hoy.plusDays(1));
+		}
+		long desde = hoy.atStartOfDay(configuracion.zona()).toInstant().toEpochMilli();
+		long hasta = hoy.plusDays(1).atStartOfDay(configuracion.zona()).toInstant()
+			.toEpochMilli();
+		if (ordenes.contarVivasDeLavado(desde, hasta) > 7) {
+			base = saltarDomingo(hoy.plusDays(2));
+		}
+		return base;
+	}
+
+	/** El domingo de entrega se recorre al lunes siguiente. */
+	private static LocalDate saltarDomingo(LocalDate fecha) {
+		return fecha.getDayOfWeek() == java.time.DayOfWeek.SUNDAY ? fecha.plusDays(1) : fecha;
+	}
+
+	/**
 	 * Vista previa de la captura (spec §7): resuelve el snapshot del catálogo
 	 * y las reglas de las líneas con <strong>exactamente</strong> la misma
 	 * resolución que hará {@link #crear}, y calcula con
@@ -258,8 +295,8 @@ public class OrdenService {
 		List<LineaResuelta> resueltas = resolver(lineas);
 		long domicilio = domicilioDe(domicilioMetros, modo).centavos();
 		OrdenCalculada sinPromo = calcular(resueltas, domicilio);
-		long montoPagado = anticipoPrevioCentavos
-				+ (pago == null ? 0 : pago.monto().centavos());
+		long montoPagado = montoParaPromo(pago, anticipoPrevioCentavos,
+				sinPromo.total().centavos());
 		return conPromocion(resueltas, sinPromo, domicilio, pago, montoPagado,
 				promocionPersistidaId, ahorroPersistidoCentavos).calculada();
 	}
@@ -374,42 +411,107 @@ public class OrdenService {
 		return new PromoCalculo(conPromo, promocionId, ahorros);
 	}
 
+	/** Pago ya aplicado por el servidor: monto, método, recibido y cambio. */
+	private record PagoAplicado(MetodoPago metodo, Dinero aplicado, Dinero recibido,
+			Dinero cambio) {
+	}
+
 	/**
-	 * Normaliza y valida un pago pedido (Fase 2): sin monto → {@code null}
-	 * (sin pago). Con monto exige método; en efectivo exige recibido ≥
-	 * monto y calcula el cambio. La referencia solo viaja en
-	 * tarjeta/transferencia.
+	 * Aplica la intención de pago de captura/edición contra el total
+	 * (rediseño ADR-061): en efectivo el aplicado es
+	 * {@code min(recibido, total − anticipoPrevio)} —parcial como anticipo
+	 * si no alcanza, total con cambio si sobra—; en tarjeta/transferencia
+	 * el aplicado es el resto del total (pago total, sin cambio). Sin
+	 * intención (o efectivo sin recibido) devuelve {@code null}.
 	 */
-	private static PagoSolicitado pagoNormalizado(PagoSolicitado pago) {
-		if (pago != null && pago.monto().centavos() < 0) {
-			throw new ReglaNegocioException("El monto del pago no puede ser negativo.");
-		}
-		if (pago == null || !pago.tieneMonto()) {
+	private static PagoAplicado aplicarPagoCaptura(PagoSolicitado pago, Dinero total,
+			Dinero anticipoPrevio) {
+		if (pago == null) {
 			return null;
+		}
+		if (pago.recibido() != null && pago.recibido().centavos() < 0) {
+			throw new ReglaNegocioException("El monto recibido no puede ser negativo.");
 		}
 		if (pago.metodo() == null) {
 			throw new ReglaNegocioException("Elija el método de pago.");
 		}
-		String referencia = pago.metodo() == MetodoPago.EFECTIVO ? null
-				: textoONulo(pago.referencia());
+		long restante = Math.max(0, total.centavos() - anticipoPrevio.centavos());
 		if (pago.metodo() == MetodoPago.EFECTIVO) {
-			if (pago.recibido() == null) {
-				throw new ReglaNegocioException("Escriba el monto recibido en efectivo.");
+			if (pago.recibido() == null || pago.recibido().centavos() <= 0) {
+				return null;
 			}
-			if (pago.recibido().compararCon(pago.monto()) < 0) {
-				throw new ReglaNegocioException(
-						"El monto recibido es menor que el monto pagado.");
+			long aplicado = Math.min(pago.recibido().centavos(), restante);
+			if (aplicado <= 0) {
+				return null;
 			}
+			return new PagoAplicado(pago.metodo(), new Dinero(aplicado), pago.recibido(),
+					pago.recibido().menos(new Dinero(aplicado)));
 		}
-		return new PagoSolicitado(pago.monto(), pago.metodo(), referencia, pago.recibido());
+		if (restante <= 0) {
+			return null;
+		}
+		return new PagoAplicado(pago.metodo(), new Dinero(restante), null, null);
 	}
 
-	/** El pago listo para persistir junto a su orden. */
-	private Pago aPago(long ordenId, PagoSolicitado pago, Usuario actor, Instant ahora) {
-		Dinero recibido = pago.metodo() == MetodoPago.EFECTIVO ? pago.recibido() : null;
-		Dinero cambio = recibido == null ? null : recibido.menos(pago.monto());
-		return new Pago(0, ordenId, pago.monto(), pago.metodo(), pago.referencia(), recibido,
-				cambio, actor.id(), ahora);
+	/**
+	 * Aplica un pago posterior sobre el saldo (rediseño ADR-061): en
+	 * efectivo el aplicado es {@code min(recibido, saldo)} con su cambio;
+	 * en tarjeta/transferencia el recibido lleva el monto a aplicar
+	 * (obligatorio y ≤ saldo), sin cambio.
+	 */
+	private static PagoAplicado aplicarPagoPosterior(PagoSolicitado pago, Dinero saldo) {
+		// L1: sin saldo no hay nada que aplicar; sin esta guarda el efectivo
+		// aplicaría 0 y la inserción violaría el CHECK monto > 0 (500).
+		if (saldo.centavos() <= 0) {
+			throw new ReglaNegocioException("La orden ya está pagada.");
+		}
+		if (pago != null && pago.recibido() != null && pago.recibido().centavos() < 0) {
+			throw new ReglaNegocioException("El monto recibido no puede ser negativo.");
+		}
+		if (pago == null || pago.metodo() == null) {
+			throw new ReglaNegocioException("Elija el método de pago.");
+		}
+		if (pago.recibido() == null || pago.recibido().centavos() <= 0) {
+			throw new ReglaNegocioException(pago.metodo() == MetodoPago.EFECTIVO
+					? "Escriba el monto recibido en efectivo."
+					: "Escriba el monto a aplicar.");
+		}
+		if (pago.metodo() == MetodoPago.EFECTIVO) {
+			long aplicado = Math.min(pago.recibido().centavos(), saldo.centavos());
+			return new PagoAplicado(pago.metodo(), new Dinero(aplicado), pago.recibido(),
+					pago.recibido().menos(new Dinero(aplicado)));
+		}
+		if (pago.recibido().compararCon(saldo) > 0) {
+			throw new ReglaNegocioException("El pago de "
+					+ pesosTexto(pago.recibido().centavos())
+					+ " no puede superar el saldo de la orden ("
+					+ pesosTexto(saldo.centavos()) + ").");
+		}
+		return new PagoAplicado(pago.metodo(), pago.recibido(), null, null);
+	}
+
+	/** El pago listo para persistir junto a su orden (sin referencia). */
+	private Pago aPago(long ordenId, PagoAplicado pago, Usuario actor, Instant ahora) {
+		return new Pago(0, ordenId, pago.aplicado(), pago.metodo(), null, pago.recibido(),
+				pago.cambio(), actor.id(), ahora);
+	}
+
+	/**
+	 * Monto que cuenta para cubrir el total con promo: efectivo suma el
+	 * anticipo previo y lo recibido; transferencia (pago total) cubre
+	 * siempre; tarjeta nunca admite promo.
+	 */
+	private static long montoParaPromo(PagoSolicitado pago, long anticipoPrevioCentavos,
+			long totalSinPromoCentavos) {
+		if (pago == null || pago.metodo() == null) {
+			return anticipoPrevioCentavos;
+		}
+		return switch (pago.metodo()) {
+			case EFECTIVO -> anticipoPrevioCentavos
+					+ (pago.recibido() == null ? 0 : pago.recibido().centavos());
+			case TRANSFERENCIA -> Math.max(anticipoPrevioCentavos, totalSinPromoCentavos);
+			case TARJETA -> anticipoPrevioCentavos;
+		};
 	}
 
 	/** Monto en pesos para mensajes de regla, sin depender de la web. */
@@ -521,17 +623,13 @@ public class OrdenService {
 		List<LineaResuelta> resueltas = resolver(lineas);
 		// El servidor calcula: aquí es donde viven las reglas de §7.1.
 		OrdenCalculada calculadaSinPromo = calcular(resueltas, domicilio.centavos());
-		PagoSolicitado pagoNorm = pagoNormalizado(pago);
 		PromoCalculo promo = conPromocion(resueltas, calculadaSinPromo, domicilio.centavos(),
-				pagoNorm, pagoNorm == null ? 0 : pagoNorm.monto().centavos(), null, 0L);
+				pago, montoParaPromo(pago, 0L, calculadaSinPromo.total().centavos()), null, 0L);
 		OrdenCalculada calculada = promo.calculada();
-		// Fase 2: el pago no puede superar el total (ya con promo si aplica);
-		// se decide ANTES de consumir el folio.
-		if (pagoNorm != null && pagoNorm.monto().compararCon(calculada.total()) > 0) {
-			throw new ReglaNegocioException("El pago de " + pesosTexto(pagoNorm.monto().centavos())
-					+ " no puede superar el total de la orden ("
-					+ pesosTexto(calculada.total().centavos()) + ").");
-		}
+		// Fase 2 (rediseño): el aplicado lo fija el servidor contra el total
+		// ya con promo (efectivo: min(recibido, total); tarjeta/transf.: el
+		// total), así nunca excede el total ni requiere rechazo por exceso.
+		PagoAplicado pagoAplicado = aplicarPagoCaptura(pago, calculada.total(), Dinero.CERO);
 		// ADR-057: la entrega hoy exige express; se decide ANTES de consumir
 		// el folio, así un rechazo no gasta número de orden.
 		validarEntregaHoy(fechaEntregaEstimada, resueltas);
@@ -541,7 +639,7 @@ public class OrdenService {
 		int numero = ordenes.siguienteNumeroDeFolio(anio);
 		String folio = PREFIJO_FOLIO + "-" + anio + "-" + String.format("%06d", numero);
 
-		Dinero anticipo = pagoNorm == null ? Dinero.CERO : pagoNorm.monto();
+		Dinero anticipo = pagoAplicado == null ? Dinero.CERO : pagoAplicado.aplicado();
 		Orden orden = new Orden(0, folio, clienteId, EstadoOrden.RECIBIDA, ahora, ahora,
 				fechaEntregaEstimada, calculada.subtotal(), promo.promocionId(),
 				calculada.ahorro(),
@@ -555,8 +653,8 @@ public class OrdenService {
 				promo.ahorrosPorLinea())) {
 			ordenes.insertarItem(item);
 		}
-		if (pagoNorm != null) {
-			pagos.insertar(aPago(ordenId, pagoNorm, actor, ahora));
+		if (pagoAplicado != null) {
+			pagos.insertar(aPago(ordenId, pagoAplicado, actor, ahora));
 		}
 
 		auditoria.registrar(ENTIDAD, folio, "ORDEN_CREADA", actor.id(), null, mapaOrden(orden));
@@ -709,12 +807,15 @@ public class OrdenService {
 
 		List<LineaResuelta> resueltas = resolver(lineas);
 		OrdenCalculada calculadaSinPromo = calcular(resueltas, domicilio.centavos());
-		PagoSolicitado pagoNorm = pagoNormalizado(pago);
-		long anticipoTotal = orden.anticipo().centavos()
-				+ (pagoNorm == null ? 0 : pagoNorm.monto().centavos());
 		PromoCalculo promo = conPromocion(resueltas, calculadaSinPromo, domicilio.centavos(),
-				pagoNorm, anticipoTotal, orden.promocionId(), orden.ahorro().centavos());
+				pago, montoParaPromo(pago, orden.anticipo().centavos(),
+						calculadaSinPromo.total().centavos()),
+				orden.promocionId(), orden.ahorro().centavos());
 		OrdenCalculada calculada = promo.calculada();
+		PagoAplicado pagoAplicado = aplicarPagoCaptura(pago, calculada.total(),
+				orden.anticipo());
+		long anticipoTotal = orden.anticipo().centavos()
+				+ (pagoAplicado == null ? 0 : pagoAplicado.aplicado().centavos());
 		// Fase 2: los pagos existentes se conservan; si el nuevo total baja
 		// de lo ya pagado no se guarda nada.
 		if (anticipoTotal > calculada.total().centavos()) {
@@ -746,8 +847,8 @@ public class OrdenService {
 		for (OrdenItem item : nuevos) {
 			ordenes.insertarItem(item);
 		}
-		if (pagoNorm != null) {
-			pagos.insertar(aPago(orden.id(), pagoNorm, actor, reloj.ahora()));
+		if (pagoAplicado != null) {
+			pagos.insertar(aPago(orden.id(), pagoAplicado, actor, reloj.ahora()));
 		}
 
 		// El cargo de domicilio se actualiza antes del total: si el chequeo
@@ -889,21 +990,12 @@ public class OrdenService {
 					+ orden.folio() + " ya está en estado "
 					+ orden.estado().etiqueta() + ".");
 		}
-		PagoSolicitado pagoNorm = pagoNormalizado(pago);
-		if (pagoNorm == null) {
-			throw new ReglaNegocioException("Escriba el monto del pago.");
-		}
-		if (pagoNorm.monto().compararCon(orden.saldo()) > 0) {
-			throw new ReglaNegocioException("El pago de "
-					+ pesosTexto(pagoNorm.monto().centavos())
-					+ " no puede superar el saldo de la orden ("
-					+ pesosTexto(orden.saldo().centavos()) + ").");
-		}
+		PagoAplicado aplicado = aplicarPagoPosterior(pago, orden.saldo());
 		transaccion.execute(s -> {
 			Instant ahora = reloj.ahora();
-			pagos.insertar(aPago(orden.id(), pagoNorm, actor, ahora));
-			Dinero anticipo = orden.anticipo().mas(pagoNorm.monto());
-			Dinero saldo = orden.saldo().menos(pagoNorm.monto());
+			pagos.insertar(aPago(orden.id(), aplicado, actor, ahora));
+			Dinero anticipo = orden.anticipo().mas(aplicado.aplicado());
+			Dinero saldo = orden.saldo().menos(aplicado.aplicado());
 			int filas = ordenes.actualizarTotalesConPago(orden.id(), orden.subtotal(),
 					orden.iva(), orden.total(), anticipo, saldo, orden.promocionId(),
 					orden.ahorro(), ahora.toEpochMilli(), orden.version());
@@ -917,8 +1009,8 @@ public class OrdenService {
 			Map<String, Object> despues = new LinkedHashMap<>(antes);
 			despues.put("anticipo_centavos", anticipo.centavos());
 			despues.put("saldo_centavos", saldo.centavos());
-			despues.put("pago_centavos", pagoNorm.monto().centavos());
-			despues.put("metodo", pagoNorm.metodo().name());
+			despues.put("pago_centavos", aplicado.aplicado().centavos());
+			despues.put("metodo", aplicado.metodo().name());
 			auditoria.registrar(ENTIDAD, orden.folio(), "PAGO_REGISTRADO", actor.id(),
 					antes, despues);
 			return null;

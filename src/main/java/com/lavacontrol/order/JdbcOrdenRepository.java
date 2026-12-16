@@ -259,6 +259,24 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	}
 
 	@Override
+	public long contarVivasDeLavado(long desdeMillis, long hastaMillis) {
+		Long total = jdbc.sql("""
+				SELECT COUNT(DISTINCT o.id) FROM orden o
+				WHERE o.estado IN ('RECIBIDA', 'EN_PROCESO')
+				  AND o.creado_at >= :desde AND o.creado_at < :hasta
+				  AND EXISTS(SELECT 1 FROM orden_item i
+				        JOIN servicio s ON s.id = i.servicio_id
+				        WHERE i.orden_id = o.id
+				          AND s.codigo IN ('LAVADO', 'EXPRESS'))
+				""")
+			.param("desde", desdeMillis)
+			.param("hasta", hastaMillis)
+			.query(Long.class)
+			.single();
+		return total == null ? 0 : total;
+	}
+
+	@Override
 	public Conteos conteosPanel(long desdeMillis, long hastaMillis) {
 		// Una sola consulta agregada para el Panel (Tanda B): totales de hoy
 		// por estado, órdenes con secado por pesar y líneas en cola.

@@ -79,6 +79,14 @@ public interface OrdenRepository {
 	}
 
 	/**
+	 * Órdenes vivas de lavado creadas en el rango dado (fecha por defecto,
+	 * ADR-061): estado RECIBIDA/EN_PROCESO, creadas hoy en la zona del
+	 * negocio y con al menos una línea de servicio {@code LAVADO} o
+	 * {@code EXPRESS}. Planchado, tintorería y costura no cuentan.
+	 */
+	long contarVivasDeLavado(long desdeMillis, long hastaMillis);
+
+	/**
 	 * Conteos agregados del Panel del día en una sola consulta: totales de
 	 * hoy por estado contra el rango [desde, hasta) de la fecha del
 	 * negocio, órdenes con secado «por pesar» (todos los días, trabajo

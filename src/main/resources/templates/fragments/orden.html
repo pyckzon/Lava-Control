@@ -250,34 +250,26 @@
 </div>
 
 <!--
-  Sección «Pago» (Fase 2, ADR-060): monto pagado ahora, método, referencia
-  y, en efectivo, monto recibido. Al cambiar cualquier campo se repinta la
-  nota (el total ya refleja la promoción si aplica) y el resumen de pago
-  viaja OOB. Vacío/0 = sin pago. El navegador nunca manda el total final.
+  Sección «Pago» (Fase 2, ADR-060/061): método (default Efectivo) y, según
+  el método, el monto recibido en efectivo o el pago total. Sin campo de
+  monto pagado ni de referencia: el aplicado y el cambio los calcula el
+  servidor. Al cambiar cualquier campo se repinta la nota (el total ya
+  refleja la promoción si aplica) y el resumen viaja OOB.
 -->
 <section th:fragment="pago" class="tarjeta">
     <h2>Pago</h2>
-    <p class="ayuda">Monto pagado ahora, si aplica. Déjelo vacío o en 0 si
-        la orden se paga después.</p>
+    <p class="ayuda">En efectivo, escriba el monto recibido: se aplica como
+        anticipo o pago total según alcance. Con tarjeta o transferencia se
+        cobra el total. Déjelo vacío si la orden se paga después.</p>
     <div id="seccion-pago" th:attr="hx-post=${vistaPrevia}"
          hx-include="#form-orden" hx-target="#nota" hx-swap="outerHTML"
          hx-trigger="change delay:350ms" hx-indicator="#indicador-calculando">
-        <div class="campo">
-            <label for="pago-monto">Monto pagado ahora ($)</label>
-            <input type="text" inputmode="decimal" id="pago-monto" name="pagoMonto"
-                   th:value="${form.pagoMonto}" placeholder="0.00"
-                   th:classappend="${errores.containsKey('pagoMonto')} ? 'con-error'"
-                   th:aria-invalid="${errores.containsKey('pagoMonto')} ? 'true' : null">
-            <p class="error-campo" th:if="${errores.containsKey('pagoMonto')}"
-               th:text="${errores['pagoMonto']}">Error</p>
-        </div>
         <div class="campo">
             <label for="pago-metodo">Método de pago</label>
             <select id="pago-metodo" name="pagoMetodo"
                     th:classappend="${errores.containsKey('pagoMetodo')} ? 'con-error'"
                     th:aria-invalid="${errores.containsKey('pagoMetodo')} ? 'true' : null">
-                <option value="">Seleccione…</option>
-                <option value="EFECTIVO" th:selected="${form.pagoMetodo == 'EFECTIVO'}">Efectivo</option>
+                <option value="EFECTIVO" th:selected="${form.pagoMetodo == 'EFECTIVO' or form.pagoMetodo == ''}">Efectivo</option>
                 <option value="TARJETA" th:selected="${form.pagoMetodo == 'TARJETA'}">Tarjeta</option>
                 <option value="TRANSFERENCIA" th:selected="${form.pagoMetodo == 'TRANSFERENCIA'}">Transferencia</option>
             </select>
@@ -285,12 +277,7 @@
                th:text="${errores['pagoMetodo']}">Error</p>
         </div>
         <div class="campo">
-            <label for="pago-referencia">Referencia (tarjeta/transferencia) — opcional</label>
-            <input type="text" id="pago-referencia" name="pagoReferencia" maxlength="60"
-                   th:value="${form.pagoReferencia}">
-        </div>
-        <div class="campo">
-            <label for="pago-recibido">Monto recibido (efectivo)</label>
+            <label for="pago-recibido">Monto recibido ($)</label>
             <input type="text" inputmode="decimal" id="pago-recibido" name="pagoRecibido"
                    th:value="${form.pagoRecibido}" placeholder="0.00"
                    th:classappend="${errores.containsKey('pagoRecibido')} ? 'con-error'"
@@ -309,6 +296,9 @@
      hx-swap-oob="innerHTML:#resumen-pago">
     <p th:if="${ahorroPromo != null and !ahorroPromo.esCero()}">
         Promoción miércoles: <span th:text="'-' + ${formato.pesos(ahorroPromo.centavos())}">-$0.00</span>
+    </p>
+    <p th:if="${anticipoVista != null and anticipoVista.centavos() > 0}">
+        Anticipo: <span th:text="${formato.pesos(anticipoVista.centavos())}">$0.00</span>
     </p>
     <p th:if="${cambioVista != null}">
         Cambio: <span th:text="${formato.pesos(cambioVista.centavos())}">$0.00</span>

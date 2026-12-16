@@ -72,10 +72,16 @@ public class PdfTicketPrinter implements TicketPrinter {
 			PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
 			float contenido = 0;
 			for (TicketRenderer.Linea linea : lineas) {
-				contenido += linea.destacada()
-						? Math.max(ALTO_LINEA,
-								tamanoDestacado(fuente, linea.texto(), imprimibles))
-						: ALTO_LINEA;
+				if (linea.destacada()) {
+					// El glifo destacado asciende ~su tamaño sobre la línea
+					// base: sin el hueco previo se encabalga con la línea
+					// anterior (se veía tachado por el separador).
+					float tam = tamanoDestacado(fuente, linea.texto(), imprimibles);
+					contenido += Math.max(ALTO_LINEA, tam) + (tam - ALTO_LINEA);
+				}
+				else {
+					contenido += ALTO_LINEA;
+				}
 			}
 			float alto = Math.max(margenVertical * 2 + contenido, 40f * PT_POR_MM);
 
@@ -138,6 +144,9 @@ public class PdfTicketPrinter implements TicketPrinter {
 			float paso = ALTO_LINEA;
 			if (linea.destacada()) {
 				float tamanoDestacado = tamanoDestacado(fuente, linea.texto(), imprimibles);
+				// Hueco previo para que el glifo grande no se encabalge con
+				// la línea anterior; el paso tras el folio es su tamaño.
+				y -= Math.max(0, tamanoDestacado - ALTO_LINEA);
 				centrado(cs, fuente, linea.texto(), imprimibles, margenIzquierdo, y,
 						tamanoDestacado);
 				paso = Math.max(ALTO_LINEA, tamanoDestacado);
