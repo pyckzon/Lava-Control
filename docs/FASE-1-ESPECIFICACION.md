@@ -617,12 +617,15 @@ PRECIO_VARIABLE:
 - `orden_item.iva_centavos` se calcula por línea solo para el detalle del
   ticket; el IVA que se reporta es el de la orden y **no** se obtiene sumando
   las líneas (evita diferencias de redondeo).
-- `saldo = total − anticipo` (Fase 2: el anticipo es la suma de la tabla
-  inmutable `pago` de V10; en efectivo, `cambio = recibido − monto` lo
-  calcula el servidor y `recibido < monto` se rechaza; pago mayor que el
-  total —ya con promo— también, sin consumir folio. En edición los pagos
-  previos se conservan y un total nuevo menor que lo pagado se rechaza;
-  el detalle registra pagos posteriores sobre el saldo).
+- `saldo = total − anticipo` (Fase 2/ADR-061: el anticipo es la suma de la
+  tabla inmutable `pago` de V10. En captura/edición la intención es método +
+  recibido —sin campo de monto pagado y sin referencia—: en efectivo el
+  aplicado es `min(recibido, resto)` y el cambio `recibido − aplicado`;
+  en tarjeta/transferencia el aplicado es el resto del total. No hay pago
+  mayor que el total: el excedente en efectivo vuelve como cambio. En
+  edición los pagos previos se conservan y un total nuevo menor que lo
+  pagado se rechaza; el detalle registra pagos posteriores sobre el saldo
+  (en efectivo con recibido, en tarjeta/transferencia con monto a aplicar).
 - Se rechaza cualquier línea con `subtotal <= 0`.
 
 ### 7.1.1 Validaciones obligatorias por línea
@@ -707,7 +710,7 @@ RECIBIDA ──> EN_PROCESO ──> LISTA ──> ENTREGADA
 |---|---|---|
 | RECIBIDA → EN_PROCESO | Operador, Admin | Sin líneas pendientes de autorización (el secado por pesar en seco **no** lo bloquea) |
 | EN_PROCESO → LISTA | Operador, Admin | Todos los ítems terminados y **sin secado por pesar en seco** |
-| LISTA → ENTREGADA | Operador, Admin | `saldo = 0` (no alcanzable hasta Fase 2) |
+| LISTA → ENTREGADA | Operador, Admin | `saldo = 0`; con saldo > 0 la UI bloquea avisando el monto pendiente y sin transitar (ADR-061) |
 | LISTA → EN_PROCESO | Admin | Reproceso; se conserva historial |
 | RECIBIDA / EN_PROCESO / LISTA → CANCELADA | Admin | Motivo obligatorio; auditoría |
 | ENTREGADA → * | Nadie | No se reabre; un reproceso genera orden nueva |
@@ -719,8 +722,9 @@ Reglas:
 - El operador puede **solicitar** cancelación, pero solo el administrador la
   ejecuta (en Fase 1 la solicitud es una nota y el aviso en pantalla; el flujo
   formal de aprobación llega con pagos).
-- `ENTREGADA` se implementa con la guarda `saldo = 0`; queda inactiva hasta
-  que existan pagos.
+- `ENTREGADA` se implementa con la guarda `saldo = 0`; el botón «Entregar»
+  del detalle alerta con el monto pendiente si hay saldo y pide confirmación
+  («Orden pagada. ¿Desea marcarla como entregada?») si no lo hay (ADR-061).
 
 ---
 
@@ -1002,8 +1006,8 @@ Resuelven las ambigüedades de `docs/UX-FASE-1.md` §12:
 
 | Tema | Decisión |
 |---|---|
-| Anticipo, saldo, promoción y domicilio | **No se muestran** en Fase 1. Solo se ve `Total` e `IVA incluido 16% (informativo)`. Los campos existen en la base con 0, pero exponerlos confunde y sugiere funciones que aún no existen |
-| Botón `ENTREGADA` | **Se omite**, no se muestra deshabilitado: es inalcanzable hasta que existan pagos (Fase 2) y un botón muerto genera dudas |
+| Anticipo, saldo y promoción | **Fase 2 (ADR-060/061)**: la captura trae sección «Pago» por método y monto recibido (sin campo de monto pagado ni de referencia); el detalle muestra Anticipo/Saldo e insignia derivada Pagada/Pendiente ($saldo) solo cuando hay pago registrado. En Fase 1 no se mostraban |
+| Botón `ENTREGADA` | **«Entregar» en LISTA (ADR-061)**: con saldo bloquea avisando el monto pendiente y ofreciendo «Registrar pago» en la misma pantalla; pagada pide confirmación y transita auditada |
 | Orden con costura sin autorizar | Se guarda en `RECIBIDA`, se puede editar, pero **no** avanza a `EN_PROCESO` ni genera tickets. La UI avisa: "Costura pendiente de autorización; los tickets se imprimen al autorizar" |
 | Desactivar o cambiar rol del último administrador | La acción se bloquea en la UI y el servidor responde **409**; se muestra el motivo |
 | Captura de orden | **Una sola página** con cliente, líneas, peso, cargas y total visibles; no asistente multipaso |
@@ -1013,6 +1017,7 @@ Resuelven las ambigüedades de `docs/UX-FASE-1.md` §12:
 | Secado sin báscula | El panel de Secado trae la casilla «Aún no lo peso»: la línea entra como `Secado (por pesar en seco)` con «Por pesar» en Cant. e Importe y **no suma al total**; no bloquea `EN_PROCESO` ni las tickets, pero **sí bloquea `LISTA`** hasta capturar los kilos (ADR-056) |
 | Modo de entrega | El panel de domicilio trae «¿Qué se hará?» con *Recoger y entregar* (factor 4) y *Solo entrega* (factor 2); el costo se recalcula al cambiar de modo y el snapshot guarda modo y factor (ADR-056) |
 | Orden modificada tras imprimir | El detalle avisa «La orden cambió después de imprimir. Reimprima los tickets.» mientras la última impresión sea anterior al último cambio de la orden (ADR-056) |
+| Fecha de entrega por defecto | Al abrir **Nueva orden** (no en edición) el campo se precarga desde el servidor: mañana (domingo → lunes); miércoles ≥15:00 → viernes; con más de 7 órdenes vivas de lavado creadas hoy (`RECIBIDA`/`EN_PROCESO` con línea `LAVADO`/`EXPRESS`) → hoy+2 saltando domingo —ambas reglas de +2 no se suman— (ADR-061). Las casillas L–S siguen permitiendo otro día |
 | Entrega hoy | **Solo con lavado express**: si la fecha de entrega es hoy (zona del negocio) y ninguna línea final es `EXPRESS`, crear o editar responde **422** con «La entrega hoy solo aplica si la orden incluye lavado express. Elija otro día de entrega.» —sin consumir folio ni persistir cambios—. Las casillas del día calculan la ocurrencia desde **hoy**, que el servidor renderiza en `data-hoy`; si cae en hoy y la nota no tiene express, la casilla salta a la próxima semana (+7 días). Sin JS manda el input de fecha y la validación del servidor (ADR-057) |
 
 ---
