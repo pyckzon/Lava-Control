@@ -67,6 +67,18 @@ public class AuditoriaService {
 				antesJson, despuesJson, hashAnterior, hashActual));
 	}
 
+	/** Eventos de una entidad+id, de más reciente a más antiguo (historial). */
+	public java.util.List<AuditoriaFila> porEntidadYId(String entidad, String entidadId,
+			int limite) {
+		return repositorio.porEntidadYId(entidad, entidadId, limite);
+	}
+
+	/** Búsqueda de la pantalla de auditoría (delegación de lectura). */
+	public java.util.List<AuditoriaFila> buscar(String entidad, String accion, String actor,
+			Instant desde, Instant hasta, int limite, int offset) {
+		return repositorio.buscar(entidad, accion, actor, desde, hasta, limite, offset);
+	}
+
 	/**
 	 * Recorre toda la cadena y devuelve el id del primer evento roto; vacío si
 	 * la cadena está íntegra. Un evento se considera roto si su

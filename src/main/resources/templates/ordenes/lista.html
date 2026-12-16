@@ -111,8 +111,10 @@
                 <td>
                     <span th:text="${formato.pesos(fila.orden().total().centavos())}">$0.00</span>
                     <span class="insignia insignia-lista" th:if="${fila.orden().anticipo().centavos() > 0 and fila.orden().saldo().centavos() == 0}">Pagada</span>
-                    <span class="insignia insignia-en-proceso" th:if="${fila.orden().anticipo().centavos() > 0 and fila.orden().saldo().centavos() > 0}"
-                          th:text="|Pendiente (${formato.pesos(fila.orden().saldo().centavos())})|">Pendiente ($0.00)</span>
+                    <span class="insignia insignia-en-proceso" th:if="${fila.orden().saldo().centavos() > 0}"
+                          th:text="|Pendiente de Pagar (${formato.pesos(fila.orden().saldo().centavos())})|">Pendiente de Pagar ($0.00)</span>
+                    <span class="texto-secundario" th:if="${fila.almacenamientoDias() > 0}"
+                          th:text="|Almacenamiento: ${fila.almacenamientoDias()} días = ${formato.pesos(fila.almacenamientoCentavos())}|">Almacenamiento: 0 días = $0.00</span>
                 </td>
                 <td class="acciones">
                     <form class="formulario-en-linea" method="post"

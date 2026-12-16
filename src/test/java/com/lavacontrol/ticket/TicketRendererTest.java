@@ -43,8 +43,18 @@ class TicketRendererTest {
 				"-".repeat(COLUMNAS),
 				"Total" + " ".repeat(34) + "  $124.00",
 				"IVA incluido 16%: $19.84",
-				"15 días después de la fecha de entrega no nos",
-				"hacemos responsables de sus pertenencias.");
+				"AVISO IMPORTANTE - RECOLECCIÓN DE PRENDAS",
+				"Una vez notificado que su servicio está",
+				"terminado y disponible para entrega, cuenta con",
+				"un plazo de 15 días naturales para recoger sus",
+				"prendas, contados a partir de la fecha de",
+				"entrega pactada. Transcurrido dicho plazo, se",
+				"aplicará un cargo por almacenamiento de $2.00",
+				"por día natural, hasta que las prendas sean",
+				"recogidas. Al solicitar nuestro servicio, usted",
+				"reconoce haber sido informado de estas",
+				"condiciones y acepta los cargos",
+				"correspondientes.");
 
 		String texto = renderizador.texto(documentoEjemplo(), TicketCopy.CLIENTE);
 
@@ -132,8 +142,18 @@ class TicketRendererTest {
 				"-".repeat(COLUMNAS),
 				"Total" + " ".repeat(34) + "  $165.00",
 				"IVA incluido 16%: $22.76",
-				"15 días después de la fecha de entrega no nos",
-				"hacemos responsables de sus pertenencias."));
+				"AVISO IMPORTANTE - RECOLECCIÓN DE PRENDAS",
+				"Una vez notificado que su servicio está",
+				"terminado y disponible para entrega, cuenta con",
+				"un plazo de 15 días naturales para recoger sus",
+				"prendas, contados a partir de la fecha de",
+				"entrega pactada. Transcurrido dicho plazo, se",
+				"aplicará un cargo por almacenamiento de $2.00",
+				"por día natural, hasta que las prendas sean",
+				"recogidas. Al solicitar nuestro servicio, usted",
+				"reconoce haber sido informado de estas",
+				"condiciones y acepta los cargos",
+				"correspondientes."));
 		assertThat(cliente).doesNotContain("Calle Sintética #10")
 			.doesNotContain("5551234567");
 
@@ -166,10 +186,10 @@ class TicketRendererTest {
 
 		String cliente = renderizador.texto(conPago, TicketCopy.CLIENTE);
 		assertThat(cliente).contains("Promoción miércoles", "-$12.40", "Anticipo: $50.00",
-				"Saldo: $74.00").doesNotContain("PAGADO");
+				"Pendiente de Pagar: $74.00").doesNotContain("PAGADO");
 		String control = renderizador.texto(conPago, TicketCopy.CONTROL);
 		assertThat(control).contains("Promoción miércoles", "Anticipo: $50.00",
-				"Saldo: $74.00");
+				"Pendiente de Pagar: $74.00");
 		String canasta = renderizador.texto(conPago, TicketCopy.CANASTA);
 		assertThat(canasta).doesNotContain("$").doesNotContain("Promoción")
 			.doesNotContain("Anticipo").doesNotContain("PAGADO");

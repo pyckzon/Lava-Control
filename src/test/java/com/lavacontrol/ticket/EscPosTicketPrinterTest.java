@@ -87,6 +87,13 @@ class EscPosTicketPrinterTest {
 			assertThat(folio).as("%s: folio presente", copia).isNotNegative();
 			assertThat(doble).as("%s: el tamaño va antes del folio", copia)
 				.isLessThan(folio);
+			// M1: GS k (0x1D 0x6B) del barcode, tras el folio en texto, con
+			// el contenido Code128 ({B + folio) presente en el flujo.
+			int gsk = buscar(bytes, (byte) 0x1D, (byte) 0x6B);
+			assertThat(gsk).as("%s: comando GS k de barcode", copia).isGreaterThan(folio);
+			int contenido = buscar(bytes, "{BLAV-2026-000001".getBytes(CP858));
+			assertThat(contenido).as("%s: contenido del barcode tras GS k", copia)
+				.isGreaterThan(gsk);
 		}
 	}
 

@@ -28,6 +28,13 @@ public interface AuditoriaRepository {
 	List<AuditoriaFila> buscar(String entidad, String accion, String actor,
 			Instant desde, Instant hasta, int limite, int offset);
 
+	/**
+	 * Eventos de una entidad+id concretos, de más reciente a más antiguo
+	 * (historial de una orden): la consulta filtra en SQL, sin límite
+	 * global previo que pueda truncar por eventos ajenos.
+	 */
+	List<AuditoriaFila> porEntidadYId(String entidad, String entidadId, int limite);
+
 	/** Total de eventos que coinciden con los filtros (para paginación). */
 	long contar(String entidad, String accion, String actor, Instant desde, Instant hasta);
 

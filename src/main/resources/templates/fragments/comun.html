@@ -39,7 +39,10 @@
            th:aria-current="${rutaActual == '/ordenes/nueva'} ? 'page' : null">Nueva orden</a>
         <a th:href="@{/ordenes}" th:if="${esAdmin or esOperador}"
            th:classappend="${(rutaActual == '/ordenes' or (#strings.startsWith(rutaActual, '/ordenes/') and rutaActual != '/ordenes/nueva'))} ? 'activo'"
-           th:aria-current="${(rutaActual == '/ordenes' or (#strings.startsWith(rutaActual, '/ordenes/') and rutaActual != '/ordenes/nueva'))} ? 'page' : null">Órdenes</a>
+           th:aria-current="${(rutaActual == '/ordenes' or (#strings.startsWith(rutaActual, '/ordenes/') and rutaActual != '/ordenes/nueva' and rutaActual != '/ordenes/actualizar-estado'))} ? 'page' : null">Órdenes</a>
+        <a th:href="@{/ordenes/actualizar-estado}" th:if="${esAdmin or esOperador}"
+           th:classappend="${rutaActual == '/ordenes/actualizar-estado'} ? 'activo'"
+           th:aria-current="${rutaActual == '/ordenes/actualizar-estado'} ? 'page' : null">Actualizar estado</a>
         <a th:href="@{/catalogo}" th:if="${esAdmin}"
            th:classappend="${#strings.startsWith(rutaActual, '/catalogo')} ? 'activo'"
            th:aria-current="${#strings.startsWith(rutaActual, '/catalogo')} ? 'page' : null">Catálogo</a>

@@ -110,6 +110,23 @@ public class JdbcAuditoriaRepository implements AuditoriaRepository {
 	}
 
 	@Override
+	public List<AuditoriaFila> porEntidadYId(String entidad, String entidadId, int limite) {
+		return jdbc.sql("""
+				SELECT %s, u.nombre AS actor_nombre
+				FROM evento_auditoria e
+				LEFT JOIN usuario u ON u.id = e.actor_id
+				WHERE e.entidad = :entidad AND e.entidad_id = :entidadId
+				ORDER BY e.id DESC
+				LIMIT :limite
+				""".formatted(COLUMNAS))
+			.param("entidad", entidad)
+			.param("entidadId", entidadId)
+			.param("limite", limite)
+			.query(MAPEADOR_FILA)
+			.list();
+	}
+
+	@Override
 	public long contar(String entidad, String accion, String actor,
 			Instant desde, Instant hasta) {
 		Long total = jdbc.sql("""

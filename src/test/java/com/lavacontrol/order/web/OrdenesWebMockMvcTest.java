@@ -2628,7 +2628,7 @@ class OrdenesWebMockMvcTest {
 				.with(user("operadora.uno").roles("OPERADOR")))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
-		assertThat(lista).contains("Pendiente ($74.00)");
+		assertThat(lista).contains("Pendiente de Pagar ($74.00)");
 
 		// Con saldo: Entregar alerta bloqueando (rojo de error, L2) y no transita.
 		mockMvc.perform(post("/ordenes/" + folio + "/entregar")
@@ -2706,6 +2706,116 @@ class OrdenesWebMockMvcTest {
 			.andExpect(status().isUnprocessableEntity())
 			.andExpect(content().string(containsString("La orden ya está pagada.")));
 		assertThat(ordenes.pagosDe(folio, operador())).hasSize(1);
+	}
+
+	@Test
+	@Order(121)
+	void escaneoBuscaPorFolioYAvanzaServicios() throws Exception {
+		String folio = crearOrdenBasica();
+
+		// La pantalla trae el campo de escaneo con autofocus.
+		String pantalla = mockMvc.perform(get("/ordenes/actualizar-estado")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Escanee o escriba el folio")))
+			.andExpect(content().string(containsString("autofocus")))
+			.andReturn().getResponse().getContentAsString();
+		assertThat(pantalla).contains("Actualizar estado");
+
+		// Soporte no entra (403).
+		mockMvc.perform(get("/ordenes/actualizar-estado")
+				.with(user("soporte.uno").roles("SOPORTE")))
+			.andExpect(status().isForbidden());
+
+		// Folio inexistente: error claro, sin tarjeta.
+		mockMvc.perform(post("/ordenes/actualizar-estado/buscar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("folio", "LAV-2026-999999"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("No se encontró una orden")))
+			.andExpect(content().string(not(containsString("Avanzar a"))));
+
+		// Encontrada: tarjeta con folio grande, pago y servicios con avance.
+		// Sin pago registrado la insignia es Pendiente de Pagar con el saldo.
+		mockMvc.perform(post("/ordenes/actualizar-estado/buscar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf())
+				.param("folio", folio))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(folio)))
+			.andExpect(content().string(containsString("Cliente de Prueba")))
+			.andExpect(content().string(containsString("Pendiente de Pagar ($124.00)")))
+			.andExpect(content().string(containsString("Avanzar a En proceso")))
+			.andExpect(content().string(containsString("Avanzar todos")));
+
+		// POST avanzar sin CSRF → 403 y sin cambio.
+		mockMvc.perform(post("/ordenes/" + folio + "/items/1/avanzar")
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isForbidden());
+		assertThat(ordenes.porFolio(folio, operador()).items().get(0).estado())
+			.isEqualTo(com.lavacontrol.order.EstadoServicio.RECIBIDO);
+
+		// POST avanzar con CSRF (el escáner teclea y Enter ya buscó).
+		mockMvc.perform(post("/ordenes/" + folio + "/items/1/avanzar")
+				.with(user("operadora.uno").roles("OPERADOR")).with(csrf()))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrlPattern("/ordenes/actualizar-estado?folio=" + folio));
+		assertThat(ordenes.porFolio(folio, operador()).items().get(0).estado())
+			.isEqualTo(com.lavacontrol.order.EstadoServicio.EN_PROCESO);
+
+		String tarjeta = mockMvc.perform(get("/ordenes/actualizar-estado")
+				.param("folio", folio)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(tarjeta).contains("Avanzar a Completado");
+
+		// L1: en folios terminales la tarjeta no ofrece «Avanzar todos».
+		String cancelada = crearOrdenBasica();
+		ordenes.cambiarEstado(cancelada, EstadoOrden.CANCELADA, "motivo de prueba",
+				administrador());
+		String tarjetaCancelada = mockMvc.perform(get("/ordenes/actualizar-estado")
+				.param("folio", cancelada)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(tarjetaCancelada).contains(cancelada)
+			.doesNotContain(">Avanzar todos</button>");
+
+		String entregada = crearOrdenBasica();
+		ordenes.cambiarEstado(entregada, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(entregada, EstadoOrden.LISTA, null, operador());
+		ordenes.registrarPago(entregada, new com.lavacontrol.order.PagoSolicitado(
+				com.lavacontrol.order.MetodoPago.TARJETA, new Dinero(12400)), operador());
+		ordenes.cambiarEstado(entregada, EstadoOrden.ENTREGADA, null, operador());
+		String tarjetaEntregada = mockMvc.perform(get("/ordenes/actualizar-estado")
+				.param("folio", entregada)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat(tarjetaEntregada).contains(entregada)
+			.doesNotContain(">Avanzar todos</button>");
+	}
+
+	@Test
+	@Order(122)
+	void detalleMuestraHistorialCronologicoYPagoSiempreVisible() throws Exception {
+		String folio = crearOrdenBasica();
+		ordenes.avanzarItem(folio, 1, operador());
+		ordenes.registrarPago(folio, new com.lavacontrol.order.PagoSolicitado(
+				com.lavacontrol.order.MetodoPago.EFECTIVO, new Dinero(5000)), operador());
+
+		String detalle = mockMvc.perform(get("/ordenes/" + folio)
+				.with(user("operadora.uno").roles("OPERADOR")))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		// Insignia de pago siempre visible y estado por servicio.
+		assertThat(detalle).contains("Pendiente de Pagar ($74.00)", "Historial",
+				"Pago registrado", "Estado de servicio", "Orden creada");
+		// Orden cronológico inverso: el pago va antes que la creación.
+		assertThat(detalle.indexOf("Pago registrado"))
+			.isLessThan(detalle.indexOf("Orden creada"));
+		// Sin hashes ni tecnicismos en el historial visible.
+		assertThat(detalle).doesNotContain("sha256", "hash");
 	}
 
 	// ------------------------------------------------------------- apoyo

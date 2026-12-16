@@ -3,6 +3,7 @@ package com.lavacontrol.ticket;
 import com.github.anastaciocintra.escpos.EscPos;
 import com.github.anastaciocintra.escpos.EscPosConst;
 import com.github.anastaciocintra.escpos.Style;
+import com.github.anastaciocintra.escpos.barcode.BarCode;
 import com.github.anastaciocintra.output.PrinterOutputStream;
 
 import java.io.IOException;
@@ -13,9 +14,8 @@ import java.util.Objects;
  * Adaptador ESC/POS (spec §11.3 y ADR-032): {@code escpos-coffee} sobre
  * {@code javax.print}, con la tabla {@code CP858_Euro} (tabla 19) elegida
  * <strong>después</strong> de {@code initializePrinter()} porque {@code ESC @}
- * puede reiniciar la tabla por omisión (§14.1), corte de papel al final y
- * folio a doble ancho en la línea destacada de {@code CONTROL} y
- * {@code CANASTA}.
+ * puede reiniciar la tabla por omisión (§14.1), corte de papel al final,
+ * folio a doble ancho con su código de barras Code128 en las tres copias.
  *
  * <p>Si la impresora configurada no existe, {@code javax.print} lanza
  * {@code IllegalArgumentException} y el trabajo queda
@@ -82,9 +82,20 @@ public class EscPosTicketPrinter implements TicketPrinter {
 			if (fontB) {
 				doble.setFontName(Style.FontName.Font_B);
 			}
+			BarCode codigo = new BarCode()
+				.setSystem(BarCode.BarCodeSystem.CODE128)
+				.setBarCodeSize(2, 90)
+				.setHRIPosition(BarCode.BarCodeHRIPosition.BelowBarCode)
+				.setJustification(EscPosConst.Justification.Center);
 			for (TicketRenderer.Linea linea : renderizador.lineas(doc, copy)) {
 				if (linea.destacada()) {
 					escpos.writeLF(doble, linea.texto());
+					// Código de barras Code128 del folio (GS k), con el folio
+					// legible debajo por la posición HRI.
+					String contenido = linea.texto().startsWith("Folio: ")
+							? linea.texto().substring("Folio: ".length()) : linea.texto();
+					// CODE128 de escpos-coffee exige el prefijo de subconjunto {B.
+					escpos.write(codigo, "{B" + contenido);
 				}
 				else {
 					escpos.writeLF(linea.texto());

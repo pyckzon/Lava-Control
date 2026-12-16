@@ -122,6 +122,36 @@ class PdfTicketPrinterTest {
 		}
 	}
 
+	/** Luminancia de la imagen renderizada (sin el artefacto javase de ZXing). */
+	private static com.google.zxing.LuminanceSource luminancia(
+			java.awt.image.BufferedImage imagen) {
+		int ancho = imagen.getWidth();
+		int alto = imagen.getHeight();
+		byte[] matriz = new byte[ancho * alto];
+		for (int y = 0; y < alto; y++) {
+			for (int x = 0; x < ancho; x++) {
+				int rgb = imagen.getRGB(x, y);
+				int r = (rgb >> 16) & 0xFF;
+				int g = (rgb >> 8) & 0xFF;
+				int b = rgb & 0xFF;
+				matriz[y * ancho + x] = (byte) ((r * 299 + g * 587 + b * 114) / 1000);
+			}
+		}
+		return new com.google.zxing.LuminanceSource(ancho, alto) {
+			@Override
+			public byte[] getRow(int y, byte[] row) {
+				byte[] fila = row == null || row.length < ancho ? new byte[ancho] : row;
+				System.arraycopy(matriz, y * ancho, fila, 0, ancho);
+				return fila;
+			}
+
+			@Override
+			public byte[] getMatrix() {
+				return matriz;
+			}
+		};
+	}
+
 	/** Tamaño de fuente máximo por fragmento de texto extraído. */
 	private static java.util.Map<String, Float> tamanosPorTexto(Path archivo)
 			throws Exception {
@@ -141,6 +171,24 @@ class PdfTicketPrinterTest {
 			}.getText(pdf);
 		}
 		return tamanos;
+	}
+
+	@Test
+	void elBarcodeSeDecodificaAlFolioDesdeLaImagenRenderizada() throws Exception {
+		for (TicketCopy copia : TicketCopy.values()) {
+			impresora.print(documentoEjemplo(), copia);
+			try (PDDocument pdf = Loader.loadPDF(archivo(copia.name()).toFile())) {
+				java.awt.image.BufferedImage imagen =
+						new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+							.renderImageWithDPI(0, 200f);
+				var bitmap = new com.google.zxing.BinaryBitmap(
+						new com.google.zxing.common.HybridBinarizer(luminancia(imagen)));
+				String decodificado = new com.google.zxing.oned.Code128Reader()
+					.decode(bitmap).getText();
+				assertThat(decodificado).as("%s: barcode decodifica el folio", copia)
+					.isEqualTo("LAV-2026-000001");
+			}
+		}
 	}
 
 	@Test

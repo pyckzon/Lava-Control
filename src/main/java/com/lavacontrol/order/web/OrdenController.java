@@ -188,6 +188,10 @@ public class OrdenController {
 		modelo.addAttribute("hayReimprimibles", vistasTickets.stream()
 			.anyMatch(TicketVista::reimpresible));
 		modelo.addAttribute("pagos", ordenes.pagosDe(orden.folio(), actor));
+		modelo.addAttribute("historial", ordenes.historial(orden.folio(), actor));
+		var cargoAlm = ordenes.cargoAlmacenamiento(orden);
+		modelo.addAttribute("almacenamientoDias", cargoAlm.dias());
+		modelo.addAttribute("almacenamientoCentavos", cargoAlm.centavos());
 		modelo.addAttribute("lineasPorPesar", lineasPorPesar(orden));
 		String avisoTexto = aviso == null ? null : mensajeDe(aviso, orden.folio());
 		if ("reimpresionTotal".equals(aviso)) {
@@ -769,6 +773,9 @@ public class OrdenController {
 			@RequestParam(name = "confirmar", required = false) String confirmar,
 			Authentication autenticacion, Model modelo, HttpServletResponse respuesta) {
 		Usuario actor = actor(autenticacion);
+		// ADR-062: al intentar entregar se persiste primero el cargo de
+		// almacenamiento vigente y luego se bloquea con el saldo ya actualizado.
+		ordenes.persistirCargoAlmacenamiento(folio, actor);
 		Orden orden = ordenes.porFolio(folio, actor);
 		if (orden.saldo().centavos() > 0) {
 			respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
@@ -834,6 +841,76 @@ public class OrdenController {
 	 * elegibles, las audita y avisa el resultado en el detalle; sin
 	 * elegibles no crea trabajos.
 	 */
+	// ------------------------------------------- actualizar estado (ADR-062)
+
+	/**
+	 * Pantalla de escaneo: el campo de folio tiene autofocus (el escáner
+	 * actúa como teclado y Enter busca); con folio muestra la tarjeta con
+	 * cada servicio, su estado y el botón de avance. Sin JS el form envía
+	 * por POST a {@code /actualizar-estado/buscar} y repinta la tarjeta.
+	 */
+	@GetMapping("/actualizar-estado")
+	public String actualizarEstado(
+			@RequestParam(name = "folio", required = false) String folio,
+			Authentication autenticacion, Model modelo) {
+		modelo.addAttribute("folioBuscado", folio == null ? "" : folio);
+		if (folio != null && !folio.isBlank()) {
+			try {
+				Orden orden = ordenes.porFolio(folio, actor(autenticacion));
+				modelo.addAttribute("ordenEscaneo", orden);
+				modelo.addAttribute("clienteEscaneo", clienteDe(orden.clienteId()));
+			}
+			catch (NoEncontradoException ex) {
+				modelo.addAttribute("errorBusqueda",
+						"No se encontró una orden con el folio «" + recortar(folio) + "».");
+			}
+		}
+		return "ordenes/actualizar-estado";
+	}
+
+	/** Búsqueda por folio tecleado/escaneado (POST sin JS): repinta la tarjeta. */
+	@PostMapping("/actualizar-estado/buscar")
+	public String buscarParaEscaneo(
+			@RequestParam(name = "folio", required = false) String folio,
+			Authentication autenticacion, Model modelo) {
+		return actualizarEstado(folio, autenticacion, modelo);
+	}
+
+	/** Avanza un servicio un paso (POST CSRF desde la tarjeta de escaneo). */
+	@PostMapping("/{folio}/items/{linea}/avanzar")
+	public String avanzarItemEscaneo(@PathVariable String folio,
+			@PathVariable int linea, Authentication autenticacion,
+			RedirectAttributes redirect) {
+		try {
+			ordenes.avanzarItem(folio, linea, actor(autenticacion));
+		}
+		catch (ReglaNegocioException ex) {
+			redirect.addFlashAttribute("errorEscaneo", ex.getMessage());
+		}
+		return "redirect:/ordenes/actualizar-estado?folio=" + folio;
+	}
+
+	/** Avanza todos los servicios un paso cuando la secuencia es segura. */
+	@PostMapping("/{folio}/items/avanzar-todos")
+	public String avanzarTodosEscaneo(@PathVariable String folio,
+			Authentication autenticacion, RedirectAttributes redirect) {
+		try {
+			ordenes.avanzarTodos(folio, actor(autenticacion));
+		}
+		catch (ReglaNegocioException ex) {
+			redirect.addFlashAttribute("errorEscaneo", ex.getMessage());
+		}
+		return "redirect:/ordenes/actualizar-estado?folio=" + folio;
+	}
+
+	/** Cancela el cargo de almacenamiento (solo Administrador, ADR-062). */
+	@PostMapping("/{folio}/almacenamiento/cancelar")
+	public String cancelarAlmacenamiento(@PathVariable String folio,
+			Authentication autenticacion) {
+		ordenes.cancelarAlmacenamiento(folio, actor(autenticacion));
+		return "redirect:/ordenes/" + folio + "?aviso=almacenamientoCancelado";
+	}
+
 	/**
 	 * Registrar pago posterior sobre el saldo (Fase 2, ADR-060): mismas
 	 * validaciones que en la captura; el servicio rechaza montos mayores
@@ -1365,6 +1442,7 @@ public class OrdenController {
 			case "cancelada" -> "La orden fue cancelada.";
 			case "reimpresion" -> "La reimpresión se envió a la impresora.";
 			case "pagoRegistrado" -> "Se registró el pago.";
+			case "almacenamientoCancelado" -> "Se canceló el cargo de almacenamiento.";
 			case "entregada" -> "La orden se entregó correctamente.";
 			default -> null;
 		};

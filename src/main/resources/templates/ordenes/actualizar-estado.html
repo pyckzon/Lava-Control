@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es-MX" xmlns:th="http://www.thyLeaf.org">
+<head th:replace="~{fragments/comun :: encabezado('Actualizar estado')}"></head>
+<body>
+
+<header th:replace="~{fragments/comun :: barra}"></header>
+
+<main class="contenido" id="contenido-principal" tabindex="-1">
+    <h1>Actualizar estado</h1>
+
+    <p class="aviso aviso-error" role="alert" th:if="${errorBusqueda != null}"
+       th:text="${errorBusqueda}">No se encontró una orden con ese folio.</p>
+    <p class="aviso aviso-error" role="alert" th:if="${errorEscaneo != null}"
+       th:text="${errorEscaneo}">No se pudo avanzar el servicio.</p>
+
+    <section class="tarjeta">
+        <h2>Buscar orden</h2>
+        <form class="formulario formulario-en-linea" method="post"
+              th:action="@{/ordenes/actualizar-estado/buscar}">
+            <div class="campo">
+                <label for="folio-escaneo">Escanee o escriba el folio</label>
+                <input type="search" id="folio-escaneo" name="folio" autocomplete="off"
+                       autofocus th:value="${folioBuscado}" placeholder="LAV-2026-000001">
+            </div>
+            <button type="submit" class="secundario">Buscar</button>
+        </form>
+    </section>
+
+    <section class="tarjeta" th:if="${ordenEscaneo != null}">
+        <div class="encabezado-nota">
+            <h2 th:text="${ordenEscaneo.folio()}">LAV-2026-000001</h2>
+            <span class="folio-nota" th:text="${ordenEscaneo.folio()}">LAV-2026-000001</span>
+        </div>
+        <p th:if="${clienteEscaneo != null}">
+            <strong>Cliente:</strong>
+            <span th:text="${clienteEscaneo.nombre()}">Nombre</span>
+        </p>
+        <p>
+            <strong>Estado de la orden:</strong>
+            <span class="insignia"
+                  th:classappend="${'insignia-' + #strings.toLowerCase(ordenEscaneo.estado().name()).replace('_', '-')}"
+                  th:text="${ordenEscaneo.estado().etiqueta()}">Recibida</span>
+        </p>
+        <p>
+            <span class="insignia insignia-lista" th:if="${ordenEscaneo.anticipo().centavos() > 0 and ordenEscaneo.saldo().centavos() == 0}">Pagada</span>
+            <span class="insignia insignia-en-proceso" th:if="${ordenEscaneo.saldo().centavos() > 0}"
+                  th:text="|Pendiente de Pagar (${formato.pesos(ordenEscaneo.saldo().centavos())})|">Pendiente de Pagar ($0.00)</span>
+        </p>
+
+        <div class="tabla-scroll">
+        <table class="tabla">
+            <caption class="oculto">Servicios de la orden con su estado</caption>
+            <thead>
+            <tr>
+                <th scope="col">Servicio</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acción</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${ordenEscaneo.items()}">
+                <td th:text="${item.descripcion()}">Lavado de ropa 6.2 kg</td>
+                <td>
+                    <span class="insignia"
+                          th:classappend="${'insignia-' + #strings.toLowerCase(item.estado().name()).replace('_', '-')}"
+                          th:text="${item.estado().etiqueta()}">Recibido</span>
+                </td>
+                <td class="acciones">
+                    <form class="formulario-en-linea" method="post"
+                          th:if="${item.estado().name() != 'ENTREGADO'}"
+                          th:action="@{/ordenes/{folio}/items/{linea}/avanzar(folio=${ordenEscaneo.folio()}, linea=${item.linea()})}">
+                        <button type="submit" class="secundario"
+                                th:text="|Avanzar a ${item.estado().siguienteEtiqueta()}|">Avanzar a En proceso</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        </div>
+
+        <form class="formulario-en-linea" method="post"
+              th:if="${ordenEscaneo.estado().name() != 'ENTREGADA' and ordenEscaneo.estado().name() != 'CANCELADA'}"
+              th:action="@{/ordenes/{folio}/items/avanzar-todos(folio=${ordenEscaneo.folio()})}">
+            <button type="submit" class="secundario">Avanzar todos</button>
+        </form>
+        <p>
+            <a class="secundario" th:href="@{/ordenes/{folio}(folio=${ordenEscaneo.folio()})}">Ver detalle</a>
+        </p>
+    </section>
+</main>
+
+</body>
+</html>

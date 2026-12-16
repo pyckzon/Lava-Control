@@ -12,6 +12,8 @@
         <section class="tarjeta">
             <h2>Órdenes de hoy</h2>
             <p class="dato-grande" th:text="${conteos.ordenesHoy()}">0</p>
+            <p class="texto-secundario"
+               th:text="|${conteos.pagadasHoy()} pagadas · ${conteos.pendientesPagoHoy()} pendientes de pagar|">0 pagadas · 0 pendientes de pagar</p>
         </section>
         <section class="tarjeta">
             <h2>Recibidas</h2>

@@ -44,6 +44,9 @@ public class PdfTicketPrinter implements TicketPrinter {
 	/** Interlínea fija en puntos; la altura del texto la gobierna la celda. */
 	private static final float ALTO_LINEA = 11f;
 
+	/** Alto en puntos de las barras del código de barras del folio. */
+	private static final float ALTO_BARCODE = 26f;
+
 	private final LavaPrintProperties propiedades;
 	private final TicketRenderer renderizador;
 
@@ -75,9 +78,11 @@ public class PdfTicketPrinter implements TicketPrinter {
 				if (linea.destacada()) {
 					// El glifo destacado asciende ~su tamaño sobre la línea
 					// base: sin el hueco previo se encabalga con la línea
-					// anterior (se veía tachado por el separador).
+					// anterior (se veía tachado por el separador). Bajo el
+					// folio va el código de barras Code128 del mismo folio.
 					float tam = tamanoDestacado(fuente, linea.texto(), imprimibles);
-					contenido += Math.max(ALTO_LINEA, tam) + (tam - ALTO_LINEA);
+					contenido += Math.max(ALTO_LINEA, tam) + (tam - ALTO_LINEA)
+							+ ALTO_BARCODE;
 				}
 				else {
 					contenido += ALTO_LINEA;
@@ -145,11 +150,13 @@ public class PdfTicketPrinter implements TicketPrinter {
 			if (linea.destacada()) {
 				float tamanoDestacado = tamanoDestacado(fuente, linea.texto(), imprimibles);
 				// Hueco previo para que el glifo grande no se encabalge con
-				// la línea anterior; el paso tras el folio es su tamaño.
+				// la línea anterior; bajo el folio, su código de barras.
 				y -= Math.max(0, tamanoDestacado - ALTO_LINEA);
 				centrado(cs, fuente, linea.texto(), imprimibles, margenIzquierdo, y,
 						tamanoDestacado);
-				paso = Math.max(ALTO_LINEA, tamanoDestacado);
+				dibujarBarcode(cs, sinEtiqueta(linea.texto()), imprimibles, margenIzquierdo,
+						y - ALTO_BARCODE - 2f);
+				paso = Math.max(ALTO_LINEA, tamanoDestacado) + ALTO_BARCODE;
 			}
 			else if (!linea.segmentos().isEmpty()) {
 				segmentos(cs, fuente, linea.segmentos(), imprimibles, margenIzquierdo, y, celda,
@@ -191,6 +198,35 @@ public class PdfTicketPrinter implements TicketPrinter {
 			cs.endText();
 			primera = false;
 		}
+	}
+
+	/** El contenido del barcode: el folio sin la etiqueta «Folio: ». */
+	static String sinEtiqueta(String textoDestacado) {
+		return textoDestacado.startsWith("Folio: ")
+				? textoDestacado.substring("Folio: ".length()) : textoDestacado;
+	}
+
+	/**
+	 * Dibuja el código de barras Code128 del folio como rectángulos desde
+	 * su {@code BitMatrix} (ZXing), centrado y sin exceder el área
+	 * imprimible: el módulo se encoge solo si el código no cabe.
+	 */
+	private static void dibujarBarcode(PDPageContentStream cs, String contenido,
+			float imprimibles, float margenIzquierdo, float yInferior) throws IOException {
+		com.google.zxing.common.BitMatrix matriz = new com.google.zxing.oned.Code128Writer()
+			.encode(contenido, com.google.zxing.BarcodeFormat.CODE_128, 0, 0);
+		int modulos = matriz.getWidth();
+		float modulo = Math.min(2.2f, imprimibles / modulos);
+		float anchoTotal = modulos * modulo;
+		float x0 = margenIzquierdo + Math.max(0f, (imprimibles - anchoTotal) / 2f);
+		cs.setNonStrokingColor(0f, 0f, 0f);
+		for (int col = 0; col < modulos; col++) {
+			if (matriz.get(col, 0)) {
+				float x = x0 + col * modulo;
+				cs.addRect(x, yInferior, modulo, ALTO_BARCODE);
+			}
+		}
+		cs.fill();
 	}
 
 	/** Texto centrado en el área imprimible con el tamaño indicado. */

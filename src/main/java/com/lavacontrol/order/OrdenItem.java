@@ -33,6 +33,7 @@ public record OrdenItem(
 		Dinero iva,
 		boolean promocionAplicada,
 		Dinero ahorroPromocion,
+		EstadoServicio estado,
 		Long autorizadoPor,
 		String observaciones) {
 
@@ -44,6 +45,7 @@ public record OrdenItem(
 		Objects.requireNonNull(subtotal, "el subtotal no puede ser nulo");
 		Objects.requireNonNull(iva, "el IVA no puede ser nulo");
 		Objects.requireNonNull(ahorroPromocion, "el ahorro de promoción no puede ser nulo");
+		Objects.requireNonNull(estado, "el estado del servicio no puede ser nulo");
 	}
 
 }

@@ -75,7 +75,8 @@ public interface OrdenRepository {
 
 	/** Conteos del Panel: órdenes de hoy por estado y pendientes de trabajo. */
 	record Conteos(int ordenesHoy, int recibidasHoy, int enProcesoHoy, int listasHoy,
-			int secadosPorPesar, int costurasPorAutorizar) {
+			int secadosPorPesar, int costurasPorAutorizar, int pagadasHoy,
+			int pendientesPagoHoy) {
 	}
 
 	/**
@@ -139,5 +140,21 @@ public interface OrdenRepository {
 	 */
 	int actualizarDomicilio(long ordenId, Dinero domicilio, Long domicilioMetros,
 			String domicilioDetalle);
+
+	/** Avanza el estado granular de un ítem (sin chequeo de versión). */
+	int actualizarEstadoItem(long itemId, EstadoServicio estado);
+
+	/**
+	 * Pasa la orden a LISTA fijando {@code completado_at} (bloqueo
+	 * optimista): nace el conteo de almacenamiento de ADR-062.
+	 */
+	int fijarCompletada(long ordenId, long completadoAtMillis, int versionEsperada);
+
+	/**
+	 * Persiste o cancela el cargo de almacenamiento (ADR-062) con el saldo
+	 * ya recalculado (bloqueo optimista).
+	 */
+	int actualizarAlmacenamiento(long ordenId, Dinero centavos, int dias, boolean cancelado,
+			Dinero saldoNuevo, long actualizadoAt, int versionEsperada);
 
 }

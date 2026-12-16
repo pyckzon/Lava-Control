@@ -39,10 +39,20 @@ public final class TicketRenderer {
 	/** El separador del ticket: guiones, exacto al ancho de las columnas. */
 	private static final String SEPARADOR = "-";
 
-	/** Leyenda de la copia del cliente (spec §11.1, ADR-055). */
-	private static final String LEYENDA_QUINCE_DIAS =
-			"15 días después de la fecha de entrega no nos hacemos responsables "
-					+ "de sus pertenencias.";
+	/** Aviso de almacenamiento de la copia del cliente (ADR-062, verbatim). */
+	// Guion ASCII (no el largo): el CP858 del papel no representa U+2013
+	// y saldría como «?» (la spec §11.2 manda evitar no representables).
+	private static final String AVISO_ALMACENAMIENTO_TITULO =
+			"AVISO IMPORTANTE - RECOLECCIÓN DE PRENDAS";
+
+	private static final String AVISO_ALMACENAMIENTO = String.join(" ",
+			"Una vez notificado que su servicio está terminado y disponible para entrega,",
+			"cuenta con un plazo de 15 días naturales para recoger sus prendas,",
+			"contados a partir de la fecha de entrega pactada.",
+			"Transcurrido dicho plazo, se aplicará un cargo por almacenamiento de $2.00",
+			"por día natural, hasta que las prendas sean recogidas.",
+			"Al solicitar nuestro servicio, usted reconoce haber sido informado de estas",
+			"condiciones y acepta los cargos correspondientes.");
 
 	/** Formato de los importes que llegan en centavos (el cargo de domicilio). */
 	private static final Formato FORMATO = new Formato();
@@ -161,16 +171,23 @@ public final class TicketRenderer {
 			// con saldo 0 la copia se marca PAGADO.
 			if (doc.anticipoCentavos() > 0) {
 				salida.add(linea("Anticipo: " + FORMATO.pesos(doc.anticipoCentavos())));
-				salida.add(linea("Saldo: " + FORMATO.pesos(doc.saldoCentavos())));
-				if (doc.saldoCentavos() == 0) {
+				if (doc.saldoCentavos() > 0) {
+					salida.add(linea("Pendiente de Pagar: "
+							+ FORMATO.pesos(doc.saldoCentavos())));
+				}
+				else {
+					salida.add(linea("Saldo: " + FORMATO.pesos(doc.saldoCentavos())));
 					salida.add(linea("PAGADO"));
 				}
 			}
 		}
 
 		switch (copia) {
-			// Leyenda de15 días en la copia del cliente (ADR-055).
-			case CLIENTE -> agregarEnvuelta(salida, LEYENDA_QUINCE_DIAS);
+			// Aviso de almacenamiento solo en la copia del cliente (ADR-062).
+			case CLIENTE -> {
+				salida.add(linea(AVISO_ALMACENAMIENTO_TITULO));
+				agregarEnvuelta(salida, AVISO_ALMACENAMIENTO);
+			}
 			case CONTROL -> agregarControl(salida, doc);
 			// CANASTA: solo nombre, servicios sin precios y folio (ADR-055).
 			case CANASTA -> {

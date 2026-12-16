@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaLasDiezVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasOnceVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,91 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+	}
+
+	@Test
+	void v11_backfillDeEstadosPorServicioYCompletadoAt() throws Exception {
+		// BD escalonada: se migra hasta V10, se siembran órdenes en cada
+		// estado con un ítem, y al migrar a V11 el backfill mapea cada una.
+		Path archivo = temp.resolve("v11.db");
+		String url11 = "jdbc:sqlite:" + archivo;
+		Flyway.configure().dataSource(url11, null, null)
+			.locations("classpath:db/migration").target("10").load().migrate();
+		long ordenRecibida;
+		long ordenProceso;
+		long ordenLista;
+		long ordenEntregada;
+		long ordenCancelada;
+		try (Connection c = DriverManager.getConnection(url11);
+				Statement s = c.createStatement()) {
+			s.execute("PRAGMA foreign_keys = ON");
+			s.executeUpdate("""
+					INSERT INTO usuario (username, password_hash, nombre, rol, creado_at, actualizado_at)
+					VALUES ('operadora', 'hash', 'Operadora', 'OPERADOR', 1, 1)
+					""");
+			s.executeUpdate("""
+					INSERT INTO cliente (nombre, creado_at, actualizado_at)
+					VALUES ('Cliente Prueba', 1, 1)
+					""");
+			ordenRecibida = insertarOrdenEstado(s, 1, 1, "LAV-2026-000011", "RECIBIDA", 555);
+			ordenProceso = insertarOrdenEstado(s, 1, 1, "LAV-2026-000012", "EN_PROCESO", 555);
+			ordenLista = insertarOrdenEstado(s, 1, 1, "LAV-2026-000013", "LISTA", 777);
+			ordenEntregada = insertarOrdenEstado(s, 1, 1, "LAV-2026-000014", "ENTREGADA", 888);
+			ordenCancelada = insertarOrdenEstado(s, 1, 1, "LAV-2026-000015", "CANCELADA", 999);
+			for (long ordenId : List.of(ordenRecibida, ordenProceso, ordenLista,
+					ordenEntregada, ordenCancelada)) {
+				s.executeUpdate("""
+						INSERT INTO orden_item (orden_id, linea, servicio_id, descripcion,
+						    cantidad, precio_unitario_centavos, subtotal_centavos)
+						SELECT %d, 1, id, 'Lavado', 1, 2000, 12400 FROM servicio
+						WHERE codigo = 'LAVADO'
+						""".formatted(ordenId));
+			}
+		}
+		Flyway.configure().dataSource(url11, null, null)
+			.locations("classpath:db/migration").load().migrate();
+		try (Connection c = DriverManager.getConnection(url11);
+				Statement s = c.createStatement()) {
+			assertThat(estadoDe(s, ordenRecibida)).isEqualTo("RECIBIDO");
+			assertThat(estadoDe(s, ordenProceso)).isEqualTo("EN_PROCESO");
+			assertThat(estadoDe(s, ordenLista)).isEqualTo("COMPLETADO");
+			assertThat(estadoDe(s, ordenEntregada)).isEqualTo("ENTREGADO");
+			assertThat(estadoDe(s, ordenCancelada)).isEqualTo("RECIBIDO");
+			assertThat(completadoDe(s, ordenLista)).isEqualTo(777L);
+			assertThat(completadoDe(s, ordenEntregada)).isEqualTo(888L);
+			assertThat(completadoDe(s, ordenRecibida)).isNull();
+			assertThat(completadoDe(s, ordenCancelada)).isNull();
+		}
+	}
+
+	private static long insertarOrdenEstado(Statement s, long clienteId, long usuarioId,
+			String folio, String estado, long actualizadoAt) throws SQLException {
+		s.executeUpdate("""
+				INSERT INTO orden (folio, cliente_id, estado, creado_at, actualizado_at, creado_por)
+				VALUES ('%s', %d, '%s', 1, %d, %d)
+				""".formatted(folio, clienteId, estado, actualizadoAt, usuarioId));
+		try (ResultSet rs = s.executeQuery("SELECT last_insert_rowid()")) {
+			rs.next();
+			return rs.getLong(1);
+		}
+	}
+
+	private static String estadoDe(Statement s, long ordenId) throws SQLException {
+		try (ResultSet rs = s.executeQuery(
+				"SELECT estado FROM orden_item WHERE orden_id = " + ordenId)) {
+			rs.next();
+			return rs.getString(1);
+		}
+	}
+
+	private static Long completadoDe(Statement s, long ordenId) throws SQLException {
+		try (ResultSet rs = s.executeQuery(
+				"SELECT completado_at FROM orden WHERE id = " + ordenId)) {
+			rs.next();
+			long valor = rs.getLong(1);
+			return rs.wasNull() ? null : valor;
+		}
 	}
 
 	@Test

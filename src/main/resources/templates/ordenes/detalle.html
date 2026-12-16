@@ -49,13 +49,22 @@
             <strong>Saldo:</strong>
             <span th:text="${formato.pesos(orden.saldo().centavos())}">$0.00</span>
             <span class="insignia insignia-lista" th:if="${orden.anticipo().centavos() > 0 and orden.saldo().centavos() == 0}">Pagada</span>
-            <span class="insignia insignia-en-proceso" th:if="${orden.anticipo().centavos() > 0 and orden.saldo().centavos() > 0}"
-                  th:text="|Pendiente (${formato.pesos(orden.saldo().centavos())})|">Pendiente ($0.00)</span>
+            <span class="insignia insignia-en-proceso" th:if="${orden.saldo().centavos() > 0}"
+                  th:text="|Pendiente de Pagar (${formato.pesos(orden.saldo().centavos())})|">Pendiente de Pagar ($0.00)</span>
             <strong th:if="${orden.saldo().centavos() == 0 and orden.anticipo().centavos() > 0}">PAGADO</strong>
         </p>
         <p class="aviso aviso-error" role="alert" th:if="${confirmarEntrega}">
             Orden pagada. ¿Desea marcarla como entregada?
         </p>
+        <p th:if="${almacenamientoDias > 0}">
+            <strong>Almacenamiento:</strong>
+            <span th:text="|${almacenamientoDias} días = ${formato.pesos(almacenamientoCentavos)}|">0 días = $0.00</span>
+        </p>
+        <form class="formulario-en-linea" method="post"
+              th:if="${esAdmin and almacenamientoDias > 0 and !orden.almacenamientoCancelado()}"
+              th:action="@{/ordenes/{folio}/almacenamiento/cancelar(folio=${orden.folio()})}">
+            <button type="submit" class="secundario">Cancelar almacenamiento</button>
+        </form>
     </section>
 
     <section class="tarjeta">
@@ -116,6 +125,7 @@
                 <th scope="col">Peso / cantidad</th>
                 <th scope="col">Precio</th>
                 <th scope="col">Subtotal</th>
+                <th scope="col">Estado del servicio</th>
             </tr>
             </thead>
             <tbody>
@@ -133,6 +143,11 @@
                 <td th:text="${lineasPorPesar.contains(item.linea())
                         ? 'Por pesar'
                         : formato.pesos(item.subtotal().centavos())}">$124.00</td>
+                <td>
+                    <span class="insignia"
+                          th:classappend="${'insignia-' + #strings.toLowerCase(item.estado().name()).replace('_', '-')}"
+                          th:text="${item.estado().etiqueta()}">Recibido</span>
+                </td>
             </tr>
             </tbody>
         </table>
@@ -269,6 +284,32 @@
     <p class="aviso aviso-info" role="status" th:if="${orden.estado().name() == 'CANCELADA'}">
         Esta orden fue cancelada. Sus líneas se conservan para el historial.
     </p>
+
+    <section class="tarjeta">
+        <h2>Historial</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(historial)}">Sin eventos registrados.</p>
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(historial)}">
+        <table class="tabla">
+            <caption class="oculto">Eventos de la orden en orden cronológico inverso</caption>
+            <thead>
+            <tr>
+                <th scope="col">Fecha y hora</th>
+                <th scope="col">Evento</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Resumen</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="evento : ${historial}">
+                <td th:text="${#temporals.format(evento.ocurridoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
+                <td th:text="${evento.titulo()}">Orden creada</td>
+                <td th:text="${evento.actorNombre()}">Ana</td>
+                <td th:text="${evento.resumen()}">Total $124.00</td>
+            </tr>
+            </tbody>
+        </table>
+        </div>
+    </section>
 
     <p>
         <a class="secundario" th:href="@{/ordenes}"

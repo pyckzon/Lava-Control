@@ -33,6 +33,10 @@ public record Orden(
 		long creadoPor,
 		int version,
 		String notas,
+		Instant completadoAt,
+		Dinero almacenamiento,
+		int almacenamientoDias,
+		boolean almacenamientoCancelado,
 		List<OrdenItem> items) {
 
 	public Orden {
@@ -45,6 +49,7 @@ public record Orden(
 		Objects.requireNonNull(total, "el total no puede ser nulo");
 		Objects.requireNonNull(saldo, "el saldo no puede ser nulo");
 		Objects.requireNonNull(items, "los ítems no pueden ser nulos");
+		Objects.requireNonNull(almacenamiento, "el almacenamiento no puede ser nulo");
 		if (domicilioMetros != null && domicilioMetros <= 0) {
 			throw new IllegalArgumentException(
 					"Los metros de domicilio deben ser mayores que cero: " + domicilioMetros);
@@ -57,7 +62,8 @@ public record Orden(
 		return new Orden(id, folio, clienteId, estado, creadoAt, actualizadoAt,
 				fechaEntregaEstimada, subtotal, promocionId, ahorro, domicilio, domicilioMetros,
 				domicilioDetalle, iva, total, anticipo,
-				saldo, creadoPor, version, notas, items);
+				saldo, creadoPor, version, notas, completadoAt, almacenamiento,
+				almacenamientoDias, almacenamientoCancelado, items);
 	}
 
 }

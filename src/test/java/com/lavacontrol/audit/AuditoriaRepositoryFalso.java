@@ -93,6 +93,20 @@ public class AuditoriaRepositoryFalso implements AuditoriaRepository {
 	}
 
 	@Override
+	public List<AuditoriaFila> porEntidadYId(String entidad, String entidadId, int limite) {
+		List<EventoAuditoria> resultado = new ArrayList<>();
+		for (int i = eventos.size() - 1; i >= 0 && resultado.size() < limite; i--) {
+			EventoAuditoria evento = eventos.get(i);
+			if (evento.entidad().equals(entidad) && evento.entidadId().equals(entidadId)) {
+				resultado.add(evento);
+			}
+		}
+		return resultado.stream()
+			.map(e -> new AuditoriaFila(e, null))
+			.toList();
+	}
+
+	@Override
 	public long contar(String entidad, String accion, String actor, Instant desde, Instant hasta) {
 		if (actor != null) {
 			throw new UnsupportedOperationException(

@@ -73,6 +73,9 @@ class PagoPromocionIntegracionTest {
 	@Autowired
 	private JdbcClient jdbc;
 
+	@Autowired
+	private com.lavacontrol.audit.AuditoriaService auditoria;
+
 	private long clienteId;
 
 	@BeforeEach
@@ -637,6 +640,315 @@ class PagoPromocionIntegracionTest {
 				"SELECT COUNT(*) FROM evento_auditoria WHERE accion = 'PAGO_REGISTRADO'"))
 			.isEqualTo(auditoriaAntes);
 		assertThat(ordenes.pagosDe(folio, operador())).hasSize(1);
+	}
+
+	@Test
+	void avanzarItemSecuenciaYSincronizaLaOrden() {
+		Servicio tenis = servicio("TENIS");
+		String folio = ordenes.crear(clienteId, List.of(
+				new LineaSolicitada(servicio("LAVADO").id(),
+						variante(servicio("LAVADO"), "Normal").id(), 1, 6200, 2,
+						"Lavado de ropa 6.2 kg"),
+				new LineaSolicitada(tenis.id(), variante(tenis, "Único").id(), 1, 0, 1,
+						"Tenis Único x 1")),
+				null, null, operador());
+		assertThat(ordenes.porFolio(folio, operador()).items())
+			.allMatch(i -> i.estado() == EstadoServicio.RECIBIDO);
+
+		ordenes.avanzarItem(folio, 1, operador());
+		Orden trasPrimero = ordenes.porFolio(folio, operador());
+		assertThat(trasPrimero.items().get(0).estado()).isEqualTo(EstadoServicio.EN_PROCESO);
+		assertThat(trasPrimero.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+
+		ordenes.avanzarItem(folio, 1, operador());
+		ordenes.avanzarItem(folio, 2, operador());
+		ordenes.avanzarItem(folio, 2, operador());
+		Orden lista = ordenes.porFolio(folio, operador());
+		assertThat(lista.estado()).isEqualTo(EstadoOrden.LISTA);
+		assertThat(lista.completadoAt()).isNotNull();
+
+		// Entregar un servicio con saldo pendiente se bloquea.
+		assertThatThrownBy(() -> ordenes.avanzarItem(folio, 1, operador()))
+			.hasMessageContaining("saldo pendiente");
+		assertThat(ordenes.porFolio(folio, operador()).items().get(0).estado())
+			.isEqualTo(EstadoServicio.COMPLETADO);
+
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+				new Dinero(ordenes.porFolio(folio, operador()).saldo().centavos())),
+				operador());
+		ordenes.avanzarItem(folio, 1, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.LISTA);
+		ordenes.avanzarItem(folio, 2, operador());
+		Orden entregada = ordenes.porFolio(folio, operador());
+		assertThat(entregada.estado()).isEqualTo(EstadoOrden.ENTREGADA);
+		assertThat(entregada.items()).allMatch(i -> i.estado() == EstadoServicio.ENTREGADO);
+		long servicios = jdbc.sql(
+				"SELECT COUNT(*) FROM evento_auditoria WHERE accion = 'SERVICIO_ESTADO' "
+						+ "AND entidad_id = :folio")
+			.param("folio", folio).query(Long.class).single();
+		assertThat(servicios).isEqualTo(6);
+	}
+
+	@Test
+	void avanzarTodosAvanzaUnPasoCadaServicio() {
+		String folio = crearBasica();
+		ordenes.avanzarTodos(folio, operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.items().get(0).estado()).isEqualTo(EstadoServicio.EN_PROCESO);
+		assertThat(orden.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+	}
+
+	@Test
+	void itemsDeOrdenCanceladaNoAvanzan() {
+		String folio = crearBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.CANCELADA, "motivo de prueba",
+				usuarios.porUsername("duenio").orElseThrow());
+		assertThatThrownBy(() -> ordenes.avanzarItem(folio, 1, operador()))
+			.hasMessageContaining("cancelada");
+		assertThatThrownBy(() -> ordenes.avanzarTodos(folio, operador()))
+			.hasMessageContaining("cancelada");
+	}
+
+	@Test
+	void almacenamientoSePersisteAlEntregarSePagaYSeEntrega() {
+		String folio = crearBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null, operador());
+		// El atajo sincroniza los ítems a COMPLETADO.
+		assertThat(ordenes.porFolio(folio, operador()).items().get(0).estado())
+			.isEqualTo(EstadoServicio.COMPLETADO);
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+				new Dinero(12400)), operador());
+		// 16 días después del completado: 1 día cobrable ($2.00).
+		when(reloj.ahora()).thenReturn(LUNES.plusSeconds(15L * 24 * 3600));
+		assertThatThrownBy(() -> ordenes.avanzarItem(folio, 1, operador()))
+			.hasMessageContaining("saldo pendiente de $2.00");
+		Orden bloqueada = ordenes.porFolio(folio, operador());
+		assertThat(bloqueada.almacenamiento().centavos()).isEqualTo(200);
+		assertThat(bloqueada.almacenamientoDias()).isEqualTo(1);
+		assertThat(bloqueada.saldo().centavos()).isEqualTo(200);
+
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.EFECTIVO,
+				new Dinero(200)), operador());
+		ordenes.avanzarItem(folio, 1, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.ENTREGADA);
+	}
+
+	@Test
+	void cancelarAlmacenamientoSoloAdminConAuditoria() {
+		String folio = crearBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null, operador());
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+				new Dinero(12400)), operador());
+		when(reloj.ahora()).thenReturn(LUNES.plusSeconds(20L * 24 * 3600));
+		// Persiste el cargo con un intento de entrega y luego se cancela.
+		assertThatThrownBy(() -> ordenes.avanzarItem(folio, 1, operador()))
+			.hasMessageContaining("saldo pendiente");
+		assertThatThrownBy(() -> ordenes.cancelarAlmacenamiento(folio, operador()))
+			.isInstanceOf(com.lavacontrol.shared.AccesoDenegadoException.class);
+		long antes = jdbc.sql("SELECT COUNT(*) FROM evento_auditoria "
+				+ "WHERE accion = 'ALMACENAMIENTO_CANCELADO' AND entidad_id = :folio")
+			.param("folio", folio).query(Long.class).single();
+		ordenes.cancelarAlmacenamiento(folio,
+				usuarios.porUsername("duenio").orElseThrow());
+		Orden cancelado = ordenes.porFolio(folio, operador());
+		assertThat(cancelado.almacenamientoCancelado()).isTrue();
+		assertThat(cancelado.almacenamiento().centavos()).isZero();
+		assertThat(cancelado.saldo().centavos()).isZero();
+		assertThat(jdbc.sql("SELECT COUNT(*) FROM evento_auditoria "
+				+ "WHERE accion = 'ALMACENAMIENTO_CANCELADO' AND entidad_id = :folio")
+			.param("folio", folio).query(Long.class).single()).isEqualTo(antes + 1);
+	}
+
+	@Test
+	void recorridoCompletoHistorialAvanzarTodosYAlmacenamiento() {
+		Usuario admin = usuarios.porUsername("duenio").orElseThrow();
+		String folio = crearBasica();
+		// Edición primero (evento ORDEN_EDITADA en el historial; al editar
+		// las líneas se recrean en RECIBIDO).
+		ordenes.editar(folio, lavado(), null, null, null, operador());
+		ordenes.avanzarTodos(folio, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.EN_PROCESO);
+		ordenes.avanzarTodos(folio, operador());
+		Orden lista = ordenes.porFolio(folio, operador());
+		assertThat(lista.estado()).isEqualTo(EstadoOrden.LISTA);
+		assertThat(lista.completadoAt()).isNotNull();
+
+		// Todos: el paso a ENTREGADO con saldo se rechaza sin avanzar ninguno.
+		assertThatThrownBy(() -> ordenes.avanzarTodos(folio, operador()))
+			.hasMessageContaining("saldo pendiente");
+		assertThat(ordenes.porFolio(folio, operador()).items().get(0).estado())
+			.isEqualTo(EstadoServicio.COMPLETADO);
+
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+				new Dinero(12400)), operador());
+		// 20 días tras completar: el cargo se persiste al intentar avanzar.
+		when(reloj.ahora()).thenReturn(LUNES.plusSeconds(20L * 24 * 3600));
+		assertThatThrownBy(() -> ordenes.avanzarTodos(folio, operador()))
+			.hasMessageContaining("saldo pendiente de $12.00");
+		Orden conCargo = ordenes.porFolio(folio, operador());
+		assertThat(conCargo.almacenamientoDias()).isEqualTo(6);
+		assertThat(conCargo.saldo().centavos()).isEqualTo(1200);
+		// Persistir de nuevo el mismo día no duplica el cargo.
+		ordenes.persistirCargoAlmacenamiento(folio, operador());
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(1200);
+
+		// Cancelar: operador no, admin sí; la segunda vez ya está cancelado.
+		assertThatThrownBy(() -> ordenes.cancelarAlmacenamiento(folio, operador()))
+			.isInstanceOf(com.lavacontrol.shared.AccesoDenegadoException.class);
+		ordenes.cancelarAlmacenamiento(folio, admin);
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isZero();
+		assertThatThrownBy(() -> ordenes.cancelarAlmacenamiento(folio, admin))
+			.hasMessageContaining("ya está cancelado");
+
+		ordenes.avanzarTodos(folio, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.ENTREGADA);
+		// Ya entregado: avanzar todos de nuevo es un no-op seguro.
+		ordenes.avanzarTodos(folio, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.ENTREGADA);
+		// Una reimpresión posterior también queda en el historial.
+		ordenes.reimprimirTicket(folio, com.lavacontrol.ticket.TicketCopy.CLIENTE, operador());
+
+		// Costura rechazada y autorizada también quedan en su historial.
+		Servicio costura = servicio("COSTURA");
+		String conCostura = ordenes.crear(clienteId,
+				List.of(new LineaSolicitada(costura.id(), null, 1, 0, 1, "Ajuste de falda",
+						null, 15000)),
+				null, null, operador());
+		ordenes.rechazarCostura(conCostura, 1, "motivo de prueba", admin);
+		ordenes.autorizarCostura(conCostura, 1, admin);
+
+		List<OrdenService.EventoHistorial> historial = ordenes.historial(folio, operador());
+		assertThat(historial.stream().map(OrdenService.EventoHistorial::titulo))
+			.contains("Cargo de almacenamiento", "Almacenamiento cancelado",
+					"Pago registrado", "Estado de servicio", "Cambio de estado",
+					"Orden editada", "Orden creada", "Ticket");
+		assertThat(historial.stream().map(OrdenService.EventoHistorial::resumen).toList())
+			.anySatisfy(r -> assertThat(r).contains("Ticket Cliente reimpreso"))
+			.anySatisfy(r -> assertThat(r).contains("días = $12.00"))
+			.anySatisfy(r -> assertThat(r).contains("Línea 1"))
+			.anySatisfy(r -> assertThat(r).contains("Recibida → En proceso"));
+		List<OrdenService.EventoHistorial> historialCostura =
+				ordenes.historial(conCostura, operador());
+		assertThat(historialCostura.stream().map(OrdenService.EventoHistorial::titulo))
+			.contains("Costura rechazada", "Costura autorizada");
+	}
+
+	@Test
+	void cancelarAlmacenamientoSinCargoSeRechaza() {
+		String folio = crearBasica();
+		assertThatThrownBy(() -> ordenes.cancelarAlmacenamiento(folio,
+				usuarios.porUsername("duenio").orElseThrow()))
+			.hasMessageContaining("No hay cargo de almacenamiento");
+	}
+
+	@Test
+	void reprocesoVuelveLosCompletadosAEnProceso() {
+		String folio = crearBasica();
+		ordenes.avanzarTodos(folio, operador());
+		ordenes.avanzarTodos(folio, operador());
+		assertThat(ordenes.porFolio(folio, operador()).estado())
+			.isEqualTo(EstadoOrden.LISTA);
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null,
+				usuarios.porUsername("duenio").orElseThrow());
+		Orden reprocesada = ordenes.porFolio(folio, operador());
+		assertThat(reprocesada.estado()).isEqualTo(EstadoOrden.EN_PROCESO);
+		assertThat(reprocesada.items().get(0).estado())
+			.isEqualTo(EstadoServicio.EN_PROCESO);
+	}
+
+	@Test
+	void intencionEfectivoSinRecibidoEsSinPagoYRegistrarNuloExigeMetodo() {
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null,
+				new PagoSolicitado(MetodoPago.EFECTIVO, null), operador());
+		assertThat(ordenes.porFolio(folio, operador()).anticipo().centavos()).isZero();
+		assertThat(ordenes.pagosDe(folio, operador())).isEmpty();
+		assertThatThrownBy(() -> ordenes.registrarPago(folio, null, operador()))
+			.hasMessageContaining("Elija el método de pago");
+	}
+
+	@Test
+	void historialMuestraTicketFallidoEnLlano() {
+		String folio = crearBasica();
+		jdbc.sql("""
+				INSERT INTO evento_auditoria
+				  (entidad, entidad_id, accion, actor_id, ocurrido_at, antes, despues,
+				   hash_anterior, hash_actual)
+				VALUES ('TICKET', :folio, 'TICKET_FALLIDO', :actor, 123, 'null', :despues, 'x', 'y')
+				""")
+			.param("folio", folio)
+			.param("actor", operador().id())
+			.param("despues", "{\"copia\":\"CLIENTE\",\"estado\":\"FALLIDO\"}")
+			.update();
+		List<OrdenService.EventoHistorial> historial = ordenes.historial(folio, operador());
+		assertThat(historial.stream().map(OrdenService.EventoHistorial::resumen).toList())
+			.anySatisfy(r -> assertThat(r).contains("Ticket Cliente fallido"));
+	}
+
+	@Test
+	void elHistorialNoSeTruncaPorEventosAjenosPosteriores() {
+		String folio = crearBasica();
+		// Más de 200 eventos ajenos posteriores (la truncación global vieja
+		// —buscar 200 globales y filtrar en memoria— los ocultaba).
+		for (int i = 0; i < 210; i++) {
+			auditoria.registrar("ORDEN", "LAV-2026-999999", "ORDEN_CREADA",
+					operador().id(), null, java.util.Map.of("total_centavos", 1L));
+		}
+		List<OrdenService.EventoHistorial> historial = ordenes.historial(folio, operador());
+		assertThat(historial.stream().map(OrdenService.EventoHistorial::titulo))
+			.contains("Orden creada");
+		assertThat(historial.stream().map(OrdenService.EventoHistorial::resumen).toList())
+			.anySatisfy(r -> assertThat(r).contains("Total $124.00"));
+	}
+
+	@Test
+	void editarTrasReprocesoConservaElCargoPersistido() {
+		Usuario admin = usuarios.porUsername("duenio").orElseThrow();
+		String folio = crearBasica();
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(folio, EstadoOrden.LISTA, null, operador());
+		ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+				new Dinero(12400)), operador());
+		// Cargo persistido al intentar entregar 20 días después (6 × $2).
+		when(reloj.ahora()).thenReturn(LUNES.plusSeconds(20L * 24 * 3600));
+		assertThatThrownBy(() -> ordenes.avanzarItem(folio, 1, operador()))
+			.hasMessageContaining("saldo pendiente de $12.00");
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(1200);
+
+		// Reproceso admin y edición sin pago nuevo: el cargo se conserva.
+		ordenes.cambiarEstado(folio, EstadoOrden.EN_PROCESO, null, admin);
+		Orden editada = ordenes.editar(folio, lavado(), null, null, null, operador());
+		assertThat(editada.almacenamiento().centavos()).isEqualTo(1200);
+		assertThat(editada.almacenamientoDias()).isEqualTo(6);
+		assertThat(editada.anticipo().centavos()).isEqualTo(12400);
+		assertThat(editada.saldo().centavos()).isEqualTo(1200);
+		assertThat(editada.total().centavos()).isEqualTo(12400);
+
+		// Cancelar (admin): el cargo sale del saldo una sola vez.
+		ordenes.cancelarAlmacenamiento(folio, admin);
+		Orden cancelado = ordenes.porFolio(folio, operador());
+		assertThat(cancelado.saldo().centavos()).isZero();
+		assertThat(cancelado.almacenamiento().centavos()).isZero();
+		assertThatThrownBy(() -> ordenes.cancelarAlmacenamiento(folio, admin))
+			.hasMessageContaining("ya está cancelado");
+	}
+
+	@Test
+	void elHistorialLimitaLaVistaACienEventosDeLaOrden() {
+		String folio = crearBasica();
+		for (int i = 0; i < 105; i++) {
+			ordenes.registrarPago(folio, new PagoSolicitado(MetodoPago.TARJETA,
+					new Dinero(1)), operador());
+		}
+		List<OrdenService.EventoHistorial> historial = ordenes.historial(folio, operador());
+		assertThat(historial).hasSize(100);
+		assertThat(historial.get(0).titulo()).isEqualTo("Pago registrado");
 	}
 
 	private String crearBasica() {

@@ -161,13 +161,19 @@ public class OrdenService {
 		}
 		return ordenes.buscar(recortar(folio), ClienteService.normalizarNombre(limpio),
 				ClienteService.soloDigitos(limpio), estadoBuscado, creadoDesde, creadoHasta,
-				secadoPendiente, costuraPendiente, LIMITE_BUSQUEDA);
+				secadoPendiente, costuraPendiente, LIMITE_BUSQUEDA).stream()
+			.map(fila -> {
+				var cargo = cargoAlmacenamiento(fila.orden());
+				return fila.conAlmacenamiento(cargo.dias(), cargo.centavos());
+			})
+			.toList();
 	}
 
 	/** Conteos y alertas del Panel del día (Tanda B). */
 	public record ConteosPanel(int ordenesHoy, int recibidasHoy, int enProcesoHoy,
 			int listasHoy, int secadosPorPesar, int costurasPorAutorizar,
-			int ticketsProblematicos, String primerFolioTicketProblematico) {
+			int ticketsProblematicos, String primerFolioTicketProblematico,
+			int pagadasHoy, int pendientesPagoHoy) {
 	}
 
 	/**
@@ -187,7 +193,7 @@ public class OrdenService {
 		return new ConteosPanel(conteos.ordenesHoy(), conteos.recibidasHoy(),
 				conteos.enProcesoHoy(), conteos.listasHoy(), conteos.secadosPorPesar(),
 				conteos.costurasPorAutorizar(), problematicos.total(),
-				problematicos.primerFolio());
+				problematicos.primerFolio(), conteos.pagadasHoy(), conteos.pendientesPagoHoy());
 	}
 
 	/** Si la orden tiene líneas de costura pendientes de autorización (§10). */
@@ -646,7 +652,7 @@ public class OrdenService {
 				new Dinero(domicilio.centavos()), domicilio.metros(), domicilio.detalle(),
 				calculada.iva(), calculada.total(), anticipo,
 				calculada.total().menos(anticipo),
-				actor.id(), 0, textoONulo(notas), List.of());
+				actor.id(), 0, textoONulo(notas), null, Dinero.CERO, 0, false, List.of());
 		long ordenId = ordenes.insertar(orden);
 
 		for (OrdenItem item : aItems(ordenId, resueltas, calculada, actor, Map.of(),
@@ -696,8 +702,13 @@ public class OrdenService {
 				orden.saldo().centavos());
 		orden.estado().exigirTransicion(destino, actor.rol(), recortar(motivo), guardas);
 
-		int filas = ordenes.actualizarEstado(orden.id(), destino, reloj.ahora().toEpochMilli(),
-				orden.version());
+		// ADR-062: el atajo sincroniza los ítems en bloque (con su auditoría
+		// por servicio) dentro de la misma transacción.
+		sincronizarItemsSegunDestino(orden, destino, actor);
+		long ahoraMillis = reloj.ahora().toEpochMilli();
+		int filas = destino == EstadoOrden.LISTA
+				? ordenes.fijarCompletada(orden.id(), ahoraMillis, orden.version())
+				: ordenes.actualizarEstado(orden.id(), destino, ahoraMillis, orden.version());
 		if (filas != 1) {
 			throw new ConflictoException(
 					"La orden cambió mientras se actualizaba: vuelva a intentarlo.");
@@ -713,6 +724,430 @@ public class OrdenService {
 		auditoria.registrar(ENTIDAD, orden.folio(), "ORDEN_ESTADO", actor.id(), antes, despues);
 
 		return ordenes.porFolio(limpio).orElseThrow();
+	}
+
+	// --------------------------------------------------- estados por servicio (ADR-062)
+
+	/** Un evento del historial cronológico del detalle. */
+	public record EventoHistorial(Instant ocurridoAt, String actorNombre, String titulo,
+			String resumen) {
+	}
+
+	/**
+	 * Avanza un servicio un paso en la secuencia
+	 * RECIBIDO→EN_PROCESO→COMPLETADO→ENTREGADO (escaneo del folio), con
+	 * auditoría {@code SERVICIO_ESTADO} y sincronización de la orden:
+	 * primer avance a EN_PROCESO mueve la orden, todos completados la
+	 * pasan a LISTA (fijando {@code completado_at}) y todos entregados la
+	 * pasan a ENTREGADA. Avanzar a ENTREGADO exige saldo 0 —persistiendo
+	 * antes el cargo de almacenamiento si aplica—, igual que la entrega de
+	 * la orden. Los ítems de una orden CANCELADA no avanzan.
+	 */
+	public void avanzarItem(String folio, int linea, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "avanzar estados por servicio");
+		Orden orden = ordenPorFolio(folio);
+		if (orden.estado() == EstadoOrden.CANCELADA) {
+			throw new ReglaNegocioException(
+					"La orden está cancelada: sus servicios no avanzan.");
+		}
+		OrdenItem item = itemDeLinea(orden, linea);
+		EstadoServicio siguiente = item.estado().siguiente()
+			.orElseThrow(() -> new ReglaNegocioException(
+					"La línea " + linea + " ya está entregada."));
+		if (siguiente == EstadoServicio.ENTREGADO) {
+			persistirCargoAlmacenamiento(folio, actor);
+			orden = ordenPorFolio(folio);
+			item = itemDeLinea(orden, linea);
+			if (orden.saldo().centavos() > 0) {
+				throw new ReglaNegocioException("Esta nota tiene un saldo pendiente de "
+						+ pesosTexto(orden.saldo().centavos())
+						+ ". Regístrelo antes de entregar.");
+			}
+		}
+		Orden ordenActual = orden;
+		OrdenItem itemFinal = item;
+		EstadoServicio destinoItem = siguiente;
+		transaccion.execute(s -> {
+			ordenes.actualizarEstadoItem(itemFinal.id(), destinoItem);
+			auditarServicioEstado(ordenActual, itemFinal, destinoItem, actor);
+			List<EstadoServicio> estados = ordenActual.items().stream()
+				.map(i -> i.linea() == linea ? destinoItem : i.estado()).toList();
+			sincronizarOrdenDesdeItems(ordenActual, estados, actor);
+			return null;
+		});
+	}
+
+	/**
+	 * Avanza cada servicio un paso en una acción («Avanzar todos»): si
+	 * algún paso llevara a ENTREGADO con saldo pendiente, persiste primero
+	 * el cargo de almacenamiento y rechaza sin avanzar ninguno.
+	 */
+	public void avanzarTodos(String folio, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "avanzar estados por servicio");
+		Orden orden = ordenPorFolio(folio);
+		if (orden.estado() == EstadoOrden.CANCELADA) {
+			throw new ReglaNegocioException(
+					"La orden está cancelada: sus servicios no avanzan.");
+		}
+		boolean algunoAEntregado = orden.items().stream()
+			.anyMatch(i -> i.estado() == EstadoServicio.COMPLETADO);
+		if (algunoAEntregado) {
+			persistirCargoAlmacenamiento(folio, actor);
+			orden = ordenPorFolio(folio);
+			if (orden.saldo().centavos() > 0) {
+				throw new ReglaNegocioException("Esta nota tiene un saldo pendiente de "
+						+ pesosTexto(orden.saldo().centavos())
+						+ ". Regístrelo antes de entregar.");
+			}
+		}
+		Orden ordenActual = orden;
+		transaccion.execute(s -> {
+			List<EstadoServicio> estados = new ArrayList<>();
+			for (OrdenItem item : ordenActual.items()) {
+				var siguiente = item.estado().siguiente();
+				if (siguiente.isEmpty()) {
+					estados.add(item.estado());
+					continue;
+				}
+				ordenes.actualizarEstadoItem(item.id(), siguiente.get());
+				auditarServicioEstado(ordenActual, item, siguiente.get(), actor);
+				estados.add(siguiente.get());
+			}
+			sincronizarOrdenDesdeItems(ordenActual, estados, actor);
+			return null;
+		});
+	}
+
+	/** La línea por su número, o 404 si no existe en la orden. */
+	private static OrdenItem itemDeLinea(Orden orden, int linea) {
+		return orden.items().stream()
+			.filter(candidata -> candidata.linea() == linea)
+			.findFirst()
+			.orElseThrow(() -> new NoEncontradoException("Línea no encontrada."));
+	}
+
+	/** Audita un avance granular con línea, descripción y ambos estados. */
+	private void auditarServicioEstado(Orden orden, OrdenItem item, EstadoServicio destino,
+			Usuario actor) {
+		Map<String, Object> antes = new LinkedHashMap<>();
+		antes.put("linea", item.linea());
+		antes.put("descripcion", item.descripcion());
+		antes.put("estado_antes", item.estado().etiqueta());
+		Map<String, Object> despues = new LinkedHashMap<>(antes);
+		despues.put("estado_antes", item.estado().etiqueta());
+		despues.put("estado_despues", destino.etiqueta());
+		auditoria.registrar(ENTIDAD, orden.folio(), "SERVICIO_ESTADO", actor.id(), antes,
+				despues);
+	}
+
+	/** Sincroniza el estado de la orden desde los estados de sus ítems. */
+	private void sincronizarOrdenDesdeItems(Orden orden, List<EstadoServicio> estados,
+			Usuario actor) {
+		boolean todosEntregados = estados.stream().allMatch(e -> e == EstadoServicio.ENTREGADO);
+		boolean todosCompletados = !estados.isEmpty() && estados.stream()
+			.allMatch(e -> e == EstadoServicio.COMPLETADO || e == EstadoServicio.ENTREGADO)
+			&& estados.stream().anyMatch(e -> e == EstadoServicio.COMPLETADO);
+		EstadoOrden destino = null;
+		if (todosEntregados) {
+			destino = EstadoOrden.ENTREGADA;
+		}
+		else if (todosCompletados && orden.estado() != EstadoOrden.LISTA) {
+			destino = EstadoOrden.LISTA;
+		}
+		else if (orden.estado() == EstadoOrden.RECIBIDA
+				&& estados.stream().anyMatch(e -> e != EstadoServicio.RECIBIDO)) {
+			destino = EstadoOrden.EN_PROCESO;
+		}
+		if (destino == null || orden.estado() == destino) {
+			return;
+		}
+		long ahora = reloj.ahora().toEpochMilli();
+		int filas = destino == EstadoOrden.LISTA
+				? ordenes.fijarCompletada(orden.id(), ahora, orden.version())
+				: ordenes.actualizarEstado(orden.id(), destino, ahora, orden.version());
+		if (filas != 1) {
+			throw new ConflictoException(
+					"La orden cambió mientras se actualizaba: vuelva a intentarlo.");
+		}
+		Map<String, Object> antes = new LinkedHashMap<>();
+		antes.put("estado", orden.estado().name());
+		Map<String, Object> despues = new LinkedHashMap<>();
+		despues.put("estado", destino.name());
+		auditoria.registrar(ENTIDAD, orden.folio(), "ORDEN_ESTADO", actor.id(), antes, despues);
+	}
+
+	/**
+	 * Sincroniza los ítems en bloque para los atajos de un clic del detalle
+	 * (ADR-062): procesar pasa RECIBIDO→EN_PROCESO; marcar lista exige y
+	 * sincroniza COMPLETADO (pasando por EN_PROCESO si hace falta); entregar
+	 * marca ENTREGADO; el reproceso vuelve COMPLETADO→EN_PROCESO. Cada paso
+	 * audita {@code SERVICIO_ESTADO}. Cancelar no toca los ítems.
+	 */
+	private void sincronizarItemsSegunDestino(Orden orden, EstadoOrden destino,
+			Usuario actor) {
+		EstadoServicio objetivo = switch (destino) {
+			case EN_PROCESO -> EstadoServicio.EN_PROCESO;
+			case LISTA -> EstadoServicio.COMPLETADO;
+			case ENTREGADA -> EstadoServicio.ENTREGADO;
+			default -> null;
+		};
+		if (objetivo == null) {
+			return;
+		}
+		for (OrdenItem item : orden.items()) {
+			EstadoServicio actual = item.estado();
+			while (actual != objetivo) {
+				EstadoServicio siguiente;
+				if (objetivo == EstadoServicio.EN_PROCESO
+						&& actual == EstadoServicio.COMPLETADO) {
+					siguiente = EstadoServicio.EN_PROCESO;
+				}
+				else if (actual.siguiente().isPresent()
+						&& actual.siguiente().get().ordinal() <= objetivo.ordinal()) {
+					siguiente = actual.siguiente().get();
+				}
+				else {
+					break;
+				}
+				ordenes.actualizarEstadoItem(item.id(), siguiente);
+				auditarServicioEstado(orden, item, siguiente, actor);
+				actual = siguiente;
+			}
+		}
+	}
+
+	// ------------------------------------------------------- almacenamiento (ADR-062)
+
+	/** Cargo de almacenamiento calculado hoy para la orden (sin persistir). */
+	public CalculadoraAlmacenamiento.Cargo cargoAlmacenamiento(Orden orden) {
+		return CalculadoraAlmacenamiento.calcular(orden.completadoAt(), hoy(),
+				configuracion.zona(), orden.almacenamientoCancelado(), orden.estado());
+	}
+
+	/**
+	 * Persiste el cargo de almacenamiento vigente (si hay días cobrables
+	 * nuevos) sumándolo al saldo, con auditoría
+	 * {@code ALMACENAMIENTO_CARGADO}. Si ya estaba persistido el mismo
+	 * monto no duplica; solo suma los días nuevos desde el último intento.
+	 * Devuelve el cargo total calculado.
+	 */
+	public CalculadoraAlmacenamiento.Cargo persistirCargoAlmacenamiento(String folio,
+			Usuario actor) {
+		exigirOperadorOAdministrador(actor, "cobrar el almacenamiento");
+		Orden orden = ordenPorFolio(folio);
+		CalculadoraAlmacenamiento.Cargo cargo = cargoAlmacenamiento(orden);
+		if (orden.almacenamientoCancelado() || cargo.dias() <= 0) {
+			return cargo;
+		}
+		int diasPersistidos = orden.almacenamientoDias();
+		if (cargo.dias() <= diasPersistidos) {
+			return new CalculadoraAlmacenamiento.Cargo(diasPersistidos,
+					orden.almacenamiento().centavos());
+		}
+		long centavosNuevos = cargo.centavos() - orden.almacenamiento().centavos();
+		Dinero nuevoSaldo = orden.saldo().mas(new Dinero(centavosNuevos));
+		transaccion.execute(s -> {
+			int filas = ordenes.actualizarAlmacenamiento(orden.id(),
+					new Dinero(cargo.centavos()), cargo.dias(), false, nuevoSaldo,
+					reloj.ahora().toEpochMilli(), orden.version());
+			if (filas != 1) {
+				throw new ConflictoException(
+						"La orden cambió mientras se cobraba el almacenamiento: "
+								+ "vuelva a intentarlo.");
+			}
+			Map<String, Object> antes = new LinkedHashMap<>();
+			antes.put("dias", diasPersistidos);
+			antes.put("monto_centavos", orden.almacenamiento().centavos());
+			antes.put("saldo_centavos", orden.saldo().centavos());
+			Map<String, Object> despues = new LinkedHashMap<>(antes);
+			despues.put("dias", cargo.dias());
+			despues.put("monto_centavos", cargo.centavos());
+			despues.put("saldo_centavos", nuevoSaldo.centavos());
+			auditoria.registrar(ENTIDAD, orden.folio(), "ALMACENAMIENTO_CARGADO", actor.id(),
+					antes, despues);
+			return null;
+		});
+		return cargo;
+	}
+
+	/**
+	 * Cancela el cargo de almacenamiento (solo Administrador, sin motivo):
+	 * marca {@code almacenamiento_cancelado}, deja el cargo en 0 y recalcula
+	 * el saldo quitando lo persistido, con auditoría
+	 * {@code ALMACENAMIENTO_CANCELADO}.
+	 */
+	public void cancelarAlmacenamiento(String folio, Usuario actor) {
+		exigirAdministrador(actor, "cancelar el almacenamiento");
+		Orden orden = ordenPorFolio(folio);
+		if (orden.almacenamientoCancelado()) {
+			throw new ReglaNegocioException(
+					"El almacenamiento de esta orden ya está cancelado.");
+		}
+		CalculadoraAlmacenamiento.Cargo cargo = cargoAlmacenamiento(orden);
+		long montoPersistido = orden.almacenamiento().centavos();
+		long montoRef = montoPersistido > 0 ? montoPersistido : cargo.centavos();
+		int diasRef = montoPersistido > 0 ? orden.almacenamientoDias() : cargo.dias();
+		if (montoRef <= 0) {
+			throw new ReglaNegocioException(
+					"No hay cargo de almacenamiento para cancelar.");
+		}
+		transaccion.execute(s -> {
+			Dinero nuevoSaldo = orden.saldo().menos(new Dinero(montoPersistido));
+			int filas = ordenes.actualizarAlmacenamiento(orden.id(), Dinero.CERO, 0, true,
+					nuevoSaldo, reloj.ahora().toEpochMilli(), orden.version());
+			if (filas != 1) {
+				throw new ConflictoException(
+						"La orden cambió mientras se cancelaba el almacenamiento: "
+								+ "vuelva a intentarlo.");
+			}
+			Map<String, Object> antes = new LinkedHashMap<>();
+			antes.put("dias", diasRef);
+			antes.put("monto_centavos", montoRef);
+			antes.put("saldo_centavos", orden.saldo().centavos());
+			Map<String, Object> despues = new LinkedHashMap<>();
+			despues.put("dias", 0);
+			despues.put("monto_centavos", 0L);
+			despues.put("saldo_centavos", nuevoSaldo.centavos());
+			auditoria.registrar(ENTIDAD, orden.folio(), "ALMACENAMIENTO_CANCELADO",
+					actor.id(), antes, despues);
+			return null;
+		});
+	}
+
+	// ------------------------------------------------------------ historial (ADR-062)
+
+	/**
+	 * Reconstrucción cronológica de la orden desde {@code evento_auditoria}
+	 * (entidades ORDEN y TICKET del folio), en orden inverso, con actor y
+	 * resumen antes→después en lenguaje llano —sin hashes ni tecnicismos—.
+	 */
+	public List<EventoHistorial> historial(String folio, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "consultar el historial");
+		Orden orden = ordenPorFolio(folio);
+		// Consulta por entidad+folio en SQL (sin truncado global por eventos
+		// ajenos, M2); el despliegue muestra los 100 más recientes de la orden.
+		List<com.lavacontrol.audit.AuditoriaFila> filas = new ArrayList<>();
+		for (String entidad : List.of(ENTIDAD, "TICKET")) {
+			filas.addAll(auditoria.porEntidadYId(entidad, orden.folio(), 100));
+		}
+		filas.sort((a, b) -> Long.compare(b.evento().id(), a.evento().id()));
+		if (filas.size() > 100) {
+			filas = new ArrayList<>(filas.subList(0, 100));
+		}
+		return filas.stream().map(this::historialDe).toList();
+	}
+
+	/** Traduce un evento de auditoría a título y resumen legibles. */
+	private EventoHistorial historialDe(com.lavacontrol.audit.AuditoriaFila fila) {
+		var evento = fila.evento();
+		String actorNombre = fila.actorNombre() == null ? "Sistema" : fila.actorNombre();
+		String antes = evento.antes();
+		String despues = evento.despues();
+		String titulo;
+		String resumen;
+		switch (evento.accion()) {
+			case "ORDEN_CREADA" -> {
+				titulo = "Orden creada";
+				resumen = "Total " + pesosTexto(numero(despues, "total_centavos", 0L))
+						+ " · Saldo " + pesosTexto(numero(despues, "saldo_centavos", 0L));
+			}
+			case "ORDEN_EDITADA" -> {
+				titulo = "Orden editada";
+				long lineas = despues == null ? 0
+						: despues.split("\"linea\"", -1).length - 1;
+				resumen = "Total " + pesosTexto(numero(antes, "total_centavos", 0L)) + " → "
+						+ pesosTexto(numero(despues, "total_centavos", 0L)) + " · Saldo "
+						+ pesosTexto(numero(antes, "saldo_centavos", 0L)) + " → "
+						+ pesosTexto(numero(despues, "saldo_centavos", 0L)) + " · " + lineas
+						+ " líneas";
+			}
+			case "ORDEN_ESTADO" -> {
+				titulo = "Cambio de estado";
+				resumen = etiquetaEstado(texto(antes, "estado")) + " → "
+						+ etiquetaEstado(texto(despues, "estado"));
+			}
+			case "SERVICIO_ESTADO" -> {
+				titulo = "Estado de servicio";
+				resumen = "Línea " + numero(despues, "linea", 0L) + " "
+						+ texto(despues, "descripcion") + ": "
+						+ texto(despues, "estado_antes") + " → "
+						+ texto(despues, "estado_despues");
+			}
+			case "COSTURA_AUTORIZADA", "COSTURA_RECHAZADA" -> {
+				titulo = evento.accion().equals("COSTURA_AUTORIZADA")
+						? "Costura autorizada" : "Costura rechazada";
+				resumen = "Línea " + numero(despues, "linea", 0L) + " "
+						+ texto(despues, "descripcion");
+			}
+			case "PAGO_REGISTRADO" -> {
+				titulo = "Pago registrado";
+				resumen = "Pago " + pesosTexto(numero(despues, "pago_centavos", 0L)) + " · Saldo "
+						+ pesosTexto(numero(antes, "saldo_centavos", 0L)) + " → "
+						+ pesosTexto(numero(despues, "saldo_centavos", 0L));
+			}
+			case "ALMACENAMIENTO_CARGADO" -> {
+				titulo = "Cargo de almacenamiento";
+				resumen = numero(despues, "dias", 0L) + " días = "
+						+ pesosTexto(numero(despues, "monto_centavos", 0L)) + " · Saldo "
+						+ pesosTexto(numero(despues, "saldo_centavos", 0L));
+			}
+			case "ALMACENAMIENTO_CANCELADO" -> {
+				titulo = "Almacenamiento cancelado";
+				resumen = "Se canceló el cargo de "
+						+ pesosTexto(numero(antes, "monto_centavos", 0L)) + " · Saldo "
+						+ pesosTexto(numero(despues, "saldo_centavos", 0L));
+			}
+			case "TICKET_IMPRESO", "TICKET_FALLIDO", "TICKET_REIMPRESO" -> {
+				titulo = "Ticket";
+				String copia = texto(despues, "copia");
+				try {
+					copia = com.lavacontrol.ticket.TicketCopy.valueOf(copia).etiqueta();
+				}
+				catch (IllegalArgumentException ex) {
+					copia = "copia";
+				}
+				resumen = "Ticket " + copia + " " + switch (evento.accion()) {
+					case "TICKET_IMPRESO" -> "impreso";
+					case "TICKET_FALLIDO" -> "fallido";
+					default -> "reimpreso";
+				};
+			}
+			default -> {
+				titulo = evento.accion().replace('_', ' ').toLowerCase(java.util.Locale.ROOT);
+				resumen = "";
+			}
+		}
+		return new EventoHistorial(evento.ocurridoAt(), actorNombre, titulo, resumen);
+	}
+
+	/** Etiqueta llana de un estado de orden guardado como enum. */
+	private static String etiquetaEstado(String nombre) {
+		try {
+			return EstadoOrden.valueOf(nombre).etiqueta();
+		}
+		catch (IllegalArgumentException ex) {
+			return nombre == null ? "" : nombre;
+		}
+	}
+
+	/** Extrae un campo texto del JSON guardado (sin exponer tecnicismos). */
+	private static String texto(String json, String clave) {
+		if (json == null) {
+			return "";
+		}
+		var m = java.util.regex.Pattern
+			.compile("\"" + clave + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+		return m.find() ? m.group(1) : "";
+	}
+
+	/** Extrae un campo numérico del JSON guardado; ausente = respaldo. */
+	private static long numero(String json, String clave, long respaldo) {
+		if (json == null) {
+			return respaldo;
+		}
+		var m = java.util.regex.Pattern
+			.compile("\"" + clave + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+		return m.find() ? Long.parseLong(m.group(1)) : respaldo;
 	}
 
 	/**
@@ -816,16 +1251,21 @@ public class OrdenService {
 				orden.anticipo());
 		long anticipoTotal = orden.anticipo().centavos()
 				+ (pagoAplicado == null ? 0 : pagoAplicado.aplicado().centavos());
-		// Fase 2: los pagos existentes se conservan; si el nuevo total baja
-		// de lo ya pagado no se guarda nada.
-		if (anticipoTotal > calculada.total().centavos()) {
+		// Fase 2/ADR-062: los pagos existentes se conservan y el cargo de
+		// almacenamiento ya persistido se suma al cobrable (M3: no se pierde
+		// al editar tras un reproceso; cancelado no suma). La guarda contra
+		// lo ya pagado se evalúa contra esa misma suma.
+		long cargoPersistido = orden.almacenamientoCancelado() ? 0
+				: orden.almacenamiento().centavos();
+		long totalCobrable = calculada.total().centavos() + cargoPersistido;
+		if (anticipoTotal > totalCobrable) {
 			throw new ReglaNegocioException("El total de la orden ("
-					+ pesosTexto(calculada.total().centavos())
+					+ pesosTexto(totalCobrable)
 					+ ") es menor que lo ya pagado (" + pesosTexto(anticipoTotal)
 					+ "): corrija las líneas o quite el pago nuevo.");
 		}
 		Dinero anticipo = new Dinero(anticipoTotal);
-		Dinero saldo = calculada.total().menos(anticipo);
+		Dinero saldo = new Dinero(totalCobrable).menos(anticipo);
 		// ADR-057: la fecha de la orden no cambia al editar (§14), así que la
 		// regla usa la persistida y se decide ANTES de tocar los ítems.
 		validarEntregaHoy(orden.fechaEntregaEstimada(), resueltas);
@@ -1354,7 +1794,7 @@ public class OrdenService {
 					calculadaLinea.pesoFacturable(), resuelta.solicitada().cargas(),
 					precioUnitario(resuelta), resuelta.calculable().multiplicador(),
 					calculadaLinea.subtotal(), calculadaLinea.iva(),
-					ahorroLinea > 0, new Dinero(ahorroLinea),
+					ahorroLinea > 0, new Dinero(ahorroLinea), EstadoServicio.RECIBIDO,
 					autorizadoPor(resuelta, previos.get(i + 1), calculadaLinea, actor),
 					textoONulo(resuelta.solicitada().observaciones())));
 		}

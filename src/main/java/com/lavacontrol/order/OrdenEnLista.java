@@ -9,5 +9,11 @@ package com.lavacontrol.order;
  * fila.
  */
 public record OrdenEnLista(Orden orden, String clienteNombre, String clienteTelefono,
-		boolean costuraPendiente) {
+		boolean costuraPendiente, int almacenamientoDias, long almacenamientoCentavos) {
+
+	/** La misma fila con el cargo de almacenamiento calculado (ADR-062). */
+	public OrdenEnLista conAlmacenamiento(int dias, long centavos) {
+		return new OrdenEnLista(orden, clienteNombre, clienteTelefono, costuraPendiente,
+				dias, centavos);
+	}
 }
