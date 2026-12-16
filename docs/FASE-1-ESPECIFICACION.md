@@ -18,7 +18,8 @@ autorizar costura, y todo cambio queda auditado.
 
 **Fuera de alcance de la Fase 1** (no implementar todavía):
 
-- Pagos, anticipos, saldos, devoluciones y promoción aplicada (Fase 2).
+- Devoluciones y caja (Fase 2). Los pagos con anticipo/saldo y la promoción
+  de miércoles llegaron en el primer corte de Fase 2 (ADR-060, §7.1).
 - Calculadora de domicilio (Fase 2); el servicio existe en catálogo, pero no
   se captura distancia.
 - Caja, turnos, arqueo (Fase 2).
@@ -598,14 +599,30 @@ PRECIO_VARIABLE:
   pieza, `peso_gramos = 0` y manda `cantidad`. En `PRECIO_VARIABLE`,
   `cantidad = 1` y el monto va en `precio_unitario_centavos`.
 - `subtotal_orden = suma(subtotal de líneas)`.
-- `total = subtotal_orden − ahorro_promocion + domicilio` (ahorro y domicilio
-  en 0 durante Fase 1).
+- `total = subtotal_orden − ahorro_promocion + domicilio` (el domicilio ya
+  se cobra desde ADR-055; el ahorro llega con la promoción siguiente).
+- **Promoción de miércoles (Fase 2, ADR-060)**: solo líneas del servicio
+  `LAVADO` (con `permite_promocion` y fila `promocion` activa: $18.00/kg,
+  día 3 —miércoles—, `requiere_pago_anticipado=1` desde V2), solo si la
+  fecha del negocio es miércoles, el método es `EFECTIVO` o
+  `TRANSFERENCIA` y el pago anticipado cubre el total **ya con** promo.
+  Ahorro por línea:
+  `(precioKg − precioPromoKg) × pesoFacturable / 1000` con `roundHalfUp`,
+  guardado en `promocion_id`, `ahorro_promocion_centavos` y por línea en
+  `orden_item.promocion_aplicada/ahorro_centavos`. Express nunca entra;
+  sin pago total anticipado no hay promo y un pago posterior no la aplica
+  retroactivamente.
 - `iva_centavos = roundHalfUp(total * 16, 116)`; es informativo y **no** se
   suma al total.
 - `orden_item.iva_centavos` se calcula por línea solo para el detalle del
   ticket; el IVA que se reporta es el de la orden y **no** se obtiene sumando
   las líneas (evita diferencias de redondeo).
-- `saldo = total − anticipo` (anticipo 0 en Fase 1).
+- `saldo = total − anticipo` (Fase 2: el anticipo es la suma de la tabla
+  inmutable `pago` de V10; en efectivo, `cambio = recibido − monto` lo
+  calcula el servidor y `recibido < monto` se rechaza; pago mayor que el
+  total —ya con promo— también, sin consumir folio. En edición los pagos
+  previos se conservan y un total nuevo menor que lo pagado se rechaza;
+  el detalle registra pagos posteriores sobre el saldo).
 - Se rechaza cualquier línea con `subtotal <= 0`.
 
 ### 7.1.1 Validaciones obligatorias por línea
@@ -728,8 +745,8 @@ Reglas:
 
 | Copia | Contenido |
 |---|---|
-| `CLIENTE` | Nombre del negocio, **su dirección y teléfono de contacto** y su lema (como la nota física; **sin dirección ni teléfono del cliente**), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, `TOTAL`, `IVA incluido 16%` informativo, fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
-| `CONTROL` | Nombre y lema del negocio (sin dirección ni teléfono del negocio), datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
+| `CLIENTE` | Nombre del negocio, **su dirección y teléfono de contacto** y su lema (como la nota física; **sin dirección ni teléfono del cliente**), folio a doble ancho, fecha, cliente (solo nombre), líneas con precio, renglón «Servicio a domicilio» si hay cargo, renglón «Promoción miércoles» negativo si hay ahorro (Fase 2), `TOTAL`, `IVA incluido 16%` informativo, «Anticipo» y «Saldo» con marca «PAGADO» si el saldo es 0 habiendo pago (Fase 2), fecha de entrega y leyenda de 15 días (ADR-055). **En Fase 1 no muestra ahorro, anticipo ni saldo** (valen 0) |
+| `CONTROL` | Nombre y lema del negocio (sin dirección ni teléfono del negocio), datos completos del cliente (Nombre / Domicilio / Teléfono), detalle de líneas y domicilio, promoción/anticipo/saldo como en CLIENTE, folio resaltado, operadora, hora, estado, notas internas y detalle de planchado (piezas normal/grande/especial) |
 | `CANASTA` | Sin encabezado del negocio: el folio resaltado es su primer elemento prominente, luego el nombre del cliente y los servicios **sin precios** (sin observaciones, sin fecha estimada ni casilla; ADR-055) |
 
 Ninguna copia muestra el desglose del cálculo de domicilio (km, litros,
