@@ -100,12 +100,16 @@ class PdfTicketPrinterTest {
 			impresora.print(documentoEjemplo(), copia);
 			java.util.Map<String, Float> tamanos = tamanosPorTexto(archivo(copia.name()));
 
-			assertThat(tamanos).as("%s: folio extraíble", copia)
-				.containsKey("LAV-2026-000001");
-			// Destacado = doble de la celda, mayor que el texto normal.
-			assertThat(tamanos.get("LAV-2026-000001"))
-				.as("%s: folio a doble tamaño", copia)
-				.isCloseTo(2 * celda, within(0.05f))
+			// El fragmento extraído es la línea «Folio: …» completa.
+			String claveFolio = tamanos.keySet().stream()
+				.filter(clave -> clave.contains("LAV-2026-000001"))
+				.findFirst().orElse(null);
+			assertThat(claveFolio).as("%s: folio extraíble con etiqueta", copia)
+				.isNotNull();
+			// Destacado legible en 80 mm: ≥14pt y mayor que el cuerpo.
+			assertThat(tamanos.get(claveFolio))
+				.as("%s: folio grande y legible", copia)
+				.isGreaterThanOrEqualTo(14f)
 				.isGreaterThan(celda + 0.05f);
 		}
 	}

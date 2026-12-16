@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -254,6 +255,54 @@ public class JdbcCatalogoRepository implements CatalogoRepository {
 			.param("id", id)
 			.param("activo", activo ? 1 : 0)
 			.update();
+	}
+
+	@Override
+	public Optional<Promocion> promocionActiva(long servicioId, int diaSemana,
+			LocalDate fecha) {
+		return jdbc.sql("""
+				SELECT id, nombre, dia_semana, servicio_id,
+				       precio_promocional_kg_centavos, requiere_pago_anticipado,
+				       vigente_desde, vigente_hasta, activo
+				FROM promocion
+				WHERE servicio_id = :servicioId AND dia_semana = :dia AND activo = 1
+				  AND vigente_desde <= :fecha
+				  AND (vigente_hasta IS NULL OR vigente_hasta >= :fecha)
+				ORDER BY id DESC
+				LIMIT 1
+				""")
+			.param("servicioId", servicioId)
+			.param("dia", diaSemana)
+			.param("fecha", fecha.toString())
+			.query((rs, fila) -> new Promocion(rs.getLong("id"), rs.getString("nombre"),
+					rs.getInt("dia_semana"), rs.getLong("servicio_id"),
+					rs.getLong("precio_promocional_kg_centavos"),
+					rs.getInt("requiere_pago_anticipado") == 1,
+					LocalDate.parse(rs.getString("vigente_desde")),
+					rs.getString("vigente_hasta") == null ? null
+							: LocalDate.parse(rs.getString("vigente_hasta")),
+					rs.getInt("activo") == 1))
+			.optional();
+	}
+
+	@Override
+	public Optional<Promocion> promocionPorId(long id) {
+		return jdbc.sql("""
+				SELECT id, nombre, dia_semana, servicio_id,
+				       precio_promocional_kg_centavos, requiere_pago_anticipado,
+				       vigente_desde, vigente_hasta, activo
+				FROM promocion WHERE id = :id
+				""")
+			.param("id", id)
+			.query((rs, fila) -> new Promocion(rs.getLong("id"), rs.getString("nombre"),
+					rs.getInt("dia_semana"), rs.getLong("servicio_id"),
+					rs.getLong("precio_promocional_kg_centavos"),
+					rs.getInt("requiere_pago_anticipado") == 1,
+					LocalDate.parse(rs.getString("vigente_desde")),
+					rs.getString("vigente_hasta") == null ? null
+							: LocalDate.parse(rs.getString("vigente_hasta")),
+					rs.getInt("activo") == 1))
+			.optional();
 	}
 
 	private List<VarianteServicio> variantesDe(long servicioId) {

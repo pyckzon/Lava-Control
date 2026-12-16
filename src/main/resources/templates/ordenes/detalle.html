@@ -35,6 +35,77 @@
             Esta orden tiene costura pendiente de autorización. No se puede pasar
             a proceso hasta que el administrador la autorice.
         </p>
+        <p th:if="${orden.ahorro().centavos() > 0}">
+            <strong>Promoción miércoles:</strong>
+            <span th:text="'-' + ${formato.pesos(orden.ahorro().centavos())}">-$0.00</span>
+        </p>
+        <p>
+            <strong>Anticipo:</strong>
+            <span th:text="${formato.pesos(orden.anticipo().centavos())}">$0.00</span>
+        </p>
+        <p>
+            <strong>Saldo:</strong>
+            <span th:text="${formato.pesos(orden.saldo().centavos())}">$0.00</span>
+            <strong th:if="${orden.saldo().centavos() == 0 and orden.anticipo().centavos() > 0}">PAGADO</strong>
+        </p>
+    </section>
+
+    <section class="tarjeta">
+        <h2>Pagos</h2>
+        <p class="vacio" th:if="${#lists.isEmpty(pagos)}">Sin pagos registrados.</p>
+        <div class="tabla-scroll" th:unless="${#lists.isEmpty(pagos)}">
+        <table class="tabla">
+            <caption class="oculto">Pagos registrados de la orden</caption>
+            <thead>
+            <tr>
+                <th scope="col">Monto</th>
+                <th scope="col">Método</th>
+                <th scope="col">Referencia</th>
+                <th scope="col">Recibido</th>
+                <th scope="col">Cambio</th>
+                <th scope="col">Fecha</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="pago : ${pagos}">
+                <td th:text="${formato.pesos(pago.monto().centavos())}">$0.00</td>
+                <td th:text="${pago.metodo().etiqueta()}">Efectivo</td>
+                <td th:text="${pago.referencia() != null ? pago.referencia() : '—'}">—</td>
+                <td th:text="${pago.recibido() != null ? formato.pesos(pago.recibido().centavos()) : '—'}">—</td>
+                <td th:text="${pago.cambio() != null ? formato.pesos(pago.cambio().centavos()) : '—'}">—</td>
+                <td th:text="${#temporals.format(pago.creadoAt().atZone(zona), 'dd/MM/yyyy HH:mm')}">08/12/2026 09:12</td>
+            </tr>
+            </tbody>
+        </table>
+        </div>
+        <form class="formulario formulario-en-linea" method="post"
+              th:if="${orden.saldo().centavos() > 0 and !orden.estado().esTerminal()}"
+              th:action="@{/ordenes/{folio}/pagos(folio=${orden.folio()})}">
+            <div class="campo">
+                <label for="reg-pago-monto">Monto del pago ($)</label>
+                <input type="text" inputmode="decimal" id="reg-pago-monto" name="pagoMonto"
+                       placeholder="0.00" required>
+            </div>
+            <div class="campo">
+                <label for="reg-pago-metodo">Método</label>
+                <select id="reg-pago-metodo" name="pagoMetodo" required>
+                    <option value="">Seleccione…</option>
+                    <option value="EFECTIVO">Efectivo</option>
+                    <option value="TARJETA">Tarjeta</option>
+                    <option value="TRANSFERENCIA">Transferencia</option>
+                </select>
+            </div>
+            <div class="campo">
+                <label for="reg-pago-referencia">Referencia — opcional</label>
+                <input type="text" id="reg-pago-referencia" name="pagoReferencia" maxlength="60">
+            </div>
+            <div class="campo">
+                <label for="reg-pago-recibido">Monto recibido (efectivo)</label>
+                <input type="text" inputmode="decimal" id="reg-pago-recibido" name="pagoRecibido"
+                       placeholder="0.00">
+            </div>
+            <button type="submit" class="secundario">Registrar pago</button>
+        </form>
     </section>
 
     <section class="tarjeta">

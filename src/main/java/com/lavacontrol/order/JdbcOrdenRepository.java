@@ -27,13 +27,14 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	private static final String COLUMNAS_ITEM = """
 			id, orden_id, linea, servicio_id, variante_id, descripcion, cantidad,
 			peso_gramos, peso_facturable_gramos, cargas, precio_unitario_centavos,
-			multiplicador, subtotal_centavos, iva_centavos, autorizado_por,
-			observaciones""";
+			multiplicador, subtotal_centavos, iva_centavos, promocion_aplicada,
+			ahorro_centavos, autorizado_por, observaciones""";
 
 	/** Columnas de {@code orden}, en el orden del mapeo. */
 	private static final List<String> COLUMNAS_ORDEN = List.of(
 			"id", "folio", "cliente_id", "estado", "creado_at", "actualizado_at",
-			"fecha_entrega_estimada", "subtotal_centavos", "ahorro_promocion_centavos",
+			"fecha_entrega_estimada", "subtotal_centavos", "promocion_id",
+			"ahorro_promocion_centavos",
 			"domicilio_centavos", "domicilio_metros", "domicilio_detalle", "iva_centavos",
 			"total_centavos", "anticipo_centavos",
 			"saldo_centavos", "creado_por", "version", "notas");
@@ -78,14 +79,15 @@ public class JdbcOrdenRepository implements OrdenRepository {
 		return jdbc.sql("""
 				INSERT INTO orden
 					(folio, cliente_id, estado, creado_at, actualizado_at,
-					 fecha_entrega_estimada, subtotal_centavos, ahorro_promocion_centavos,
+					 fecha_entrega_estimada, subtotal_centavos, promocion_id,
+					 ahorro_promocion_centavos,
 					 domicilio_centavos, domicilio_metros, domicilio_detalle,
 					 iva_centavos, total_centavos, anticipo_centavos,
 					 saldo_centavos, creado_por, version, notas)
 				VALUES
 					(:folio, :clienteId, :estado, :creadoAt, :actualizadoAt,
-					 :fechaEstimada, :subtotal, :ahorro, :domicilio, :domicilioMetros,
-					 :domicilioDetalle, :iva, :total,
+					 :fechaEstimada, :subtotal, :promocionId, :ahorro, :domicilio,
+					 :domicilioMetros, :domicilioDetalle, :iva, :total,
 					 :anticipo, :saldo, :creadoPor, :version, :notas)
 				RETURNING id
 				""")
@@ -96,6 +98,7 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.param("actualizadoAt", orden.actualizadoAt().toEpochMilli())
 			.param("fechaEstimada", texto(orden.fechaEntregaEstimada()))
 			.param("subtotal", orden.subtotal().centavos())
+			.param("promocionId", orden.promocionId())
 			.param("ahorro", orden.ahorro().centavos())
 			.param("domicilio", orden.domicilio().centavos())
 			.param("domicilioMetros", orden.domicilioMetros())
@@ -122,7 +125,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				VALUES
 					(:ordenId, :linea, :servicioId, :varianteId, :descripcion, :cantidad,
 					 :peso, :pesoFacturable, :cargas, :precioUnitario, :multiplicador,
-					 :subtotal, :iva, 0, 0, :autorizadoPor, :observaciones)
+					 :subtotal, :iva, :promocionAplicada, :ahorroPromocion,
+					 :autorizadoPor, :observaciones)
 				""")
 			.param("ordenId", item.ordenId())
 			.param("linea", item.linea())
@@ -137,6 +141,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.param("multiplicador", item.multiplicador())
 			.param("subtotal", item.subtotal().centavos())
 			.param("iva", item.iva().centavos())
+			.param("promocionAplicada", item.promocionAplicada() ? 1 : 0)
+			.param("ahorroPromocion", item.ahorroPromocion().centavos())
 			.param("autorizadoPor", item.autorizadoPor())
 			.param("observaciones", item.observaciones())
 			.update();
@@ -355,6 +361,32 @@ public class JdbcOrdenRepository implements OrdenRepository {
 			.update();
 	}
 
+	@Override
+	public int actualizarTotalesConPago(long ordenId, Dinero subtotal, Dinero iva, Dinero total,
+			Dinero anticipo, Dinero saldo, Long promocionId, Dinero ahorroPromocion,
+			long actualizadoAt, int versionEsperada) {
+		return jdbc.sql("""
+				UPDATE orden
+				SET subtotal_centavos = :subtotal, iva_centavos = :iva,
+				    total_centavos = :total, anticipo_centavos = :anticipo,
+				    saldo_centavos = :saldo, promocion_id = :promocionId,
+				    ahorro_promocion_centavos = :ahorro,
+				    actualizado_at = :ahora, version = version + 1
+				WHERE id = :id AND version = :version
+				""")
+			.param("id", ordenId)
+			.param("subtotal", subtotal.centavos())
+			.param("iva", iva.centavos())
+			.param("total", total.centavos())
+			.param("anticipo", anticipo.centavos())
+			.param("saldo", saldo.centavos())
+			.param("promocionId", promocionId)
+			.param("ahorro", ahorroPromocion.centavos())
+			.param("ahora", actualizadoAt)
+			.param("version", versionEsperada)
+			.update();
+	}
+
 	/**
 	 * Actualiza el cargo de domicilio de la orden (ADR-055): metros, snapshot
 	 * interno y centavos. Sin chequeo de versión —lo hace
@@ -396,6 +428,7 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				Instant.ofEpochMilli(rs.getLong("actualizado_at")),
 				fechaEstimada(rs),
 				new Dinero(rs.getLong("subtotal_centavos")),
+				promocionId(rs),
 				new Dinero(rs.getLong("ahorro_promocion_centavos")),
 				new Dinero(rs.getLong("domicilio_centavos")),
 				metros(rs),
@@ -432,6 +465,8 @@ public class JdbcOrdenRepository implements OrdenRepository {
 				rs.getInt("multiplicador"),
 				new Dinero(rs.getLong("subtotal_centavos")),
 				new Dinero(rs.getLong("iva_centavos")),
+				rs.getInt("promocion_aplicada") == 1,
+				new Dinero(rs.getLong("ahorro_centavos")),
 				autorizado(rs),
 				rs.getString("observaciones"));
 	}
@@ -440,6 +475,12 @@ public class JdbcOrdenRepository implements OrdenRepository {
 	private static LocalDate fechaEstimada(ResultSet rs) throws SQLException {
 		String valor = rs.getString("fecha_entrega_estimada");
 		return valor == null ? null : LocalDate.parse(valor);
+	}
+
+	/** La promoción aplicada es nullable: solo existe con promo (Fase 2). */
+	private static Long promocionId(ResultSet rs) throws SQLException {
+		long id = rs.getLong("promocion_id");
+		return rs.wasNull() ? null : id;
 	}
 
 	/** La variante es nullable: solo existe en los tipos con variante. */

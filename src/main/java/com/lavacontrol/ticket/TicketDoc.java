@@ -37,6 +37,10 @@ import java.util.Objects;
  * @param numeroReimpresion número de reimpresión (0 en originales); con él el
  *                          PDF se llama {@code …-CLIENTE-R2.pdf} y no
  *                          sobrescribe al original (revisión LOW-7)
+ * @param anticipoCentavos anticipos ya pagados de la orden (Fase 2); 0 = sin pago
+ * @param saldoCentavos    saldo pendiente tras el anticipo (nunca negativo)
+ * @param ahorroPromocionCentavos ahorro de la promoción de miércoles ya
+ *                          aplicado en el total; 0 si no aplicó
  */
 public record TicketDoc(
 		String folio,
@@ -56,7 +60,22 @@ public record TicketDoc(
 		String notas,
 		Planchado planchado,
 		String reimpresion,
-		int numeroReimpresion) {
+		int numeroReimpresion,
+		long anticipoCentavos,
+		long saldoCentavos,
+		long ahorroPromocionCentavos) {
+
+	/** Documento sin pago registrado (compatibilidad con construcciones previas). */
+	public TicketDoc(String folio, String fecha, String hora, String fechaEntrega,
+			Negocio negocio, String clienteNombre, String clienteTelefono,
+			String clienteDireccion, String operador, String estado,
+			java.util.List<Linea> lineas, String total, String iva,
+			long domicilioCentavos, String notas, Planchado planchado,
+			String reimpresion, int numeroReimpresion) {
+		this(folio, fecha, hora, fechaEntrega, negocio, clienteNombre, clienteTelefono,
+				clienteDireccion, operador, estado, lineas, total, iva, domicilioCentavos,
+				notas, planchado, reimpresion, numeroReimpresion, 0L, 0L, 0L);
+	}
 
 	public TicketDoc {
 		Objects.requireNonNull(folio, "el folio no puede ser nulo");
@@ -74,6 +93,10 @@ public record TicketDoc(
 			throw new IllegalArgumentException(
 					"El número de reimpresión no puede ser negativo: " + numeroReimpresion);
 		}
+		if (anticipoCentavos < 0 || saldoCentavos < 0 || ahorroPromocionCentavos < 0) {
+			throw new IllegalArgumentException(
+					"Anticipo, saldo y ahorro de promoción no pueden ser negativos.");
+		}
 		lineas = List.copyOf(lineas);
 	}
 
@@ -81,7 +104,8 @@ public record TicketDoc(
 	public TicketDoc conReimpresion(String etiqueta, int numero) {
 		return new TicketDoc(folio, fecha, hora, fechaEntrega, negocio, clienteNombre,
 				clienteTelefono, clienteDireccion, operador, estado, lineas, total, iva,
-				domicilioCentavos, notas, planchado, etiqueta, numero);
+				domicilioCentavos, notas, planchado, etiqueta, numero, anticipoCentavos,
+				saldoCentavos, ahorroPromocionCentavos);
 	}
 
 	/** Identidad del negocio capturada en {@code /setup} (ADR-045). */

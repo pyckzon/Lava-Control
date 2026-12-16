@@ -52,6 +52,8 @@
             <div th:replace="~{fragments/orden :: diaEntrega}"></div>
         </section>
 
+        <div th:replace="~{fragments/orden :: pago}"></div>
+
         <section class="tarjeta" id="zona-domicilio"
                  th:if="${domicilioDisponible or panelDomicilio}">
             <h2 th:if="${!panelDomicilio}">Entrega</h2>

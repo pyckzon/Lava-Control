@@ -21,6 +21,7 @@ public record Orden(
 		Instant actualizadoAt,
 		LocalDate fechaEntregaEstimada,
 		Dinero subtotal,
+		Long promocionId,
 		Dinero ahorro,
 		Dinero domicilio,
 		Long domicilioMetros,
@@ -54,7 +55,7 @@ public record Orden(
 	/** La misma orden con sus ítems, como la devuelve la lectura por folio. */
 	public Orden conItems(List<OrdenItem> items) {
 		return new Orden(id, folio, clienteId, estado, creadoAt, actualizadoAt,
-				fechaEntregaEstimada, subtotal, ahorro, domicilio, domicilioMetros,
+				fechaEntregaEstimada, subtotal, promocionId, ahorro, domicilio, domicilioMetros,
 				domicilioDetalle, iva, total, anticipo,
 				saldo, creadoPor, version, notas, items);
 	}

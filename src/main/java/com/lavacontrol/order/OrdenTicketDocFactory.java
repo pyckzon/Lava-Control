@@ -91,7 +91,9 @@ public class OrdenTicketDocFactory implements TicketDocuments {
 				cliente.nombre(), cliente.telefono(), cliente.direccion(), operador.nombre(),
 				orden.estado().etiqueta(), lineasDe(orden),
 				FORMATO.pesos(orden.total().centavos()), FORMATO.pesos(orden.iva().centavos()),
-				orden.domicilio().centavos(), orden.notas(), planchadoDe(orden), null, 0);
+				orden.domicilio().centavos(), orden.notas(), planchadoDe(orden), null, 0,
+				orden.anticipo().centavos(), orden.saldo().centavos(),
+				orden.ahorro().centavos());
 	}
 
 	/**

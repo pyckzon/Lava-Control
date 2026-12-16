@@ -130,7 +130,7 @@ class NotaBotonesTest {
 		Servicio tenis = tenis();
 		OrdenItem item = new OrdenItem(0, 1, 1, lavado.id(), 17L,
 				"Lavado de ropa 6.2 kg", 1, new Peso(6200), new Peso(6200), 2,
-				new Dinero(2000), 1, new Dinero(12400), Dinero.CERO, null, null);
+				new Dinero(2000), 1, new Dinero(12400), Dinero.CERO, false, Dinero.CERO, null, null);
 
 		NotaBotones.Nota nota = new NotaBotones(List.of(lavado, tenis))
 			.deItems(List.of(item));
@@ -149,7 +149,7 @@ class NotaBotonesTest {
 		Servicio costura = costura();
 		OrdenItem item = new OrdenItem(0, 1, 1, costura.id(), null,
 				"Ajuste de falda", 1, Peso.CERO, Peso.CERO, 1,
-				new Dinero(15000), 1, new Dinero(15000), Dinero.CERO, 1L, null);
+				new Dinero(15000), 1, new Dinero(15000), Dinero.CERO, false, Dinero.CERO, 1L, null);
 
 		NotaBotones.Nota nota = new NotaBotones(List.of(costura)).deItems(List.of(item));
 

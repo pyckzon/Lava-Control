@@ -116,6 +116,15 @@ public interface OrdenRepository {
 			long actualizadoAt, int versionEsperada);
 
 	/**
+	 * Actualiza totales con anticipo y promoción (Fase 2): mismo bloqueo
+	 * optimista que {@link #actualizarTotales}, fijando además
+	 * {@code anticipo_centavos}, {@code promocion_id} y el ahorro.
+	 */
+	int actualizarTotalesConPago(long ordenId, Dinero subtotal, Dinero iva, Dinero total,
+			Dinero anticipo, Dinero saldo, Long promocionId, Dinero ahorroPromocion,
+			long actualizadoAt, int versionEsperada);
+
+	/**
 	 * Actualiza el cargo de domicilio de la orden —metros, snapshot interno y
 	 * centavos (ADR-055)—; sin chequeo de versión, que lo hace
 	 * {@link #actualizarTotales} en la misma transacción.

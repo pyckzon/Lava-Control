@@ -65,20 +65,26 @@ public class PdfTicketPrinter implements TicketPrinter {
 			float margenIzquierdo = MARGEN_LATERAL_MM * PT_POR_MM;
 			float margenVertical = MARGEN_VERTICAL_MM * PT_POR_MM;
 			float celda = imprimibles / renderizador.columnas();
-			// M-3: el tamaño sale de la celda, no de una constante; con una
-			// línea de `columns` caracteres (cada glyph ≤ 1 em) siempre cabe.
+			// M-3: el cuerpo sale de la celda; el folio destacado busca un
+			// tamaño absoluto legible en 80 mm (≥14pt si cabe) recortando
+			// solo cuando el texto excede el ancho imprimible.
 			float tamano = celda;
-			float tamanoDestacado = 2 * celda;
-			float alto = Math.max(margenVertical * 2 + lineas.size() * ALTO_LINEA,
-					40f * PT_POR_MM);
+			PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+			float contenido = 0;
+			for (TicketRenderer.Linea linea : lineas) {
+				contenido += linea.destacada()
+						? Math.max(ALTO_LINEA,
+								tamanoDestacado(fuente, linea.texto(), imprimibles))
+						: ALTO_LINEA;
+			}
+			float alto = Math.max(margenVertical * 2 + contenido, 40f * PT_POR_MM);
 
 			try (PDDocument pdf = new PDDocument()) {
 				PDPage pagina = new PDPage(new PDRectangle(ancho, alto));
 				pdf.addPage(pagina);
-				PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
 				try (PDPageContentStream cs = new PDPageContentStream(pdf, pagina)) {
 					dibujar(cs, fuente, lineas, imprimibles, margenIzquierdo, margenVertical,
-							alto, celda, tamano, tamanoDestacado);
+							alto, celda, tamano);
 				}
 				pdf.save(archivo.toFile());
 			}
@@ -111,15 +117,30 @@ public class PdfTicketPrinter implements TicketPrinter {
 	 * destacado se centra al doble de tamaño y las líneas centradas del
 	 * encabezado recuperan su centro midiendo el texto.
 	 */
+	/**
+	 * Tamaño del folio destacado: 18pt si cabe en el área imprimible
+	 * (recortando proporcionalmente solo si excede), nunca menor que el
+	 * doble de la celda —el antiguo tamaño absoluto (~8.5pt a 48 columnas)
+	 * era ilegible en papel de 80 mm.
+	 */
+	static float tamanoDestacado(PDType1Font fuente, String texto, float imprimibles)
+			throws IOException {
+		float ideal = 18f;
+		float anchoIdeal = fuente.getStringWidth(texto) / 1000f * ideal;
+		return anchoIdeal <= imprimibles ? ideal : ideal * imprimibles / anchoIdeal;
+	}
+
 	private static void dibujar(PDPageContentStream cs, PDType1Font fuente,
 			List<TicketRenderer.Linea> lineas, float imprimibles, float margenIzquierdo,
-			float margenVertical, float alto, float celda, float tamano,
-			float tamanoDestacado) throws IOException {
+			float margenVertical, float alto, float celda, float tamano) throws IOException {
 		float y = alto - margenVertical;
 		for (TicketRenderer.Linea linea : lineas) {
+			float paso = ALTO_LINEA;
 			if (linea.destacada()) {
+				float tamanoDestacado = tamanoDestacado(fuente, linea.texto(), imprimibles);
 				centrado(cs, fuente, linea.texto(), imprimibles, margenIzquierdo, y,
 						tamanoDestacado);
+				paso = Math.max(ALTO_LINEA, tamanoDestacado);
 			}
 			else if (!linea.segmentos().isEmpty()) {
 				segmentos(cs, fuente, linea.segmentos(), imprimibles, margenIzquierdo, y, celda,
@@ -138,7 +159,7 @@ public class PdfTicketPrinter implements TicketPrinter {
 				cs.showText(linea.texto());
 				cs.endText();
 			}
-			y -= ALTO_LINEA;
+			y -= paso;
 		}
 	}
 

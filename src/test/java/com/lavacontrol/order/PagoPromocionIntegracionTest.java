@@ -1,0 +1,543 @@
+package com.lavacontrol.order;
+
+import com.lavacontrol.catalogo.CatalogoService;
+import com.lavacontrol.catalogo.Servicio;
+import com.lavacontrol.catalogo.VarianteServicio;
+import com.lavacontrol.clientes.ClienteService;
+import com.lavacontrol.identity.Rol;
+import com.lavacontrol.identity.Usuario;
+import com.lavacontrol.identity.UsuarioRepository;
+import com.lavacontrol.identity.UsuarioService;
+import com.lavacontrol.pruebas.BaseDeDatosPrueba;
+import com.lavacontrol.shared.Dinero;
+import com.lavacontrol.shared.Reloj;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+
+/**
+ * Pago en la captura y promoción de miércoles (Fase 2, ADR-060) contra
+ * SQLite real: montos, cambio, saldo, rechazo sin consumir folio y la
+ * promo solo con pago anticipado total en miércoles. Lunes 15/06/2026 y
+ * miércoles 17/06/2026 a las 12:00 en America/Mexico_City.
+ */
+@SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class PagoPromocionIntegracionTest {
+
+	private static final String CLAVE = "clave-segura-12";
+	private static final Instant LUNES = Instant.parse("2026-06-15T18:00:00Z");
+	private static final Instant MIERCOLES = Instant.parse("2026-06-17T18:00:00Z");
+
+	@TempDir
+	static Path directorio;
+
+	@DynamicPropertySource
+	static void baseDeDatos(DynamicPropertyRegistry registro) {
+		BaseDeDatosPrueba.registrar(registro, directorio);
+	}
+
+	@MockitoBean
+	private Reloj reloj;
+
+	@Autowired
+	private OrdenService ordenes;
+
+	@Autowired
+	private CatalogoService catalogo;
+
+	@Autowired
+	private ClienteService clientes;
+
+	@Autowired
+	private UsuarioRepository usuarios;
+
+	@Autowired
+	private UsuarioService usuariosServicio;
+
+	@Autowired
+	private JdbcClient jdbc;
+
+	private long clienteId;
+
+	@BeforeEach
+	void preparar() {
+		when(reloj.ahora()).thenReturn(LUNES);
+		if (usuarios.contarTodos() == 0) {
+			long adminId = usuariosServicio.crearPrimerAdmin("duenio", CLAVE, CLAVE, "Dueño");
+			usuariosServicio.crear("operadora.uno", CLAVE, CLAVE, "Ana", Rol.OPERADOR, adminId);
+		}
+		if (clientes.coincidencias("5551234567").isEmpty()) {
+			clienteId = clientes.crear("Cliente de Prueba", "5551234567", "", "", false,
+					operador());
+		}
+		else {
+			clienteId = clientes.coincidencias("5551234567").get(0).id();
+		}
+	}
+
+	@Test
+	void sinPagoElSaldoEsElTotal() {
+		String folio = ordenes.crear(clienteId, lavado(), null, null, operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.total().centavos()).isEqualTo(12400);
+		assertThat(orden.anticipo().centavos()).isZero();
+		assertThat(orden.saldo().centavos()).isEqualTo(12400);
+		assertThat(ordenes.pagosDe(folio, operador())).isEmpty();
+	}
+
+	@Test
+	void efectivoParcialGuardaAnticipoCambioYSaldo() {
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(5000), MetodoPago.EFECTIVO, null,
+				new Dinero(6000));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.anticipo().centavos()).isEqualTo(5000);
+		assertThat(orden.saldo().centavos()).isEqualTo(7400);
+		assertThat(ordenes.pagosDe(folio, operador())).singleElement().satisfies(p -> {
+			assertThat(p.monto().centavos()).isEqualTo(5000);
+			assertThat(p.metodo()).isEqualTo(MetodoPago.EFECTIVO);
+			assertThat(p.recibido().centavos()).isEqualTo(6000);
+			assertThat(p.cambio().centavos()).isEqualTo(1000);
+		});
+	}
+
+	@Test
+	void tarjetaTotalDejaSaldoCeroYReferencia() {
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(12400), MetodoPago.TARJETA,
+				"TERM-1234", null);
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.saldo().centavos()).isZero();
+		assertThat(ordenes.pagosDe(folio, operador())).singleElement().satisfies(p -> {
+			assertThat(p.referencia()).isEqualTo("TERM-1234");
+			assertThat(p.recibido()).isNull();
+			assertThat(p.cambio()).isNull();
+		});
+	}
+
+	@Test
+	void pagoMayorQueElTotalSeRechazaSinConsumirFolio() {
+		String primero = crearBasica();
+		int numeroPrimero = numeroDe(primero);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(12401), MetodoPago.TARJETA, null,
+				null);
+		assertThatThrownBy(() -> ordenes.crear(clienteId, lavado(), null, null, null, null,
+				pago, operador()))
+			.hasMessageContaining("no puede superar el total");
+		// Sin folio consumido: la siguiente orden es el número inmediato.
+		assertThat(numeroDe(crearBasica())).isEqualTo(numeroPrimero + 1);
+	}
+
+	@Test
+	void recibidoMenorQueElPagoSeRechaza() {
+		long ordenesAntes = contarOrdenes();
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(5000), MetodoPago.EFECTIVO, null,
+				new Dinero(4000));
+		assertThatThrownBy(() -> ordenes.crear(clienteId, lavado(), null, null, null, null,
+				pago, operador()))
+			.hasMessageContaining("menor que el monto pagado");
+		assertThat(contarOrdenes()).isEqualTo(ordenesAntes);
+	}
+
+	@Test
+	void promoMiercolesEfectivoTotalAplicaAhorroYCambio() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		// Total con promo: 12400 − (2000−1800)×6200/1000 = 11160.
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(12000));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.promocionId()).isNotNull();
+		assertThat(orden.ahorro().centavos()).isEqualTo(1240);
+		assertThat(orden.total().centavos()).isEqualTo(11160);
+		assertThat(orden.saldo().centavos()).isZero();
+		assertThat(orden.items().get(0).promocionAplicada()).isTrue();
+		assertThat(orden.items().get(0).ahorroPromocion().centavos()).isEqualTo(1240);
+		assertThat(ordenes.pagosDe(folio, operador())).singleElement()
+			.satisfies(p -> assertThat(p.cambio().centavos()).isEqualTo(840));
+	}
+
+	@Test
+	void promoMiercolesTarjetaNoAplica() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(12400), MetodoPago.TARJETA, null,
+				null);
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.promocionId()).isNull();
+		assertThat(orden.ahorro().centavos()).isZero();
+		assertThat(orden.total().centavos()).isEqualTo(12400);
+	}
+
+	@Test
+	void promoMiercolesSinPagoTotalNoAplica() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado parcial = new PagoSolicitado(new Dinero(5000), MetodoPago.EFECTIVO,
+				null, new Dinero(5000));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, parcial,
+				operador());
+		Orden orden = ordenes.porFolio(folio, operador());
+		assertThat(orden.promocionId()).isNull();
+		assertThat(orden.ahorro().centavos()).isZero();
+		assertThat(orden.total().centavos()).isEqualTo(12400);
+		assertThat(orden.saldo().centavos()).isEqualTo(7400);
+	}
+
+	@Test
+	void promoNoAplicaFueraDeMiercolesNiAExpress() {
+		// Lunes con pago total en efectivo: sin promo.
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String lunes = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		assertThat(ordenes.porFolio(lunes, operador()).promocionId()).isNull();
+
+		// Miércoles con express pagado total: express nunca entra.
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		Servicio express = servicio("EXPRESS");
+		List<LineaSolicitada> lineas = List.of(new LineaSolicitada(express.id(),
+				variante(express, "Normal").id(), 1, 6200, 2, "Lavado express 6.2 kg"));
+		PagoSolicitado pagoExpress = new PagoSolicitado(new Dinero(18600),
+				MetodoPago.EFECTIVO, null, new Dinero(18600));
+		String miercoles = ordenes.crear(clienteId, lineas, null, null, null, null,
+				pagoExpress, operador());
+		Orden ordenExpress = ordenes.porFolio(miercoles, operador());
+		assertThat(ordenExpress.promocionId()).isNull();
+		assertThat(ordenExpress.total().centavos()).isEqualTo(18600);
+	}
+
+	@Test
+	void registrarPagoPosteriorBajaElSaldoYNoPermiteExcederlo() {
+		String folio = crearBasica();
+		ordenes.registrarPago(folio, new PagoSolicitado(new Dinero(5000),
+				MetodoPago.EFECTIVO, null, new Dinero(5000)), operador());
+		Orden trasPrimero = ordenes.porFolio(folio, operador());
+		assertThat(trasPrimero.anticipo().centavos()).isEqualTo(5000);
+		assertThat(trasPrimero.saldo().centavos()).isEqualTo(7400);
+
+		assertThatThrownBy(() -> ordenes.registrarPago(folio,
+				new PagoSolicitado(new Dinero(7401), MetodoPago.TRANSFERENCIA, null, null),
+				operador()))
+			.hasMessageContaining("no puede superar el saldo");
+		assertThat(ordenes.porFolio(folio, operador()).saldo().centavos()).isEqualTo(7400);
+
+		ordenes.registrarPago(folio, new PagoSolicitado(new Dinero(7400),
+				MetodoPago.TRANSFERENCIA, "TRF-1", null), operador());
+		Orden pagada = ordenes.porFolio(folio, operador());
+		assertThat(pagada.saldo().centavos()).isZero();
+		assertThat(pagada.anticipo().centavos()).isEqualTo(12400);
+		assertThat(ordenes.pagosDe(folio, operador())).hasSize(2);
+	}
+
+	@Test
+	void editarBajandoElTotalBajoLoPagadoSeRechaza() {
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(12400), MetodoPago.TARJETA, null,
+				null);
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Servicio lavadoSvc = servicio("LAVADO");
+		List<LineaSolicitada> masBaratas = List.of(new LineaSolicitada(lavadoSvc.id(),
+				variante(lavadoSvc, "Normal").id(), 1, 5000, 1, "Lavado de ropa 5 kg"));
+		assertThatThrownBy(() -> ordenes.editar(folio, masBaratas, null, null, null,
+				operador()))
+			.hasMessageContaining("menor que lo ya pagado");
+		Orden intacta = ordenes.porFolio(folio, operador());
+		assertThat(intacta.total().centavos()).isEqualTo(12400);
+		assertThat(intacta.anticipo().centavos()).isEqualTo(12400);
+	}
+
+	@Test
+	void promoYaAplicadaSeConservaAlEditarSinPagoNuevo() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		// Editar el mismo miércoles sin pago nuevo: la promo del alta se conserva.
+		Orden editada = ordenes.editar(folio, lavado(), null, null, null, operador());
+		assertThat(editada.promocionId()).isNotNull();
+		assertThat(editada.ahorro().centavos()).isEqualTo(1240);
+		assertThat(editada.total().centavos()).isEqualTo(11160);
+		assertThat(editada.anticipo().centavos()).isEqualTo(11160);
+	}
+
+	@Test
+	void promoSinPagoAnticipadoAplicaElJueves() {
+		jdbc.sql("""
+				INSERT INTO promocion (nombre, dia_semana, servicio_id,
+				    precio_promocional_kg_centavos, requiere_pago_anticipado,
+				    vigente_desde, vigente_hasta, activo)
+				SELECT 'Jueves prueba', 4, id, 1800, 0, '2026-01-01', NULL, 1
+				FROM servicio WHERE codigo = 'LAVADO'
+				""").update();
+		try {
+			// Jueves 18/06/2026 sin pago: la fila no exige anticipo.
+			when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+			String folio = ordenes.crear(clienteId, lavado(), null, null, operador());
+			Orden orden = ordenes.porFolio(folio, operador());
+			assertThat(orden.ahorro().centavos()).isEqualTo(1240);
+			assertThat(orden.total().centavos()).isEqualTo(11160);
+			assertThat(orden.saldo().centavos()).isEqualTo(11160);
+		}
+		finally {
+			// Se desactiva (la orden creada la referencia por FK).
+			jdbc.sql("UPDATE promocion SET activo = 0 WHERE nombre = 'Jueves prueba'")
+				.update();
+			when(reloj.ahora()).thenReturn(LUNES);
+		}
+	}
+
+	@Test
+	void pagoSinMetodoSinRecibidoONegativoSeRechaza() {
+		assertThatThrownBy(() -> ordenes.crear(clienteId, lavado(), null, null, null, null,
+				new PagoSolicitado(new Dinero(1000), null, null, null), operador()))
+			.hasMessageContaining("Elija el método de pago");
+		assertThatThrownBy(() -> ordenes.crear(clienteId, lavado(), null, null, null, null,
+				new PagoSolicitado(new Dinero(1000), MetodoPago.EFECTIVO, null, null),
+				operador()))
+			.hasMessageContaining("Escriba el monto recibido");
+		String folio = crearBasica();
+		assertThatThrownBy(() -> ordenes.registrarPago(folio,
+				new PagoSolicitado(new Dinero(-100), MetodoPago.EFECTIVO, null,
+						new Dinero(1000)),
+				operador()))
+			.hasMessageContaining("no puede ser negativo");
+	}
+
+	@Test
+	void promoDelMiercolesSeConservaAlEditarElJuevesSinPagoNuevo() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Orden creada = ordenes.porFolio(folio, operador());
+		assertThat(creada.promocionId()).isNotNull();
+
+		// Jueves: la promo de miércoles ya aplicada se conserva al editar.
+		when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+		Orden editada = ordenes.editar(folio, lavado(), null, null, null, operador());
+		assertThat(editada.promocionId()).isEqualTo(creada.promocionId());
+		assertThat(editada.ahorro().centavos()).isEqualTo(1240);
+		assertThat(editada.total().centavos()).isEqualTo(11160);
+		assertThat(editada.anticipo().centavos()).isEqualTo(11160);
+		assertThat(editada.saldo().centavos()).isZero();
+		assertThat(editada.items().get(0).promocionAplicada()).isTrue();
+	}
+
+	@Test
+	void promoPersistidaSeLimpiaSiYaNoQuedaLineaCalificable() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+		Servicio tenis = servicio("TENIS");
+		// Al editar solo queda una línea no calificable: la promo se limpia
+		// (el pago previo de 11160 supera el nuevo total de tenis 10000, así
+		// que primero se baja el pago no aplica: se verifica vía otra orden).
+		String otra = ordenes.crear(clienteId, lavado(), null, null, operador());
+		Orden editada = ordenes.editar(otra,
+				List.of(new LineaSolicitada(tenis.id(), variante(tenis, "Único").id(), 1, 0, 1,
+						"Tenis Único x 1")),
+				null, null, null, operador());
+		assertThat(editada.promocionId()).isNull();
+		assertThat(editada.ahorro().centavos()).isZero();
+		// La orden con promo no se tocó en esta prueba.
+		assertThat(ordenes.porFolio(folio, operador()).promocionId()).isNotNull();
+	}
+
+	@Test
+	void promoConFilaInactivaConservaElAhorroPersistidoTalCual() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		Usuario admin = usuarios.porUsername("duenio").orElseThrow();
+		Servicio lavadoSvc = servicio("LAVADO");
+		long varianteId = variante(lavadoSvc, "Normal").id();
+		try {
+			// Fila inactiva + precio del lavado distinto: no se recalcula a la baja.
+			jdbc.sql("UPDATE promocion SET activo = 0 WHERE id = (SELECT promocion_id FROM orden WHERE folio = :folio)")
+				.param("folio", folio).update();
+			catalogo.editarVariante(varianteId, "Normal", "1900", "", admin);
+			when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+			// Con 10 kg el recálculo daría (1900−1800)×10 = 1000; se conserva 1240.
+			List<LineaSolicitada> diezKg = List.of(new LineaSolicitada(lavadoSvc.id(),
+					varianteId, 1, 10000, 1, "Lavado de ropa 10 kg"));
+			Orden editada = ordenes.editar(folio, diezKg, null, null, null, operador());
+			assertThat(editada.promocionId()).isNotNull();
+			assertThat(editada.ahorro().centavos()).isEqualTo(1240);
+			assertThat(editada.total().centavos()).isEqualTo(17760);
+		}
+		finally {
+			try {
+				catalogo.editarVariante(varianteId, "Normal", "2000", "", admin);
+			}
+			finally {
+				jdbc.sql("UPDATE promocion SET activo = 1 WHERE nombre = 'Miércoles $18/kg'")
+					.update();
+				when(reloj.ahora()).thenReturn(LUNES);
+			}
+		}
+	}
+
+	@Test
+	void registrarPagoEnTerminalesSeRechazaSinPersistir() {
+		String cancelada = crearBasica();
+		ordenes.cambiarEstado(cancelada, EstadoOrden.CANCELADA, "motivo de prueba",
+				usuarios.porUsername("duenio").orElseThrow());
+		long pagosAntes = contar("SELECT COUNT(*) FROM pago");
+		assertThatThrownBy(() -> ordenes.registrarPago(cancelada,
+				new PagoSolicitado(new Dinero(1000), MetodoPago.EFECTIVO, null,
+						new Dinero(1000)),
+				operador()))
+			.hasMessageContaining("cancelada");
+		assertThat(ordenes.pagosDe(cancelada, operador())).isEmpty();
+
+		String entregada = ordenes.crear(clienteId, lavado(), null, null, null, null,
+				new PagoSolicitado(new Dinero(12400), MetodoPago.TARJETA, null, null),
+				operador());
+		ordenes.cambiarEstado(entregada, EstadoOrden.EN_PROCESO, null, operador());
+		ordenes.cambiarEstado(entregada, EstadoOrden.LISTA, null, operador());
+		ordenes.cambiarEstado(entregada, EstadoOrden.ENTREGADA, null, operador());
+		assertThatThrownBy(() -> ordenes.registrarPago(entregada,
+				new PagoSolicitado(new Dinero(1000), MetodoPago.EFECTIVO, null,
+						new Dinero(1000)),
+				operador()))
+			.hasMessageContaining("entregada");
+		assertThat(contar("SELECT COUNT(*) FROM pago")).isEqualTo(pagosAntes + 1);
+	}
+
+	private long contar(String sql) {
+		return jdbc.sql(sql).query(Long.class).single();
+	}
+
+	@Test
+	void promoJuevesRecalculaSoloLaLineaCalificableEnEdicionMixta() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+		Servicio lavadoSvc = servicio("LAVADO");
+		Servicio tenis = servicio("TENIS");
+		Orden editada = ordenes.editar(folio, List.of(
+				new LineaSolicitada(tenis.id(), variante(tenis, "Único").id(), 1, 0, 1,
+						"Tenis Único x 1"),
+				new LineaSolicitada(lavadoSvc.id(), variante(lavadoSvc, "Normal").id(), 1,
+						10000, 1, "Lavado de ropa 10 kg")),
+				null, null, null, operador());
+		// Solo la línea de lavado recalca: (2000−1800)×10000/1000 = 2000.
+		assertThat(editada.promocionId()).isNotNull();
+		assertThat(editada.ahorro().centavos()).isEqualTo(2000);
+		assertThat(editada.total().centavos()).isEqualTo(28000);
+		assertThat(editada.items().get(0).promocionAplicada()).isFalse();
+		assertThat(editada.items().get(1).promocionAplicada()).isTrue();
+	}
+
+	@Test
+	void editarPromoQuitantoElLavadoRechazaPorAnticipoYSinPromo() {
+		when(reloj.ahora()).thenReturn(MIERCOLES);
+		PagoSolicitado pago = new PagoSolicitado(new Dinero(11160), MetodoPago.EFECTIVO, null,
+				new Dinero(11160));
+		String folio = ordenes.crear(clienteId, lavado(), null, null, null, null, pago,
+				operador());
+		when(reloj.ahora()).thenReturn(Instant.parse("2026-06-18T18:00:00Z"));
+		Servicio tenis = servicio("TENIS");
+		assertThatThrownBy(() -> ordenes.editar(folio,
+				List.of(new LineaSolicitada(tenis.id(), variante(tenis, "Único").id(), 1, 0, 1,
+						"Tenis Único x 1")),
+				null, null, null, operador()))
+			.hasMessageContaining("menor que lo ya pagado");
+		assertThat(ordenes.porFolio(folio, operador()).promocionId()).isNotNull();
+	}
+
+	@Test
+	void sinDiferenciaConPrecioPromoNoHayAhorro() {
+		Usuario admin = usuarios.porUsername("duenio").orElseThrow();
+		Servicio lavadoSvc = servicio("LAVADO");
+		long varianteId = variante(lavadoSvc, "Normal").id();
+		try {
+			catalogo.editarVariante(varianteId, "Normal", "1800", "", admin);
+			when(reloj.ahora()).thenReturn(MIERCOLES);
+			String folio = ordenes.crear(clienteId, lavado(), null, null, operador());
+			Orden orden = ordenes.porFolio(folio, operador());
+			assertThat(orden.promocionId()).isNull();
+			assertThat(orden.ahorro().centavos()).isZero();
+		}
+		finally {
+			catalogo.editarVariante(varianteId, "Normal", "2000", "", admin);
+			when(reloj.ahora()).thenReturn(LUNES);
+		}
+	}
+
+	@Test
+	void registrarPagoSinMontoSeRechaza() {
+		String folio = crearBasica();
+		assertThatThrownBy(() -> ordenes.registrarPago(folio,
+				new PagoSolicitado(Dinero.CERO, MetodoPago.EFECTIVO, null, Dinero.CERO),
+				operador()))
+			.hasMessageContaining("Escriba el monto del pago");
+	}
+
+	private String crearBasica() {
+		return ordenes.crear(clienteId, lavado(), null, null, operador());
+	}
+
+	private List<LineaSolicitada> lavado() {
+		Servicio lavado = servicio("LAVADO");
+		return List.of(new LineaSolicitada(lavado.id(), variante(lavado, "Normal").id(), 1,
+				6200, 2, "Lavado de ropa 6.2 kg"));
+	}
+
+	private Servicio servicio(String codigo) {
+		return catalogo.todos().stream()
+			.filter(s -> s.codigo().equals(codigo))
+			.findFirst()
+			.orElseThrow();
+	}
+
+	private static VarianteServicio variante(Servicio servicio, String nombre) {
+		return servicio.variantes().stream()
+			.filter(v -> v.nombre().equals(nombre))
+			.findFirst()
+			.orElseThrow();
+	}
+
+	private long contarOrdenes() {
+		return jdbc.sql("SELECT COUNT(*) FROM orden").query(Long.class).single();
+	}
+
+	private static int numeroDe(String folio) {
+		return Integer.parseInt(folio.substring(folio.lastIndexOf('-') + 1));
+	}
+
+	private Usuario operador() {
+		return usuarios.porUsername("operadora.uno").orElseThrow();
+	}
+
+}

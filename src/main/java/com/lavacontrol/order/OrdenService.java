@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -95,12 +96,13 @@ public class OrdenService {
 	private final LavaBusinessProperties configuracion;
 	private final LavaDomicilioProperties configuracionDomicilio;
 	private final ColaImpresion tickets;
+	private final PagoRepository pagos;
 	private final TransactionTemplate transaccion;
 
 	public OrdenService(OrdenRepository ordenes, CatalogoService catalogo,
 			ClienteService clientes, AuditoriaService auditoria, Reloj reloj,
 			LavaBusinessProperties configuracion, LavaDomicilioProperties configuracionDomicilio,
-			ColaImpresion tickets, PlatformTransactionManager gestor) {
+			ColaImpresion tickets, PagoRepository pagos, PlatformTransactionManager gestor) {
 		this.ordenes = Objects.requireNonNull(ordenes, "el repositorio no puede ser nulo");
 		this.catalogo = Objects.requireNonNull(catalogo, "el catálogo no puede ser nulo");
 		this.clientes = Objects.requireNonNull(clientes, "el servicio de clientes no puede ser nulo");
@@ -111,6 +113,7 @@ public class OrdenService {
 		this.configuracionDomicilio = Objects.requireNonNull(configuracionDomicilio,
 				"la configuración de domicilio no puede ser nula");
 		this.tickets = Objects.requireNonNull(tickets, "la cola de tickets no puede ser nula");
+		this.pagos = Objects.requireNonNull(pagos, "el repositorio de pagos no puede ser nulo");
 		Objects.requireNonNull(gestor, "el gestor de transacciones no puede ser nulo");
 		// Transacción explícita (no @Transactional) en los flujos que encolan
 		// tickets: la cola se procesa DESPUÉS del commit, y un hook de
@@ -228,9 +231,192 @@ public class OrdenService {
 	 */
 	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas, Long domicilioMetros,
 			ModoDomicilio modo) {
+		return previsualizar(lineas, domicilioMetros, modo, null);
+	}
+
+	/**
+	 * Vista previa con pago (Fase 2): como la anterior, pero la promoción
+	 * de miércoles se evalúa con el pago capturado —ahorro solo si el pago
+	 * anticipado cubre el total ya con promo—. No valida el pago contra el
+	 * total (eso es del guardado); el navegador nunca manda el total final.
+	 */
+	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo, PagoSolicitado pago) {
+		return previsualizar(lineas, domicilioMetros, modo, pago, 0L, null, 0L);
+	}
+
+	/**
+	 * Vista previa en contexto de edición (MEDIUM-1): recibe el anticipo
+	 * previo y la promoción ya aplicada de la orden persistida, con el
+	 * mismo criterio que el guardado —la promo se conserva aunque hoy no
+	 * sea miércoles y el saldo visible descuenta lo ya pagado—.
+	 */
+	public OrdenCalculada previsualizar(List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo, PagoSolicitado pago, long anticipoPrevioCentavos,
+			Long promocionPersistidaId, long ahorroPersistidoCentavos) {
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
-		return calcular(resolver(lineas),
-				domicilioDe(domicilioMetros, modo).centavos());
+		List<LineaResuelta> resueltas = resolver(lineas);
+		long domicilio = domicilioDe(domicilioMetros, modo).centavos();
+		OrdenCalculada sinPromo = calcular(resueltas, domicilio);
+		long montoPagado = anticipoPrevioCentavos
+				+ (pago == null ? 0 : pago.monto().centavos());
+		return conPromocion(resueltas, sinPromo, domicilio, pago, montoPagado,
+				promocionPersistidaId, ahorroPersistidoCentavos).calculada();
+	}
+
+	/** Resultado de evaluar la promoción: cálculo final y ahorro por línea. */
+	private record PromoCalculo(OrdenCalculada calculada, Long promocionId,
+			List<Long> ahorrosPorLinea) {
+	}
+
+	/**
+	 * Promoción de miércoles (Fase 2, ADR-060): por línea de servicio con
+	 * {@code permitePromocion} y promoción vigente hoy, el ahorro es
+	 * {@code (precioKg − precioPromoKg) × pesoFacturable / 1000} con
+	 * {@code roundHalfUp}. Aplica solo si el pago anticipado (efectivo o
+	 * transferencia) cubre el total ya con promo; sin ese pago no hay
+	 * promo, y un pago posterior no la aplica retroactivamente.
+	 *
+	 * <p>Edición (HIGH-1): si la orden ya trae {@code promocionPersistidaId},
+	 * la fila se resuelve por id **sin exigir vigencia de hoy** y el ahorro
+	 * se recalcula por línea con los precios/pesos actuales de las líneas
+	 * calificables; la promo solo se limpia si no queda ninguna calificable.
+	 * Si la fila ya no existe o está inactiva, se conserva el
+	 * {@code ahorroPersistido} tal cual (sin recalcular a la baja).</p>
+	 */
+	private PromoCalculo conPromocion(List<LineaResuelta> resueltas,
+			OrdenCalculada sinPromo, long domicilioCentavos, PagoSolicitado pago,
+			long montoPagadoTotal, Long promocionPersistidaId, long ahorroPersistido) {
+		List<Long> ahorros = new ArrayList<>(Collections.nCopies(resueltas.size(), 0L));
+		LocalDate hoy = hoy();
+		var promoPersistida = promocionPersistidaId == null ? null
+				: catalogo.promocionPorId(promocionPersistidaId).orElse(null);
+		boolean persistidaSinCatalogo = promocionPersistidaId != null
+				&& (promoPersistida == null || !promoPersistida.activo());
+		Long promocionId = null;
+		boolean requierePago = false;
+		long ahorroTotal = 0;
+		for (int i = 0; i < resueltas.size(); i++) {
+			LineaResuelta resuelta = resueltas.get(i);
+			com.lavacontrol.catalogo.Promocion promo;
+			if (promocionPersistidaId != null) {
+				// Con promo persistida manda su fila por id (sin vigencia de
+				// hoy); si falta o está inactiva no se recalcula nada.
+				promo = promoPersistida != null && promoPersistida.activo()
+						&& promoPersistida.servicioId() == resuelta.servicio().id()
+						? promoPersistida : null;
+			}
+			else {
+				promo = catalogo.promocionVigente(resuelta.servicio(), hoy).orElse(null);
+			}
+			if (promo == null) {
+				continue;
+			}
+			long diferenciaKg = resuelta.calculable().variante().precioCentavos()
+					- promo.precioPromocionalKgCentavos();
+			if (diferenciaKg <= 0) {
+				continue;
+			}
+			long gramos = sinPromo.lineas().get(i).pesoFacturable().gramos();
+			long ahorroLinea = Dinero.redondearMitadArriba(
+					Math.multiplyExact(diferenciaKg, gramos), 1000L);
+			if (ahorroLinea <= 0) {
+				continue;
+			}
+			ahorros.set(i, ahorroLinea);
+			ahorroTotal = Math.addExact(ahorroTotal, ahorroLinea);
+			promocionId = promo.id();
+			requierePago = promo.requierePagoAnticipado();
+		}
+		if (persistidaSinCatalogo) {
+			return promoPersistidaIntacta(resueltas, sinPromo, domicilioCentavos,
+					promocionPersistidaId, ahorroPersistido);
+		}
+		if (promocionId == null || ahorroTotal <= 0) {
+			return new PromoCalculo(sinPromo, null,
+					Collections.nCopies(resueltas.size(), 0L));
+		}
+		boolean metodoOk = pago != null && pago.metodo() != null
+				&& pago.metodo().admitePromocion();
+		long totalConPromo = sinPromo.total().centavos() - ahorroTotal;
+		boolean aplica = promocionPersistidaId != null || !requierePago
+				|| (metodoOk && montoPagadoTotal >= totalConPromo);
+		if (!aplica) {
+			return new PromoCalculo(sinPromo, null,
+					Collections.nCopies(resueltas.size(), 0L));
+		}
+		OrdenCalculada conPromo = calcular(resueltas, domicilioCentavos, ahorroTotal);
+		return new PromoCalculo(conPromo, promocionId, ahorros);
+	}
+
+	/**
+	 * La fila de la promo persistida ya no existe o está inactiva: se
+	 * conserva el ahorro persistido tal cual (sin recalcular a la baja)
+	 * mientras quede alguna línea calificable; sin ninguna, se limpia.
+	 */
+	private PromoCalculo promoPersistidaIntacta(List<LineaResuelta> resueltas,
+			OrdenCalculada sinPromo, long domicilioCentavos, Long promocionId,
+			long ahorroPersistido) {
+		int primeraCalificable = -1;
+		for (int i = 0; i < resueltas.size(); i++) {
+			if (resueltas.get(i).servicio().permitePromocion()) {
+				primeraCalificable = i;
+				break;
+			}
+		}
+		if (primeraCalificable < 0 || ahorroPersistido <= 0) {
+			return new PromoCalculo(sinPromo, null,
+					Collections.nCopies(resueltas.size(), 0L));
+		}
+		List<Long> ahorros = new ArrayList<>(Collections.nCopies(resueltas.size(), 0L));
+		ahorros.set(primeraCalificable, ahorroPersistido);
+		OrdenCalculada conPromo = calcular(resueltas, domicilioCentavos, ahorroPersistido);
+		return new PromoCalculo(conPromo, promocionId, ahorros);
+	}
+
+	/**
+	 * Normaliza y valida un pago pedido (Fase 2): sin monto → {@code null}
+	 * (sin pago). Con monto exige método; en efectivo exige recibido ≥
+	 * monto y calcula el cambio. La referencia solo viaja en
+	 * tarjeta/transferencia.
+	 */
+	private static PagoSolicitado pagoNormalizado(PagoSolicitado pago) {
+		if (pago != null && pago.monto().centavos() < 0) {
+			throw new ReglaNegocioException("El monto del pago no puede ser negativo.");
+		}
+		if (pago == null || !pago.tieneMonto()) {
+			return null;
+		}
+		if (pago.metodo() == null) {
+			throw new ReglaNegocioException("Elija el método de pago.");
+		}
+		String referencia = pago.metodo() == MetodoPago.EFECTIVO ? null
+				: textoONulo(pago.referencia());
+		if (pago.metodo() == MetodoPago.EFECTIVO) {
+			if (pago.recibido() == null) {
+				throw new ReglaNegocioException("Escriba el monto recibido en efectivo.");
+			}
+			if (pago.recibido().compararCon(pago.monto()) < 0) {
+				throw new ReglaNegocioException(
+						"El monto recibido es menor que el monto pagado.");
+			}
+		}
+		return new PagoSolicitado(pago.monto(), pago.metodo(), referencia, pago.recibido());
+	}
+
+	/** El pago listo para persistir junto a su orden. */
+	private Pago aPago(long ordenId, PagoSolicitado pago, Usuario actor, Instant ahora) {
+		Dinero recibido = pago.metodo() == MetodoPago.EFECTIVO ? pago.recibido() : null;
+		Dinero cambio = recibido == null ? null : recibido.menos(pago.monto());
+		return new Pago(0, ordenId, pago.monto(), pago.metodo(), pago.referencia(), recibido,
+				cambio, actor.id(), ahora);
+	}
+
+	/** Monto en pesos para mensajes de regla, sin depender de la web. */
+	private static String pesosTexto(long centavos) {
+		long abs = Math.abs(centavos);
+		return (centavos < 0 ? "-" : "") + "$" + (abs / 100) + "."
+				+ String.format("%02d", abs % 100);
 	}
 
 	private static EstadoOrden parsearEstado(String estado) {
@@ -292,9 +478,22 @@ public class OrdenService {
 	public String crear(long clienteId, List<LineaSolicitada> lineas,
 			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
 			ModoDomicilio modo, Usuario actor) {
+		return crear(clienteId, lineas, fechaEntregaEstimada, notas, domicilioMetros, modo,
+				null, actor);
+	}
+
+	/**
+	 * Alta con pago capturado (Fase 2, ADR-060): el pago se valida contra
+	 * el total —ya con la promoción de miércoles si aplica— antes de
+	 * consumir el folio; {@code anticipo} y {@code saldo} quedan guardados
+	 * en la misma transacción.
+	 */
+	public String crear(long clienteId, List<LineaSolicitada> lineas,
+			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
+			ModoDomicilio modo, PagoSolicitado pago, Usuario actor) {
 		String folio = transaccion.execute(
 				s -> altaDeOrden(clienteId, lineas, fechaEntregaEstimada, notas, domicilioMetros,
-						modo, actor));
+						modo, pago, actor));
 		// La orden ya quedó confirmada: la cola se drena después del commit.
 		procesarTickets();
 		return folio;
@@ -303,7 +502,7 @@ public class OrdenService {
 	/** El cuerpo transaccional del alta: aquí todo se revierte junto (§8). */
 	private String altaDeOrden(long clienteId, List<LineaSolicitada> lineas,
 			LocalDate fechaEntregaEstimada, String notas, Long domicilioMetros,
-			ModoDomicilio modo, Usuario actor) {
+			ModoDomicilio modo, PagoSolicitado pago, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "capturar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
 		Cliente cliente = clientes.porId(clienteId);
@@ -321,7 +520,18 @@ public class OrdenService {
 		// que usa la vista previa de la captura y la edición.
 		List<LineaResuelta> resueltas = resolver(lineas);
 		// El servidor calcula: aquí es donde viven las reglas de §7.1.
-		OrdenCalculada calculada = calcular(resueltas, domicilio.centavos());
+		OrdenCalculada calculadaSinPromo = calcular(resueltas, domicilio.centavos());
+		PagoSolicitado pagoNorm = pagoNormalizado(pago);
+		PromoCalculo promo = conPromocion(resueltas, calculadaSinPromo, domicilio.centavos(),
+				pagoNorm, pagoNorm == null ? 0 : pagoNorm.monto().centavos(), null, 0L);
+		OrdenCalculada calculada = promo.calculada();
+		// Fase 2: el pago no puede superar el total (ya con promo si aplica);
+		// se decide ANTES de consumir el folio.
+		if (pagoNorm != null && pagoNorm.monto().compararCon(calculada.total()) > 0) {
+			throw new ReglaNegocioException("El pago de " + pesosTexto(pagoNorm.monto().centavos())
+					+ " no puede superar el total de la orden ("
+					+ pesosTexto(calculada.total().centavos()) + ").");
+		}
 		// ADR-057: la entrega hoy exige express; se decide ANTES de consumir
 		// el folio, así un rechazo no gasta número de orden.
 		validarEntregaHoy(fechaEntregaEstimada, resueltas);
@@ -331,15 +541,22 @@ public class OrdenService {
 		int numero = ordenes.siguienteNumeroDeFolio(anio);
 		String folio = PREFIJO_FOLIO + "-" + anio + "-" + String.format("%06d", numero);
 
+		Dinero anticipo = pagoNorm == null ? Dinero.CERO : pagoNorm.monto();
 		Orden orden = new Orden(0, folio, clienteId, EstadoOrden.RECIBIDA, ahora, ahora,
-				fechaEntregaEstimada, calculada.subtotal(), Dinero.CERO,
+				fechaEntregaEstimada, calculada.subtotal(), promo.promocionId(),
+				calculada.ahorro(),
 				new Dinero(domicilio.centavos()), domicilio.metros(), domicilio.detalle(),
-				calculada.iva(), calculada.total(), Dinero.CERO, calculada.total(),
+				calculada.iva(), calculada.total(), anticipo,
+				calculada.total().menos(anticipo),
 				actor.id(), 0, textoONulo(notas), List.of());
 		long ordenId = ordenes.insertar(orden);
 
-		for (OrdenItem item : aItems(ordenId, resueltas, calculada, actor, Map.of())) {
+		for (OrdenItem item : aItems(ordenId, resueltas, calculada, actor, Map.of(),
+				promo.ahorrosPorLinea())) {
 			ordenes.insertarItem(item);
+		}
+		if (pagoNorm != null) {
+			pagos.insertar(aPago(ordenId, pagoNorm, actor, ahora));
 		}
 
 		auditoria.registrar(ENTIDAD, folio, "ORDEN_CREADA", actor.id(), null, mapaOrden(orden));
@@ -450,8 +667,18 @@ public class OrdenService {
 	 */
 	public Orden editar(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
 			ModoDomicilio modo, Usuario actor) {
+		return editar(folio, lineas, domicilioMetros, modo, null, actor);
+	}
+
+	/**
+	 * Edición con pago nuevo (Fase 2, ADR-060): los pagos existentes se
+	 * conservan; el pago capturado ahora se suma al anticipo. Si el nuevo
+	 * total baja de lo ya pagado (anterior + nuevo), se rechaza el guardado.
+	 */
+	public Orden editar(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
+			ModoDomicilio modo, PagoSolicitado pago, Usuario actor) {
 		Orden editada = transaccion.execute(
-				s -> editarDeOrden(folio, lineas, domicilioMetros, modo, actor));
+				s -> editarDeOrden(folio, lineas, domicilioMetros, modo, pago, actor));
 		// La edición ya quedó confirmada: la cola se drena después del commit.
 		procesarTickets();
 		return editada;
@@ -459,7 +686,7 @@ public class OrdenService {
 
 	/** El cuerpo transaccional de la edición: aquí todo se revierte junto. */
 	private Orden editarDeOrden(String folio, List<LineaSolicitada> lineas, Long domicilioMetros,
-			ModoDomicilio modo, Usuario actor) {
+			ModoDomicilio modo, PagoSolicitado pago, Usuario actor) {
 		exigirOperadorOAdministrador(actor, "editar órdenes");
 		Objects.requireNonNull(lineas, "la lista de líneas no puede ser nula");
 		Orden orden = ordenes.porFolio(recortar(folio))
@@ -481,7 +708,23 @@ public class OrdenService {
 		DomicilioCalculado domicilio = domicilioDe(domicilioMetros, modo, cliente);
 
 		List<LineaResuelta> resueltas = resolver(lineas);
-		OrdenCalculada calculada = calcular(resueltas, domicilio.centavos());
+		OrdenCalculada calculadaSinPromo = calcular(resueltas, domicilio.centavos());
+		PagoSolicitado pagoNorm = pagoNormalizado(pago);
+		long anticipoTotal = orden.anticipo().centavos()
+				+ (pagoNorm == null ? 0 : pagoNorm.monto().centavos());
+		PromoCalculo promo = conPromocion(resueltas, calculadaSinPromo, domicilio.centavos(),
+				pagoNorm, anticipoTotal, orden.promocionId(), orden.ahorro().centavos());
+		OrdenCalculada calculada = promo.calculada();
+		// Fase 2: los pagos existentes se conservan; si el nuevo total baja
+		// de lo ya pagado no se guarda nada.
+		if (anticipoTotal > calculada.total().centavos()) {
+			throw new ReglaNegocioException("El total de la orden ("
+					+ pesosTexto(calculada.total().centavos())
+					+ ") es menor que lo ya pagado (" + pesosTexto(anticipoTotal)
+					+ "): corrija las líneas o quite el pago nuevo.");
+		}
+		Dinero anticipo = new Dinero(anticipoTotal);
+		Dinero saldo = calculada.total().menos(anticipo);
 		// ADR-057: la fecha de la orden no cambia al editar (§14), así que la
 		// regla usa la persistida y se decide ANTES de tocar los ítems.
 		validarEntregaHoy(orden.fechaEntregaEstimada(), resueltas);
@@ -498,9 +741,13 @@ public class OrdenService {
 		// Los ítems se reemplazan completos; si algo falla después, todo se
 		// revoca en la misma transacción (los ítems viejos vuelven).
 		ordenes.borrarItems(orden.id());
-		List<OrdenItem> nuevos = aItems(orden.id(), resueltas, calculada, actor, previos);
+		List<OrdenItem> nuevos = aItems(orden.id(), resueltas, calculada, actor, previos,
+				promo.ahorrosPorLinea());
 		for (OrdenItem item : nuevos) {
 			ordenes.insertarItem(item);
+		}
+		if (pagoNorm != null) {
+			pagos.insertar(aPago(orden.id(), pagoNorm, actor, reloj.ahora()));
 		}
 
 		// El cargo de domicilio se actualiza antes del total: si el chequeo
@@ -508,16 +755,16 @@ public class OrdenService {
 		ordenes.actualizarDomicilio(orden.id(), new Dinero(domicilio.centavos()),
 				domicilio.metros(), domicilio.detalle());
 
-		int filas = ordenes.actualizarTotales(orden.id(), calculada.subtotal(),
-				calculada.iva(), calculada.total(), calculada.total(),
-				reloj.ahora().toEpochMilli(), orden.version());
+		int filas = ordenes.actualizarTotalesConPago(orden.id(), calculada.subtotal(),
+				calculada.iva(), calculada.total(), anticipo, saldo, promo.promocionId(),
+				calculada.ahorro(), reloj.ahora().toEpochMilli(), orden.version());
 		if (filas != 1) {
 			throw new ConflictoException(
 					"La orden cambió mientras se actualizaba: vuelva a intentarlo.");
 		}
 
 		Map<String, Object> despues = mapaEdicion(calculada.subtotal(), calculada.iva(),
-				calculada.total(), calculada.total(), nuevos);
+				calculada.total(), saldo, nuevos);
 		auditoria.registrar(ENTIDAD, orden.folio(), "ORDEN_EDITADA", actor.id(), antes, despues);
 
 		// §11.4 (H-1): si al terminar no quedan líneas pendientes de
@@ -617,6 +864,65 @@ public class OrdenService {
 		int reimpresas = tickets.reimprimirElegibles(orden.id(), folio, actor.id());
 		procesarTickets();
 		return reimpresas;
+	}
+
+	/** Los pagos registrados de la orden, del más antiguo al más reciente. */
+	public List<Pago> pagosDe(String folio, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "consultar pagos");
+		return pagos.porOrden(ordenPorFolio(folio).id());
+	}
+
+	/**
+	 * Registra un pago posterior sobre el saldo (Fase 2, ADR-060): mismas
+	 * validaciones que al capturar (método obligatorio, recibido ≥ monto
+	 * en efectivo, monto ≤ saldo). Inserta el pago inmutable, actualiza
+	 * anticipo/saldo con bloqueo optimista y audita {@code PAGO_REGISTRADO}.
+	 * No aplica la promoción retroactivamente.
+	 */
+	public void registrarPago(String folio, PagoSolicitado pago, Usuario actor) {
+		exigirOperadorOAdministrador(actor, "registrar pagos");
+		Orden orden = ordenPorFolio(folio);
+		// LOW-1: en estados terminales no se registra ningún pago.
+		if (orden.estado().esTerminal()) {
+			throw new ReglaNegocioException("No se pueden registrar pagos en una orden "
+					+ orden.estado().etiqueta().toLowerCase(java.util.Locale.ROOT) + ": "
+					+ orden.folio() + " ya está en estado "
+					+ orden.estado().etiqueta() + ".");
+		}
+		PagoSolicitado pagoNorm = pagoNormalizado(pago);
+		if (pagoNorm == null) {
+			throw new ReglaNegocioException("Escriba el monto del pago.");
+		}
+		if (pagoNorm.monto().compararCon(orden.saldo()) > 0) {
+			throw new ReglaNegocioException("El pago de "
+					+ pesosTexto(pagoNorm.monto().centavos())
+					+ " no puede superar el saldo de la orden ("
+					+ pesosTexto(orden.saldo().centavos()) + ").");
+		}
+		transaccion.execute(s -> {
+			Instant ahora = reloj.ahora();
+			pagos.insertar(aPago(orden.id(), pagoNorm, actor, ahora));
+			Dinero anticipo = orden.anticipo().mas(pagoNorm.monto());
+			Dinero saldo = orden.saldo().menos(pagoNorm.monto());
+			int filas = ordenes.actualizarTotalesConPago(orden.id(), orden.subtotal(),
+					orden.iva(), orden.total(), anticipo, saldo, orden.promocionId(),
+					orden.ahorro(), ahora.toEpochMilli(), orden.version());
+			if (filas != 1) {
+				throw new ConflictoException(
+						"La orden cambió mientras se registraba el pago: vuelva a intentarlo.");
+			}
+			Map<String, Object> antes = new LinkedHashMap<>();
+			antes.put("anticipo_centavos", orden.anticipo().centavos());
+			antes.put("saldo_centavos", orden.saldo().centavos());
+			Map<String, Object> despues = new LinkedHashMap<>(antes);
+			despues.put("anticipo_centavos", anticipo.centavos());
+			despues.put("saldo_centavos", saldo.centavos());
+			despues.put("pago_centavos", pagoNorm.monto().centavos());
+			despues.put("metodo", pagoNorm.metodo().name());
+			auditoria.registrar(ENTIDAD, orden.folio(), "PAGO_REGISTRADO", actor.id(),
+					antes, despues);
+			return null;
+		});
 	}
 
 	/**
@@ -856,8 +1162,13 @@ public class OrdenService {
 	 */
 	private static OrdenCalculada calcular(List<LineaResuelta> resueltas,
 			long domicilioCentavos) {
+		return calcular(resueltas, domicilioCentavos, 0L);
+	}
+
+	private static OrdenCalculada calcular(List<LineaResuelta> resueltas,
+			long domicilioCentavos, long ahorroCentavos) {
 		return CalculadoraOrden.calcular(
-				resueltas.stream().map(LineaResuelta::calculable).toList(), 0,
+				resueltas.stream().map(LineaResuelta::calculable).toList(), ahorroCentavos,
 				domicilioCentavos);
 	}
 
@@ -936,11 +1247,13 @@ public class OrdenService {
 	 * sin versión previa ({@code previos} vacío)— y para la edición.
 	 */
 	private static List<OrdenItem> aItems(long ordenId, List<LineaResuelta> resueltas,
-			OrdenCalculada calculada, Usuario actor, Map<Integer, OrdenItem> previos) {
+			OrdenCalculada calculada, Usuario actor, Map<Integer, OrdenItem> previos,
+			List<Long> ahorrosPorLinea) {
 		List<OrdenItem> items = new ArrayList<>(resueltas.size());
 		for (int i = 0; i < resueltas.size(); i++) {
 			LineaResuelta resuelta = resueltas.get(i);
 			LineaCalculada calculadaLinea = calculada.lineas().get(i);
+			long ahorroLinea = ahorrosPorLinea.get(i);
 			items.add(new OrdenItem(0, ordenId, i + 1,
 					resuelta.solicitada().servicioId(), resuelta.solicitada().varianteId(),
 					recortar(resuelta.solicitada().descripcion()),
@@ -949,6 +1262,7 @@ public class OrdenService {
 					calculadaLinea.pesoFacturable(), resuelta.solicitada().cargas(),
 					precioUnitario(resuelta), resuelta.calculable().multiplicador(),
 					calculadaLinea.subtotal(), calculadaLinea.iva(),
+					ahorroLinea > 0, new Dinero(ahorroLinea),
 					autorizadoPor(resuelta, previos.get(i + 1), calculadaLinea, actor),
 					textoONulo(resuelta.solicitada().observaciones())));
 		}
@@ -1054,7 +1368,9 @@ public class OrdenService {
 		datos.put("subtotal_centavos", orden.subtotal().centavos());
 		datos.put("iva_centavos", orden.iva().centavos());
 		datos.put("total_centavos", orden.total().centavos());
+		datos.put("anticipo_centavos", orden.anticipo().centavos());
 		datos.put("saldo_centavos", orden.saldo().centavos());
+		datos.put("ahorro_promocion_centavos", orden.ahorro().centavos());
 		return datos;
 	}
 

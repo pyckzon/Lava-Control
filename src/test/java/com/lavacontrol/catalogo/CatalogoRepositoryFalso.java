@@ -20,6 +20,7 @@ public class CatalogoRepositoryFalso implements CatalogoRepository {
 	private final Map<Long, Servicio> servicios = new LinkedHashMap<>();
 	private final Map<Long, VarianteServicio> variantes = new LinkedHashMap<>();
 	private final Map<Long, List<Tramo>> tramos = new LinkedHashMap<>();
+	private final java.util.List<Promocion> promociones = new java.util.ArrayList<>();
 	private long ultimoServicioId;
 	private long ultimaVarianteId;
 	private int ultimoOrden;
@@ -147,6 +148,25 @@ public class CatalogoRepositoryFalso implements CatalogoRepository {
 		variantes.put(id, new VarianteServicio(id, actual.servicioId(), actual.nombre(),
 				actual.precioCentavos(), actual.precioComisionCentavos(), actual.esGrande(),
 				actual.esExtraGrande(), activo, actual.unidadesTramo()));
+	}
+
+	/** Promociones sembradas para las pruebas (vacío si no se siembra). */
+	public void sembrarPromocion(Promocion promocion) {
+		promociones.add(promocion);
+	}
+
+	@Override
+	public java.util.Optional<Promocion> promocionActiva(long servicioId, int diaSemana,
+			java.time.LocalDate fecha) {
+		return promociones.stream()
+			.filter(p -> p.servicioId() == servicioId && p.diaSemana() == diaSemana
+					&& p.vigenteEn(fecha))
+			.findFirst();
+	}
+
+	@Override
+	public java.util.Optional<Promocion> promocionPorId(long id) {
+		return promociones.stream().filter(p -> p.id() == id).findFirst();
 	}
 
 	private Servicio conVariantes(Servicio servicio) {

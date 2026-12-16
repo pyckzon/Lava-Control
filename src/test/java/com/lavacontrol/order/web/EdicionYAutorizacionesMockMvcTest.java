@@ -620,8 +620,9 @@ class EdicionYAutorizacionesMockMvcTest {
 			.andReturn().getResponse().getContentAsString();
 
 		doReturn(0).when(repositorio)
-			.actualizarTotales(anyLong(), any(Dinero.class), any(Dinero.class),
-					any(Dinero.class), any(Dinero.class), anyLong(), anyInt());
+			.actualizarTotalesConPago(anyLong(), any(Dinero.class), any(Dinero.class),
+					any(Dinero.class), any(Dinero.class), any(Dinero.class), any(),
+					any(Dinero.class), anyLong(), anyInt());
 
 		long eventosAntes = auditoria.contar("ORDEN", "ORDEN_EDITADA", null, null, null);
 		var guardar = post("/ordenes/" + folio + "/editar")

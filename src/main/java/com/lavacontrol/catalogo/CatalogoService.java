@@ -96,6 +96,26 @@ public class CatalogoService {
 	}
 
 	/**
+	 * Promoción vigente del servicio en la fecha dada (Fase 2): solo si el
+	 * servicio la permite y existe una fila activa para ese día de semana.
+	 */
+	public Optional<Promocion> promocionVigente(Servicio servicio, java.time.LocalDate fecha) {
+		if (!servicio.permitePromocion()) {
+			return Optional.empty();
+		}
+		return repositorio.promocionActiva(servicio.id(), fecha.getDayOfWeek().getValue(),
+				fecha);
+	}
+
+	/**
+	 * Promoción persistida por id, sin exigir vigencia de hoy (edición en
+	 * otro día: la promo ya aplicada se conserva, HIGH-1 de la revisión).
+	 */
+	public Optional<Promocion> promocionPorId(long id) {
+		return repositorio.promocionPorId(id);
+	}
+
+	/**
 	 * La regla de venta, expuesta para que otras pantallas la consulten: activo
 	 * y cobrable, ya sea por precio de variante, por tipo variable o por tramos
 	 * vigentes (ADR-049).

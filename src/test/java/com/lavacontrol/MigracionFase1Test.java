@@ -36,7 +36,7 @@ class MigracionFase1Test {
 	private static final List<String> TABLAS_FASE1 = List.of(
 			"usuario", "empleado", "cliente", "servicio", "servicio_variante",
 			"servicio_tramo", "promocion", "secuencia_folio", "orden", "orden_item",
-			"ticket_impresion", "evento_auditoria", "negocio");
+			"ticket_impresion", "evento_auditoria", "negocio", "pago");
 
 	@TempDir
 	Path temp;
@@ -155,7 +155,7 @@ class MigracionFase1Test {
 	// ---------------------------------------------------------- migración
 
 	@Test
-	void migracion_aplicaLasNueveVersionesSinErrores() throws SQLException {
+	void migracion_aplicaLasDiezVersionesSinErrores() throws SQLException {
 		List<String> versiones = new ArrayList<>();
 		try (Connection c = conexion(); Statement s = c.createStatement();
 				ResultSet rs = s.executeQuery(
@@ -166,7 +166,7 @@ class MigracionFase1Test {
 			}
 		}
 
-		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+		assertThat(versiones).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
 	}
 
 	@Test
@@ -181,12 +181,12 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void esquema_creaLasTreceTablasDeFase1() throws SQLException {
+	void esquema_creaLasCatorceTablas() throws SQLException {
 		assertThat(contar("""
 				SELECT COUNT(*) FROM sqlite_master
 				WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
 				  AND name <> 'flyway_schema_history'
-				""")).isEqualTo(13);
+				""")).isEqualTo(14);
 
 		for (String tabla : TABLAS_FASE1) {
 			assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '"
@@ -204,16 +204,16 @@ class MigracionFase1Test {
 	}
 
 	@Test
-	void esquema_creaCatorceIndicesYDosTriggers() throws SQLException {
+	void esquema_creaQuinceIndicesYDosTriggers() throws SQLException {
 		// Los índices de la tabla de historial los crea Flyway, no V1
 		List<String> indices = consultarLista("""
 				SELECT name FROM sqlite_master
 				WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'flyway_%'
 				ORDER BY name
 				""");
-		assertThat(indices).hasSize(14);
+		assertThat(indices).hasSize(15);
 		assertThat(indices).contains("ix_cliente_nombre_norm");
-		assertThat(indices).contains("ix_item_autorizado_pendiente");
+		assertThat(indices).contains("ix_item_autorizado_pendiente", "ix_pago_orden");
 		assertThat(contar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")).isEqualTo(2);
 	}
 

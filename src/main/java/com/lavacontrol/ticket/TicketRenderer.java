@@ -98,9 +98,12 @@ public final class TicketRenderer {
 			salida.add(linea(SEPARADOR.repeat(columnas)));
 		}
 
-		// Folio doble ancho en las tres copias (ADR-055): su texto viene sin
-		// relleno y lo centra el adaptador.
-		salida.add(new Linea(acortar(limpiar(doc.folio()), anchoDeFolio(true)), true));
+		// Folio doble ancho en las tres copias (ADR-055): con su etiqueta
+		// («Folio: …») para que se lea de inmediato; su texto viene sin
+		// relleno y lo centra el adaptador. En la vista previa el folio es
+		// el placeholder «SIN GUARDAR» y se lee «Folio: SIN GUARDAR».
+		salida.add(new Linea(acortar(limpiar("Folio: " + doc.folio()), anchoDeFolio(true)),
+				true));
 		if (!vacio(doc.reimpresion())) {
 			salida.add(linea(doc.reimpresion()));
 		}
@@ -141,11 +144,28 @@ public final class TicketRenderer {
 						false));
 			}
 		}
+		// Promoción de miércoles (Fase 2): renglón negativo para que las
+		// líneas + domicilio − promoción cuadren con el TOTAL cobrado.
+		if (!canasta && doc.ahorroPromocionCentavos() > 0) {
+			salida.add(lineaServicio(
+					new TicketDoc.Linea("Promoción miércoles", null,
+							"-" + FORMATO.pesos(doc.ahorroPromocionCentavos())),
+					false));
+		}
 		salida.add(linea(SEPARADOR.repeat(columnas)));
 
 		if (!canasta) {
 			salida.add(lineaTotal(doc.total()));
 			salida.add(linea("IVA incluido 16%: " + doc.iva()));
+			// Pago (Fase 2): anticipo y saldo solo si hay pago registrado;
+			// con saldo 0 la copia se marca PAGADO.
+			if (doc.anticipoCentavos() > 0) {
+				salida.add(linea("Anticipo: " + FORMATO.pesos(doc.anticipoCentavos())));
+				salida.add(linea("Saldo: " + FORMATO.pesos(doc.saldoCentavos())));
+				if (doc.saldoCentavos() == 0) {
+					salida.add(linea("PAGADO"));
+				}
+			}
 		}
 
 		switch (copia) {

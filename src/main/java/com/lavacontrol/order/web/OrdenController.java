@@ -13,8 +13,10 @@ import com.lavacontrol.order.CalculadoraDomicilio;
 import com.lavacontrol.order.EstadoOrden;
 import com.lavacontrol.order.LineaCalculada;
 import com.lavacontrol.order.LineaSolicitada;
+import com.lavacontrol.order.MetodoPago;
 import com.lavacontrol.order.ModoDomicilio;
 import com.lavacontrol.order.Orden;
+import com.lavacontrol.order.PagoSolicitado;
 import com.lavacontrol.order.OrdenCalculada;
 import com.lavacontrol.order.OrdenEnLista;
 import com.lavacontrol.order.OrdenItem;
@@ -113,7 +115,7 @@ public class OrdenController {
 	@GetMapping("/nueva")
 	public String nueva(Model modelo) {
 		NotaBotones.Nota nota = nota().dePosteado(List.of());
-		pintar(modelo, new FormularioOrden(), nota, Map.of(), "", true, null, false);
+		pintar(modelo, new FormularioOrden(), nota, Map.of(), "", true, null, false, null, 0L, 0L);
 		return "ordenes/nueva";
 	}
 
@@ -181,6 +183,7 @@ public class OrdenController {
 				cambioDespuesDeImpresion(orden, trabajos));
 		modelo.addAttribute("hayReimprimibles", vistasTickets.stream()
 			.anyMatch(TicketVista::reimpresible));
+		modelo.addAttribute("pagos", ordenes.pagosDe(orden.folio(), actor));
 		modelo.addAttribute("lineasPorPesar", lineasPorPesar(orden));
 		String avisoTexto = aviso == null ? null : mensajeDe(aviso, orden.folio());
 		if ("reimpresionTotal".equals(aviso)) {
@@ -353,6 +356,7 @@ public class OrdenController {
 		if (errores.isEmpty() && nota.lineas().isEmpty()) {
 			errores.put("lineas", SIN_SERVICIOS);
 		}
+		PagoSolicitado pago = pagoDesdeFormulario(form, errores).pago();
 		String errorDomicilio = null;
 		if (errores.isEmpty()) {
 			Long domicilioMetros;
@@ -367,7 +371,7 @@ public class OrdenController {
 				try {
 					String folio = ordenes.crear(form.getClienteId(), nota.lineas(),
 							fechaEntrega, null, domicilioMetros,
-							modoDe(form.getDomicilioModo()), actor(autenticacion));
+							modoDe(form.getDomicilioModo()), pago, actor(autenticacion));
 					return "redirect:/ordenes/" + folio + "?aviso=guardada";
 				}
 				catch (ReglaNegocioException e) {
@@ -376,7 +380,7 @@ public class OrdenController {
 			}
 		}
 		respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
-		pintar(modelo, form, nota, errores, form.getFechaEntrega(), true, errorDomicilio, false);
+		pintar(modelo, form, nota, errores, form.getFechaEntrega(), true, errorDomicilio, false, null, 0L, 0L);
 		return "ordenes/nueva";
 	}
 
@@ -398,7 +402,8 @@ public class OrdenController {
 		}
 		FormularioOrden form = formularioDe(orden);
 		NotaBotones.Nota nota = nota().deItems(orden.items());
-		pintar(modelo, form, nota, Map.of(), fechaDe(orden), false, null, false);
+		pintar(modelo, form, nota, Map.of(), fechaDe(orden), false, null, false,
+				orden.promocionId(), orden.ahorro().centavos(), orden.anticipo().centavos());
 		modelo.addAttribute("folio", orden.folio());
 		return "ordenes/editar";
 	}
@@ -419,6 +424,7 @@ public class OrdenController {
 		if (errores.isEmpty() && nota.lineas().isEmpty()) {
 			errores.put("lineas", SIN_SERVICIOS);
 		}
+		PagoSolicitado pago = pagoDesdeFormulario(form, errores).pago();
 		String errorDomicilio = null;
 		if (errores.isEmpty()) {
 			Long domicilioMetros;
@@ -432,7 +438,7 @@ public class OrdenController {
 			if (errorDomicilio == null) {
 				try {
 					Orden editada = ordenes.editar(folio, nota.lineas(), domicilioMetros,
-							modoDe(form.getDomicilioModo()), actor);
+							modoDe(form.getDomicilioModo()), pago, actor);
 					return "redirect:/ordenes/" + editada.folio() + "?aviso=editada";
 				}
 				catch (ReglaNegocioException e) {
@@ -442,7 +448,8 @@ public class OrdenController {
 		}
 		respuesta.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
 		pintar(modelo, form, nota, errores, fechaEntregaDe(folio, actor), false, errorDomicilio,
-				false);
+				false, orden.promocionId(), orden.ahorro().centavos(),
+				orden.anticipo().centavos());
 		modelo.addAttribute("folio", folio);
 		return "ordenes/editar";
 	}
@@ -472,9 +479,8 @@ public class OrdenController {
 			@RequestParam(name = "domicilio", required = false) String accionDomicilio,
 			Authentication autenticacion, Model modelo) {
 		boolean edicion = folio != null && !folio.isBlank();
-		String fecha = edicion
-				? fechaDe(ordenes.porFolio(folio, actor(autenticacion)))
-				: form.getFechaEntrega();
+		Orden ordenEdicion = edicion ? ordenes.porFolio(folio, actor(autenticacion)) : null;
+		String fecha = edicion ? fechaDe(ordenEdicion) : form.getFechaEntrega();
 		Map<String, String> acciones = new LinkedHashMap<>();
 		boolean repintarPanel = false;
 		String errorDomicilio = null;
@@ -517,7 +523,10 @@ public class OrdenController {
 		NotaBotones.Nota nota = nota().dePosteado(form.getLineas());
 		Map<String, String> errores = new LinkedHashMap<>(nota.errores());
 		errores.putAll(acciones);
-		pintar(modelo, form, nota, errores, fecha, !edicion, errorDomicilio, repintarPanel);
+		pintar(modelo, form, nota, errores, fecha, !edicion, errorDomicilio, repintarPanel,
+				ordenEdicion == null ? null : ordenEdicion.promocionId(),
+				ordenEdicion == null ? 0 : ordenEdicion.ahorro().centavos(),
+				ordenEdicion == null ? 0 : ordenEdicion.anticipo().centavos());
 		// La región aria-live vive FUERA de #nota (en la página) y este
 		// anuncio la actualiza por OOB en el repinto. Sin total confiable no
 		// hay anuncio (L1): errores pintados en la nota, o un «Agregar» que
@@ -534,6 +543,10 @@ public class OrdenController {
 			anuncio = anuncioBase + ". Total " + FORMATO.pesos(total.centavos()) + ".";
 		}
 		modelo.addAttribute("anuncioNota", anuncio);
+		if (edicion) {
+			ajustarSaldoConAnticipoPrevio(modelo,
+					ordenes.porFolio(folio, actor(autenticacion)).anticipo());
+		}
 		// El folio viaja como oculto de la nota: la siguiente repinta —y los
 		// botones— lo reenvían sin llevarlo en la URL.
 		modelo.addAttribute("folio", edicion ? folio : null);
@@ -571,18 +584,35 @@ public class OrdenController {
 		if (domicilioMetros != null && avisoClienteDomicilio(cliente) != null) {
 			domicilioMetros = null;
 		}
+		// Pago capturado ahora: la vista previa refleja promo/anticipo/saldo
+		// sin persistir nada (Fase 2).
+		PagoSolicitado pago = pagoDesdeFormulario(form, new LinkedHashMap<>()).pago();
+		// En edición la vista previa conserva promo y anticipo previos
+		// (MEDIUM-1): mismo criterio que el guardado.
+		Orden ordenPrevia = null;
+		if (folio != null && !folio.isBlank()) {
+			try {
+				ordenPrevia = ordenes.porFolio(folio, actor);
+			}
+			catch (NoEncontradoException ex) {
+				ordenPrevia = null;
+			}
+		}
+		long anticipoPrevio = ordenPrevia == null ? 0 : ordenPrevia.anticipo().centavos();
 		OrdenCalculada calculada = null;
 		if (!nota.lineas().isEmpty()) {
 			try {
 				calculada = ordenes.previsualizar(nota.lineas(), domicilioMetros,
-						modoDe(form.getDomicilioModo()));
+						modoDe(form.getDomicilioModo()), pago, anticipoPrevio,
+						ordenPrevia == null ? null : ordenPrevia.promocionId(),
+						ordenPrevia == null ? 0 : ordenPrevia.ahorro().centavos());
 			}
 			catch (ReglaNegocioException | NoEncontradoException ex) {
 				calculada = null;
 			}
 		}
 		TicketDoc documento = documentoVistaPrevia(form, folio, actor, cliente, nota,
-				calculada, modelo);
+				calculada, pago, anticipoPrevio, modelo);
 		List<CopiaVista> copias = java.util.Arrays.stream(TicketCopy.values())
 			.map(copia -> new CopiaVista(copia.etiqueta(), renderizador.texto(documento, copia)))
 			.toList();
@@ -592,7 +622,8 @@ public class OrdenController {
 
 	/** Documento de vista previa: folio placeholder, cero persistencia. */
 	private TicketDoc documentoVistaPrevia(FormularioOrden form, String folio, Usuario actor,
-			Cliente cliente, NotaBotones.Nota nota, OrdenCalculada calculada, Model modelo) {
+			Cliente cliente, NotaBotones.Nota nota, OrdenCalculada calculada,
+			PagoSolicitado pago, long anticipoPrevioCentavos, Model modelo) {
 		ZoneId zona = (ZoneId) modelo.getAttribute("zona");
 		var ahora = reloj.ahora().atZone(zona);
 		DateTimeFormatter fFecha = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -639,6 +670,10 @@ public class OrdenController {
 		catch (DateTimeParseException ex) {
 			entrega = null;
 		}
+		long anticipoVista = anticipoPrevioCentavos
+				+ (pago == null ? 0 : pago.monto().centavos());
+		long saldoVista = calculada == null ? 0
+				: Math.max(0, calculada.total().centavos() - anticipoVista);
 		return new TicketDoc("SIN GUARDAR", fFecha.format(ahora), fHora.format(ahora), entrega,
 				new TicketDoc.Negocio(datos.nombre(), datos.direccion(), datos.telefono(),
 						datos.lema()),
@@ -648,7 +683,8 @@ public class OrdenController {
 				calculada == null ? "—" : FORMATO.pesos(calculada.total().centavos()),
 				calculada == null ? "—" : FORMATO.pesos(calculada.iva().centavos()),
 				calculada == null ? 0 : calculada.domicilio().centavos(), "", planchadoVista(nota),
-				"Vista previa (sin guardar)", 0);
+				"Vista previa (sin guardar)", 0, anticipoVista, saldoVista,
+				calculada == null ? 0 : calculada.ahorro().centavos());
 	}
 
 	/** Piezas de planchado de la nota actual, para la copia CONTROL. */
@@ -757,6 +793,33 @@ public class OrdenController {
 	 * elegibles, las audita y avisa el resultado en el detalle; sin
 	 * elegibles no crea trabajos.
 	 */
+	/**
+	 * Registrar pago posterior sobre el saldo (Fase 2, ADR-060): mismas
+	 * validaciones que en la captura; el servicio rechaza montos mayores
+	 * que el saldo y audita {@code PAGO_REGISTRADO}.
+	 */
+	@PostMapping("/{folio}/pagos")
+	public String registrarPago(@PathVariable String folio,
+			@RequestParam(name = "pagoMonto", required = false) String pagoMonto,
+			@RequestParam(name = "pagoMetodo", required = false) String pagoMetodo,
+			@RequestParam(name = "pagoReferencia", required = false) String pagoReferencia,
+			@RequestParam(name = "pagoRecibido", required = false) String pagoRecibido,
+			Authentication autenticacion) {
+		FormularioOrden form = new FormularioOrden();
+		form.setPagoMonto(pagoMonto);
+		form.setPagoMetodo(pagoMetodo);
+		form.setPagoReferencia(pagoReferencia);
+		form.setPagoRecibido(pagoRecibido);
+		Map<String, String> errores = new LinkedHashMap<>();
+		PagoSolicitado pago = pagoDesdeFormulario(form, errores).pago();
+		if (!errores.isEmpty() || pago == null) {
+			throw new ReglaNegocioException(errores.values().stream().findFirst()
+				.orElse("Escriba el monto del pago."));
+		}
+		ordenes.registrarPago(folio, pago, actor(autenticacion));
+		return "redirect:/ordenes/" + folio + "?aviso=pagoRegistrado";
+	}
+
 	@PostMapping("/{folio}/tickets/reimprimir-todos")
 	public String reimprimirTodos(@PathVariable String folio,
 			Authentication autenticacion) {
@@ -784,7 +847,8 @@ public class OrdenController {
 	 */
 	private void pintar(Model modelo, FormularioOrden form, NotaBotones.Nota nota,
 			Map<String, String> errores, String fechaEntrega, boolean diaEditable,
-			String errorDomicilio, boolean repintarPanel) {
+			String errorDomicilio, boolean repintarPanel, Long promocionPersistidaId,
+			long ahorroPersistidoCentavos, long anticipoPrevioCentavos) {
 		// Copia mutable: los errores llegan como Map.of() desde el GET y aquí
 		// puede sumarse el motivo de la vista previa.
 		Map<String, String> pintados = new LinkedHashMap<>(errores);
@@ -802,16 +866,24 @@ public class OrdenController {
 				&& avisoClienteDomicilio(clienteDe(form.getClienteId())) != null) {
 			domicilioMetros = null;
 		}
+		// Pago capturado ahora (Fase 2): la vista previa lo acepta y el
+		// total ya refleja la promoción si el pago anticipado la cubre. El
+		// navegador nunca manda el total final: lo calcula el servidor.
+		PagosParseados pagoParseado = pagoDesdeFormulario(form, pintados);
+		PagoSolicitado pago = pagoParseado.pago();
+		Dinero ahorroPromo = Dinero.CERO;
 		if (!nota.lineas().isEmpty()) {
 			try {
 				OrdenCalculada calculada = ordenes.previsualizar(nota.lineas(),
-						domicilioMetros, modoDe(form.getDomicilioModo()));
+						domicilioMetros, modoDe(form.getDomicilioModo()), pago,
+						anticipoPrevioCentavos, promocionPersistidaId, ahorroPersistidoCentavos);
 				for (int i = 0; i < nota.activas().size(); i++) {
 					importes.set(nota.activas().get(i),
 							calculada.lineas().get(i).subtotal());
 				}
 				total = calculada.total();
 				iva = calculada.iva();
+				ahorroPromo = calculada.ahorro();
 				avisos = botones.avisos(nota, calculada);
 				bannerTramo = botones.bannerTramo(nota.lineas());
 			}
@@ -819,6 +891,27 @@ public class OrdenController {
 				pintados.putIfAbsent("lineas", ex.getMessage());
 			}
 		}
+		long montoPago = pago == null ? 0 : pago.monto().centavos();
+		if (pago != null && montoPago > total.centavos() && !nota.lineas().isEmpty()) {
+			pintados.putIfAbsent("pagoMonto",
+					"El pago no puede superar el total de la orden.");
+		}
+		Dinero cambioVista = null;
+		if (pago != null && pago.metodo() == MetodoPago.EFECTIVO
+				&& pagoParseado.recibido() != null) {
+			cambioVista = pagoParseado.recibido().menos(pago.monto());
+			if (cambioVista.centavos() < 0) {
+				pintados.putIfAbsent("pagoRecibido",
+						"El monto recibido es menor que el monto pagado.");
+			}
+		}
+		modelo.addAttribute("pagoSolicitado", pago);
+		modelo.addAttribute("pagoMontoCentavos", montoPago);
+		modelo.addAttribute("ahorroPromo", ahorroPromo);
+		modelo.addAttribute("cambioVista", cambioVista);
+		modelo.addAttribute("saldoVista", new Dinero(
+				Math.max(0, total.centavos() - anticipoPrevioCentavos - montoPago)));
+		modelo.addAttribute("anticipoPrevio", new Dinero(anticipoPrevioCentavos));
 		modelo.addAttribute("filas", nota.filas());
 		modelo.addAttribute("importes", importes);
 		modelo.addAttribute("porPesar", botones.porPesar(nota));
@@ -1226,6 +1319,7 @@ public class OrdenController {
 			case "reproceso" -> "La orden volvió a En proceso.";
 			case "cancelada" -> "La orden fue cancelada.";
 			case "reimpresion" -> "La reimpresión se envió a la impresora.";
+			case "pagoRegistrado" -> "Se registró el pago.";
 			default -> null;
 		};
 	}
@@ -1259,6 +1353,93 @@ public class OrdenController {
 
 	private static String recortar(String valor) {
 		return valor == null ? "" : valor.trim();
+	}
+
+	/** Mensaje de captura de dinero (`$`) por tipo de fallo. */
+	private static String mensajeCapturaDinero(Captura.Resultado capturado, String vacio) {
+		return switch (capturado.fallo()) {
+			case SIN_DATO -> vacio;
+			case NO_NUMERICO -> "El monto debe ser un número.";
+			case DECIMALES -> "El monto admite como máximo 2 decimales.";
+			case NEGATIVO -> "El monto no puede ser negativo.";
+			case RANGO -> "El monto está fuera de rango.";
+			case NINGUNO -> vacio;
+		};
+	}
+
+	/**
+	 * Lee el pago capturado del formulario (Fase 2) dejando los errores
+	 * junto a su campo en {@code errores}. Sin monto (vacío/0) devuelve
+	 * {@code null} = sin pago; con monto inválido devuelve {@code null}
+	 * para la vista previa pero el mensaje queda en el mapa.
+	 */
+	private PagosParseados pagoDesdeFormulario(FormularioOrden form,
+			Map<String, String> errores) {
+		String montoTxt = recortar(form.getPagoMonto());
+		if (montoTxt.isEmpty()) {
+			return new PagosParseados(null, null);
+		}
+		Captura.Resultado capturado = Captura.aCentavos(montoTxt);
+		if (capturado.fallo() != Captura.Fallo.NINGUNO) {
+			errores.put("pagoMonto",
+					mensajeCapturaDinero(capturado, "Escriba el monto pagado."));
+			return new PagosParseados(null, errorRecibido(form, null, errores));
+		}
+		if (capturado.valor() <= 0) {
+			return new PagosParseados(null, null);
+		}
+		Dinero monto = new Dinero(capturado.valor());
+		MetodoPago metodo = null;
+		try {
+			metodo = MetodoPago.valueOf(recortar(form.getPagoMetodo()));
+		}
+		catch (IllegalArgumentException ex) {
+			errores.put("pagoMetodo", "Elija el método de pago.");
+		}
+		Dinero recibido = errorRecibido(form, metodo, errores);
+		PagoSolicitado pago = new PagoSolicitado(monto, metodo,
+				recortar(form.getPagoReferencia()).isEmpty() ? null
+						: recortar(form.getPagoReferencia()),
+				recibido);
+		return new PagosParseados(pago, recibido);
+	}
+
+	/** Resultado de leer el pago del formulario: el pago y lo recibido. */
+	private record PagosParseados(PagoSolicitado pago, Dinero recibido) {
+	}
+
+	/**
+	 * Lee el monto recibido en efectivo: vacío/inválido deja su error
+	 * junto al campo. Con otro método no se lee (devuelve {@code null}).
+	 */
+	private Dinero errorRecibido(FormularioOrden form, MetodoPago metodo,
+			Map<String, String> errores) {
+		if (metodo != MetodoPago.EFECTIVO) {
+			return null;
+		}
+		String recTxt = recortar(form.getPagoRecibido());
+		if (recTxt.isEmpty()) {
+			errores.put("pagoRecibido", "Escriba el monto recibido en efectivo.");
+			return null;
+		}
+		Captura.Resultado capturado = Captura.aCentavos(recTxt);
+		if (capturado.fallo() != Captura.Fallo.NINGUNO) {
+			errores.put("pagoRecibido",
+					mensajeCapturaDinero(capturado, "Escriba el monto recibido en efectivo."));
+			return null;
+		}
+		return new Dinero(capturado.valor());
+	}
+
+	/** Ajusta el saldo mostrado con el anticipo previo (edición). */
+	private void ajustarSaldoConAnticipoPrevio(Model modelo, Dinero anticipoPrevio) {
+		modelo.addAttribute("anticipoPrevio", anticipoPrevio);
+		Dinero total = (Dinero) modelo.getAttribute("total");
+		PagoSolicitado pago = (PagoSolicitado) modelo.getAttribute("pagoSolicitado");
+		long nuevo = pago == null ? 0 : pago.monto().centavos();
+		long saldo = total == null ? 0
+				: Math.max(0, total.centavos() - anticipoPrevio.centavos() - nuevo);
+		modelo.addAttribute("saldoVista", new Dinero(saldo));
 	}
 
 	private Usuario actor(Authentication autenticacion) {

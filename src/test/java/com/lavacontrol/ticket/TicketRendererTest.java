@@ -33,7 +33,7 @@ class TicketRendererTest {
 				" ".repeat(16) + "Tel. 0000000000",
 				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
 				"-".repeat(COLUMNAS),
-				"LAV-2026-000001",
+				"Folio: LAV-2026-000001",
 				"Fecha: 13/12/2026",
 				"Entrega: 15/12/2026",
 				"Cliente: María Fernández",
@@ -57,7 +57,7 @@ class TicketRendererTest {
 		List<TicketRenderer.Linea> lineas = renderizador.lineas(documentoEjemplo(),
 				TicketCopy.CLIENTE);
 		assertThat(lineas.get(5).destacada()).isTrue();
-		assertThat(lineas.get(5).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(5).texto()).isEqualTo("Folio: LAV-2026-000001");
 	}
 
 	@Test
@@ -76,7 +76,7 @@ class TicketRendererTest {
 				"Planchado: normal 3, grande 1, especial 0");
 		// Folio resaltado (tras el encabezado mínimo) y renglón de domicilio.
 		assertThat(lineas.get(3).destacada()).isTrue();
-		assertThat(lineas.get(3).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(3).texto()).isEqualTo("Folio: LAV-2026-000001");
 		assertThat(String.join("\n", textos)).contains("Servicio a domicilio");
 		// Sin leyenda de recoger: es copia interna.
 		assertThat(textos).doesNotContain("15 días después de la fecha de entrega no nos");
@@ -101,7 +101,7 @@ class TicketRendererTest {
 		assertThat(textos).doesNotContain("Domicilio: Calle Sintética #10")
 			.doesNotContain("Tel: 5551234567");
 		assertThat(lineas.get(0).destacada()).isTrue();
-		assertThat(lineas.get(0).texto()).isEqualTo("LAV-2026-000001");
+		assertThat(lineas.get(0).texto()).isEqualTo("Folio: LAV-2026-000001");
 		// La línea de servicio conserva la cantidad, sin importe.
 		assertThat(textos.get(3)).startsWith("Lavado 6.2 kg").hasSize(COLUMNAS);
 	}
@@ -121,7 +121,7 @@ class TicketRendererTest {
 				" ".repeat(16) + "Tel. 0000000000",
 				" ".repeat(10) + "\"Nosotros lo hacemos por ti\"",
 				"-".repeat(COLUMNAS),
-				"LAV-2026-000001",
+				"Folio: LAV-2026-000001",
 				"Fecha: 13/12/2026",
 				"Entrega: 15/12/2026",
 				"Cliente: María Fernández",
@@ -152,6 +152,36 @@ class TicketRendererTest {
 			.contains("Por pesar")
 			.contains("Servicio a domicilio");
 		assertThat(canastaTexto).doesNotContain("$");
+	}
+
+	@Test
+	void lasCopiasConPagoMuestranPromoAnticipoSaldoYPagado() {
+		TicketDoc base = documentoEjemplo();
+		TicketDoc conPago = new TicketDoc(base.folio(), base.fecha(), base.hora(),
+				base.fechaEntrega(), base.negocio(), base.clienteNombre(),
+				base.clienteTelefono(), base.clienteDireccion(), base.operador(),
+				base.estado(), base.lineas(), base.total(), base.iva(),
+				base.domicilioCentavos(), base.notas(), base.planchado(),
+				base.reimpresion(), base.numeroReimpresion(), 5000L, 7400L, 1240L);
+
+		String cliente = renderizador.texto(conPago, TicketCopy.CLIENTE);
+		assertThat(cliente).contains("Promoción miércoles", "-$12.40", "Anticipo: $50.00",
+				"Saldo: $74.00").doesNotContain("PAGADO");
+		String control = renderizador.texto(conPago, TicketCopy.CONTROL);
+		assertThat(control).contains("Promoción miércoles", "Anticipo: $50.00",
+				"Saldo: $74.00");
+		String canasta = renderizador.texto(conPago, TicketCopy.CANASTA);
+		assertThat(canasta).doesNotContain("$").doesNotContain("Promoción")
+			.doesNotContain("Anticipo").doesNotContain("PAGADO");
+
+		TicketDoc pagado = new TicketDoc(base.folio(), base.fecha(), base.hora(),
+				base.fechaEntrega(), base.negocio(), base.clienteNombre(),
+				base.clienteTelefono(), base.clienteDireccion(), base.operador(),
+				base.estado(), base.lineas(), base.total(), base.iva(),
+				base.domicilioCentavos(), base.notas(), base.planchado(),
+				base.reimpresion(), base.numeroReimpresion(), 12400L, 0L, 0L);
+		assertThat(renderizador.texto(pagado, TicketCopy.CLIENTE))
+			.contains("Anticipo: $124.00", "Saldo: $0.00", "PAGADO");
 	}
 
 	// -------------------------------------------------- truncado y alineación

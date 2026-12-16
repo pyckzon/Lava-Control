@@ -1,5 +1,6 @@
 package com.lavacontrol.catalogo;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -36,5 +37,11 @@ public interface CatalogoRepository {
 			Long precioComisionCentavos);
 
 	void actualizarActivoVariante(long id, boolean activo);
+
+	/** Promoción activa del servicio en el día de semana dado, si existe. */
+	Optional<Promocion> promocionActiva(long servicioId, int diaSemana, LocalDate fecha);
+
+	/** Promoción por id, exista o no vigente/activa (fila persistida). */
+	Optional<Promocion> promocionPorId(long id);
 
 }

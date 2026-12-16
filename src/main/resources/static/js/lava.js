@@ -574,3 +574,27 @@
 		}
 	});
 })();
+
+/*
+ * «Pago total» (Fase 2): rellena el monto pagado con el total que muestra
+ * la nota y dispara el cambio (el servidor recalcula promo/saldo/cambio).
+ * Solo presentación: sin JS el campo se teclea a mano.
+ */
+(function () {
+	'use strict';
+
+	document.addEventListener('click', function (evento) {
+		var boton = evento.target.closest
+			? evento.target.closest('#boton-pago-total') : null;
+		if (!boton) {
+			return;
+		}
+		var total = document.querySelector('.total-caja span');
+		var campo = document.getElementById('pago-monto');
+		if (total && campo) {
+			campo.value = total.textContent.replace('$', '').replace(/,/g, '').trim();
+			campo.dispatchEvent(new Event('change', { bubbles: true }));
+			campo.focus();
+		}
+	});
+})();

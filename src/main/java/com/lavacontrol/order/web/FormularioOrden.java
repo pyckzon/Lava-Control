@@ -34,6 +34,12 @@ public class FormularioOrden {
 
 	/** Modo de entrega elegido en el panel: COMPLETO / SOLO_ENTREGA (ADR-056). */
 	private String domicilioModo = "";
+	/** Pago capturado ahora, en pesos como texto (Fase 2): vacío/0 = sin pago. */
+	private String pagoMonto = "";
+	private String pagoMetodo = "";
+	private String pagoReferencia = "";
+	/** Monto recibido en efectivo, en pesos como texto (para el cambio). */
+	private String pagoRecibido = "";
 	private List<FormularioLinea> lineas = new ArrayList<>();
 
 	public FormularioOrden() {
@@ -77,6 +83,38 @@ public class FormularioOrden {
 
 	public void setDomicilioModo(String domicilioModo) {
 		this.domicilioModo = domicilioModo == null ? "" : domicilioModo;
+	}
+
+	public String getPagoMonto() {
+		return this.pagoMonto;
+	}
+
+	public void setPagoMonto(String pagoMonto) {
+		this.pagoMonto = pagoMonto == null ? "" : pagoMonto;
+	}
+
+	public String getPagoMetodo() {
+		return this.pagoMetodo;
+	}
+
+	public void setPagoMetodo(String pagoMetodo) {
+		this.pagoMetodo = pagoMetodo == null ? "" : pagoMetodo;
+	}
+
+	public String getPagoReferencia() {
+		return this.pagoReferencia;
+	}
+
+	public void setPagoReferencia(String pagoReferencia) {
+		this.pagoReferencia = pagoReferencia == null ? "" : pagoReferencia;
+	}
+
+	public String getPagoRecibido() {
+		return this.pagoRecibido;
+	}
+
+	public void setPagoRecibido(String pagoRecibido) {
+		this.pagoRecibido = pagoRecibido == null ? "" : pagoRecibido;
 	}
 
 	public List<FormularioLinea> getLineas() {
