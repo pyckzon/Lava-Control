@@ -562,7 +562,30 @@ public class OrdenController {
 	}
 
 	/** Copia renderizada para la vista previa del ticket (F10, Tanda B). */
-	record CopiaVista(String etiqueta, String texto) {
+	record CopiaVista(String etiqueta, String texto, String barcodeSvg) {
+	}
+
+	/**
+	 * SVG en línea del código de barras Code128 del folio (misma
+	 * {@code BitMatrix} de ZXing que dibuja el PDF): rectángulos por
+	 * columna ocupada, sin librerías JS nuevas.
+	 */
+	private static String barcodeSvg(String contenido) {
+		com.google.zxing.common.BitMatrix matriz = new com.google.zxing.oned.Code128Writer()
+			.encode(contenido, com.google.zxing.BarcodeFormat.CODE_128, 0, 0);
+		StringBuilder svg = new StringBuilder();
+		svg.append("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"ticket-barcode-svg\" viewBox=\"0 0 ")
+			.append(matriz.getWidth()).append(" 48\" preserveAspectRatio=\"xMidYMid meet\" ")
+			.append("role=\"img\" aria-label=\"Código de barras: ")
+			.append(contenido.replace("&", "&amp;").replace("\"", "&quot;"))
+			.append("\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>");
+		for (int col = 0; col < matriz.getWidth(); col++) {
+			if (matriz.get(col, 0)) {
+				svg.append("<rect x=\"").append(col)
+					.append("\" y=\"0\" width=\"1\" height=\"48\" fill=\"#000000\"/>");
+			}
+		}
+		return svg.append("</svg>").toString();
 	}
 
 	/**
@@ -621,8 +644,10 @@ public class OrdenController {
 		}
 		TicketDoc documento = documentoVistaPrevia(form, folio, actor, cliente, nota,
 				calculada, pago, anticipoPrevio, modelo);
+		String svgBarcode = barcodeSvg(documento.folio());
 		List<CopiaVista> copias = java.util.Arrays.stream(TicketCopy.values())
-			.map(copia -> new CopiaVista(copia.etiqueta(), renderizador.texto(documento, copia)))
+			.map(copia -> new CopiaVista(copia.etiqueta(), renderizador.texto(documento, copia),
+					svgBarcode))
 			.toList();
 		modelo.addAttribute("copiasVistaPrevia", copias);
 		return "fragments/orden :: vistaPreviaTicket";

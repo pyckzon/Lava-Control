@@ -20,12 +20,13 @@ import java.util.Objects;
  * original—, con página del ancho de {@code lava.print.paper-width-mm} y alto
  * según el contenido. Respeta la misma retícula de columnas que la
  * impresora: cada campo termina en su columna —el importe pegado al margen
- * derecho— y <strong>el tamaño de fuente se deriva del ancho de celda</strong>
- * ({@code imprimibles/columns}), de modo que cualquier línea de
- * {@code columns} caracteres cabe en los 72 mm imprimibles con cualquier
- * configuración (revisión M-3).
+ * derecho— y <strong>el cuerpo es Courier (monoespaciada de verdad)</strong>:
+ * su tamaño se deriva para que {@code columns} caracteres llenen exactamente
+ * el área imprimible ({@code imprimibles / (columns × 0.6)}), con
+ * interlineado proporcional (1.35×), que además acorta el ticket. El folio
+ * destacado va en Courier-Bold a tamaño legible (≥14pt si cabe).
  *
- * <p>Helvetica con WinAnsi (spec §11.2): cubre ñ, acentos, ¿, ¡ y €, que es
+ * <p>Courier con WinAnsi (spec §11.2): cubre ñ, acentos, ¿, ¡ y €, que es
  * exactamente lo que el renderizador deja pasar desde CP858. Los textos se
  * dibujan como corridas completas —no carácter por carácter— para que la
  * extracción devuelva las palabras y los importes enteros.</p>
@@ -41,11 +42,14 @@ public class PdfTicketPrinter implements TicketPrinter {
 	private static final float MARGEN_LATERAL_MM = 4f;
 	private static final float MARGEN_VERTICAL_MM = 8f;
 
-	/** Interlínea fija en puntos; la altura del texto la gobierna la celda. */
-	private static final float ALTO_LINEA = 11f;
+	/** Ancho de cada carácter Courier en em (600/1000, monoespaciada). */
+	private static final float ANCHO_CARACTER = 0.6f;
+
+	/** Interlineado proporcional al cuerpo: más corto que el fijo anterior. */
+	private static final float FACTOR_INTERLINEA = 1.35f;
 
 	/** Alto en puntos de las barras del código de barras del folio. */
-	private static final float ALTO_BARCODE = 26f;
+	private static final float ALTO_BARCODE = 30f;
 
 	private final LavaPrintProperties propiedades;
 	private final TicketRenderer renderizador;
@@ -68,11 +72,15 @@ public class PdfTicketPrinter implements TicketPrinter {
 			float margenIzquierdo = MARGEN_LATERAL_MM * PT_POR_MM;
 			float margenVertical = MARGEN_VERTICAL_MM * PT_POR_MM;
 			float celda = imprimibles / renderizador.columnas();
-			// M-3: el cuerpo sale de la celda; el folio destacado busca un
-			// tamaño absoluto legible en 80 mm (≥14pt si cabe) recortando
-			// solo cuando el texto excede el ancho imprimible.
-			float tamano = celda;
-			PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+			// Cuerpo monoespaciado de verdad: Courier mide 0.6em por carácter,
+			// así que `columns` caracteres llenan exactamente el imprimible
+			// (con Helvetica proporcional ocupaban ~la mitad del renglón).
+			// El folio destacado (Courier-Bold) busca ≥14pt recortando solo
+			// si excede el ancho imprimible.
+			float tamano = imprimibles / (renderizador.columnas() * ANCHO_CARACTER);
+			float altoLinea = FACTOR_INTERLINEA * tamano;
+			PDType1Font fuente = new PDType1Font(Standard14Fonts.FontName.COURIER);
+			PDType1Font fuenteDestacada = new PDType1Font(Standard14Fonts.FontName.COURIER_BOLD);
 			float contenido = 0;
 			for (TicketRenderer.Linea linea : lineas) {
 				if (linea.destacada()) {
@@ -80,12 +88,12 @@ public class PdfTicketPrinter implements TicketPrinter {
 					// base: sin el hueco previo se encabalga con la línea
 					// anterior (se veía tachado por el separador). Bajo el
 					// folio va el código de barras Code128 del mismo folio.
-					float tam = tamanoDestacado(fuente, linea.texto(), imprimibles);
-					contenido += Math.max(ALTO_LINEA, tam) + (tam - ALTO_LINEA)
+					float tam = tamanoDestacado(fuenteDestacada, linea.texto(), imprimibles);
+					contenido += Math.max(altoLinea, tam) + (tam - altoLinea)
 							+ ALTO_BARCODE;
 				}
 				else {
-					contenido += ALTO_LINEA;
+					contenido += altoLinea;
 				}
 			}
 			float alto = Math.max(margenVertical * 2 + contenido, 40f * PT_POR_MM);
@@ -94,8 +102,8 @@ public class PdfTicketPrinter implements TicketPrinter {
 				PDPage pagina = new PDPage(new PDRectangle(ancho, alto));
 				pdf.addPage(pagina);
 				try (PDPageContentStream cs = new PDPageContentStream(pdf, pagina)) {
-					dibujar(cs, fuente, lineas, imprimibles, margenIzquierdo, margenVertical,
-							alto, celda, tamano);
+					dibujar(cs, fuente, fuenteDestacada, lineas, imprimibles, margenIzquierdo,
+							margenVertical, alto, celda, tamano, altoLinea);
 				}
 				pdf.save(archivo.toFile());
 			}
@@ -142,21 +150,23 @@ public class PdfTicketPrinter implements TicketPrinter {
 	}
 
 	private static void dibujar(PDPageContentStream cs, PDType1Font fuente,
-			List<TicketRenderer.Linea> lineas, float imprimibles, float margenIzquierdo,
-			float margenVertical, float alto, float celda, float tamano) throws IOException {
+			PDType1Font fuenteDestacada, List<TicketRenderer.Linea> lineas, float imprimibles,
+			float margenIzquierdo, float margenVertical, float alto, float celda,
+			float tamano, float altoLinea) throws IOException {
 		float y = alto - margenVertical;
 		for (TicketRenderer.Linea linea : lineas) {
-			float paso = ALTO_LINEA;
+			float paso = altoLinea;
 			if (linea.destacada()) {
-				float tamanoDestacado = tamanoDestacado(fuente, linea.texto(), imprimibles);
+				float tamanoDestacado = tamanoDestacado(fuenteDestacada, linea.texto(),
+						imprimibles);
 				// Hueco previo para que el glifo grande no se encabalge con
 				// la línea anterior; bajo el folio, su código de barras.
-				y -= Math.max(0, tamanoDestacado - ALTO_LINEA);
-				centrado(cs, fuente, linea.texto(), imprimibles, margenIzquierdo, y,
+				y -= Math.max(0, tamanoDestacado - altoLinea);
+				centrado(cs, fuenteDestacada, linea.texto(), imprimibles, margenIzquierdo, y,
 						tamanoDestacado);
 				dibujarBarcode(cs, sinEtiqueta(linea.texto()), imprimibles, margenIzquierdo,
 						y - ALTO_BARCODE - 2f);
-				paso = Math.max(ALTO_LINEA, tamanoDestacado) + ALTO_BARCODE;
+				paso = Math.max(altoLinea, tamanoDestacado) + ALTO_BARCODE;
 			}
 			else if (!linea.segmentos().isEmpty()) {
 				segmentos(cs, fuente, linea.segmentos(), imprimibles, margenIzquierdo, y, celda,

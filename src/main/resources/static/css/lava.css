@@ -922,9 +922,21 @@ dialog#vista-previa-ticket {
 dialog#vista-previa-ticket::backdrop {
     background: rgba(31, 41, 51, 0.45);
 }
+.ticket-barcode {
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    border-radius: var(--radio-control);
+    padding: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+.ticket-barcode-svg {
+    display: block;
+    width: 100%;
+    height: 56px;
+}
 .ticket-previa {
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 0.8rem;
+    font-size: 15px;
     line-height: 1.35;
     background: #f8fafc;
     border: 1px solid var(--borde);

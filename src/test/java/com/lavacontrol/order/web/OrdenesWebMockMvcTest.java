@@ -2196,6 +2196,9 @@ class OrdenesWebMockMvcTest {
 		// El diálogo y el botón viven en la pantalla de captura.
 		assertThat(nota).contains("<dialog id=\"vista-previa-ticket\"",
 				"id=\"boton-vista-previa\"");
+		// F10 dibuja el barcode SVG del folio placeholder en las 3 copias.
+		assertThat(contar(previa, "<svg")).isEqualTo(3);
+		assertThat(previa).contains("ticket-barcode-svg", "<rect", "Folio: SIN GUARDAR");
 	}
 
 	@Test

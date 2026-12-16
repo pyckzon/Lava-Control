@@ -192,6 +192,58 @@ class PdfTicketPrinterTest {
 	}
 
 	@Test
+	void elCuerpoVaEnCourierMonoespaciadoALAnchoCompletoYElTicketEsMasCorto()
+			throws Exception {
+		impresora.print(documentoEjemplo(), TicketCopy.CLIENTE);
+		Path archivo = archivo("CLIENTE");
+		java.util.Map<String, String> fuentes = fuentesPorTexto(archivo);
+		java.util.Map<String, Float> tamanos = tamanosPorTexto(archivo);
+
+		// Cuerpo en Courier (no Bold); el folio en Courier-Bold.
+		assertThat(fuentes.get("Lavado 6.2 kg")).contains("Courier").doesNotContain("Bold");
+		String claveFolio = fuentes.keySet().stream()
+			.filter(clave -> clave.contains("LAV-2026-000001")).findFirst().orElse("");
+		assertThat(fuentes.get(claveFolio)).contains("Courier-Bold");
+
+		// 48 caracteres a ese tamaño llenan ≥90% del área imprimible.
+		PDType1Font courier = new PDType1Font(Standard14Fonts.FontName.COURIER);
+		float tamanoCuerpo = tamanos.get("Lavado 6.2 kg");
+		float ancho48 = courier.getStringWidth("X".repeat(48)) / 1000f * tamanoCuerpo;
+		float imprimibles = 72f * 72f / 25.4f;
+		assertThat(ancho48).isGreaterThanOrEqualTo(0.9f * imprimibles);
+
+		// La página queda más corta que con el interlineado fijo de 11pt.
+		int lineas = new TicketRenderer(48).lineas(documentoEjemplo(), TicketCopy.CLIENTE)
+			.size();
+		float altoAnterior = 2 * (8f * 72f / 25.4f) + lineas * 11f + 48f;
+		try (PDDocument pdf = Loader.loadPDF(archivo.toFile())) {
+			assertThat(pdf.getPage(0).getMediaBox().getHeight())
+				.isLessThan(altoAnterior);
+		}
+	}
+
+	/** Nombre de fuente por fragmento de texto extraído. */
+	private static java.util.Map<String, String> fuentesPorTexto(Path archivo)
+			throws Exception {
+		java.util.Map<String, String> fuentes = new java.util.HashMap<>();
+		try (PDDocument pdf = Loader.loadPDF(archivo.toFile())) {
+			new PDFTextStripper() {
+				@Override
+				protected void writeString(String text,
+						java.util.List<org.apache.pdfbox.text.TextPosition> posiciones)
+						throws java.io.IOException {
+					if (!posiciones.isEmpty()) {
+						fuentes.putIfAbsent(text.trim(),
+								posiciones.get(0).getFont().getName());
+					}
+					super.writeString(text, posiciones);
+				}
+			}.getText(pdf);
+		}
+		return fuentes;
+	}
+
+	@Test
 	void siLaCarpetaNoSePuedeEscribirFallaConTicketPrintException() throws Exception {
 		// El output-dir apunta dentro de un archivo: createDirectories falla.
 		Path bloqueado = carpeta.resolve("bloqueado.txt");
